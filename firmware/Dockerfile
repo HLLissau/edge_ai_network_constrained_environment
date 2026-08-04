@@ -28,14 +28,18 @@ RUN pip3 install tensorflow==2.15.0 numpy==1.26.2
 WORKDIR /workspace
 
 # Create workspace structure
-RUN mkdir -p /workspace/app /workspace/build /workspace/models /workspace/ncs
+RUN mkdir -p /workspace/app /workspace/build /workspace/models
 
 # Set environment variables
 ENV ZEPHYR_TOOLCHAIN_VARIANT=gnuarmemb
 ENV GNU_INSTALL_ROOT=/usr
 
+# Auto-initialize West on first container start
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
 # Set up volume for source code
 VOLUME /workspace
 
-# Default command
-CMD ["/bin/bash"]
+# Default command - run entrypoint
+CMD ["/entrypoint.sh"]

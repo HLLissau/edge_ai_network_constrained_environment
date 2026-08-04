@@ -13,42 +13,97 @@ Docker-based development environment for Nordic Thingy:53 firmware with embedded
 - **nRF Command Line Tools** (for flashing, installed natively on host)
   - Download from: https://www.nordicsemi.com/Products/Development-tools/nRF-Command-Line-Tools
 
-### Before First Use
-You must **clone the nRF Connect SDK** into this folder:
+## Quick Start (Plug and Play)
+
+### Linux/macOS/WSL (Recommended)
 ```bash
-git clone --recurse-submodules --depth 1 --branch v2.5.2 \
-  https://github.com/nrfconnect/sdk-nrf.git ncs
+# Make setup script executable (first time only)
+chmod +x firmware/setup.sh
+
+# One command to set everything up and start developing
+./firmware/setup.sh run
 ```
 
-This downloads the SDK (~2GB) into `firmware/ncs/`.
+This will:
+1. Clone the nRF Connect SDK (~2GB, one-time download)
+2. Build the Docker image
+3. Start the development container
+4. Auto-initialize West
 
-## Quick Start
+### Windows (PowerShell)
+```powershell
+cd firmware
+# Run the setup script using Git Bash
+.irmwareash setup.sh run
+```
 
-### 1. Clone the SDK (one-time setup)
+### Manual Setup
+If you prefer step-by-step control:
 ```bash
+# Clone SDK
 cd firmware
 git clone --recurse-submodules --depth 1 --branch v2.5.2 \
   https://github.com/nrfconnect/sdk-nrf.git ncs
-```
 
-### 2. Build the Docker image
-```bash
+# Build Docker image
 docker-compose build
-```
 
-### 3. Start development container
-```bash
+# Start container
 docker-compose run --rm nrf-develop
 ```
 
-### 4. Initialize West in the container
-```bash
-# Inside container:
-cd /workspace/ncs
-west update
+## Setup Script Commands
+
+| Command | Description |
+|---------|-------------|
+| `./setup.sh run` | Full setup + start container |
+| `./setup.sh setup` | Clone SDK + build image only |
+| `./setup.sh build` | Build Docker image only |
+| `./setup.sh shell` | Start container only |
+| `./setup.sh flash` | Flash firmware to Thingy:53 |
+
+## Project Structure
+
+```
+firmware/
+├── ncs/               # nRF Connect SDK (auto-cloned by setup.sh)
+├── app/               # Your application source code
+│   └── src/
+│       └── main.c
+├── build/             # Build output (created automatically)
+├── Dockerfile
+├── docker-compose.yml
+├── setup.sh           # Plug-and-play setup script
+├── entrypoint.sh      # Container entrypoint
+└── README.md
 ```
 
-Now you can build and develop.
+## Building for Thingy:53
+
+```bash
+# Inside container:
+cd /workspace/app
+west build -b thingy53_nrf5340_cpuapp
+```
+
+The build output will be in: `build/zephyr/zephyr.hex`
+
+## Flashing
+
+### Using the setup script:
+```bash
+./firmware/setup.sh flash
+```
+
+### Manual flashing:
+```bash
+# On host machine (after building in Docker)
+cd firmware/build/zephyr
+nrfjprog --program zephyr.hex -f NRF53 --chiperase
+nrfjprog --reset -f NRF53
+```
+
+## Creating a New Project
 
 ## Project Structure
 
@@ -151,13 +206,13 @@ west flash -b thingy53_nrf5340_cpuapp
 
 ## Creating a New Project
 
+The container entrypoint automatically detects and helps set up your project.
+
 ### Quick method using existing sample:
 ```bash
 # Inside container, from /workspace
 cp -r ncs/samples/hello_world app
 cd app
-mkdir -p src
-# Add your source files to src/
 west build -b thingy53_nrf5340_cpuapp
 ```
 
@@ -183,6 +238,14 @@ target_link_libraries(app PRIVATE zephyr)
 CONFIG_TFLITE=y
 CONFIG_TFLITE_MICRO=y
 ```
+
+3. Build:
+```bash
+cd /workspace/app
+west build -b thingy53_nrf5340_cpuapp
+```
+
+The build output will be available at `/workspace/build/zephyr/zephyr.hex` on your host machine.
 
 ## Useful Commands
 
