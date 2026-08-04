@@ -1,0 +1,16 @@
+# Core dependencies
+tensorflow==2.15.0
+keras==2.15.0
+numpy==1.26.2
+pandas==2.1.4
+
+# Data processing
+scikit-learn==1.3.2
+matplotlib==3.8.2
+seaborn==0.13.1
+
+# Model conversion for TFLite
+tensorflow-model-optimization==0.8.0
+
+# For reproducibility
+pip==23.3.1
