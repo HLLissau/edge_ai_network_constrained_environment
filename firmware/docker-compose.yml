@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   nrf-develop:
     build:
@@ -13,6 +11,4 @@ services:
     # For Linux: uncomment and adjust device for flashing
     # devices:
     #   - "/dev/ttyACM0:/dev/ttyACM0"
-    environment:
-      - ZEPHYR_BASE=/opt/nrfconnect/sdk
-    network_mode: host  # Required for nRF Command Line Tools networking
+    network_mode: host
