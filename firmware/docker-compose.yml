@@ -1,0 +1,18 @@
+version: '3.8'
+
+services:
+  nrf-develop:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: thesis-nrf-dev
+    volumes:
+      - .:/workspace:Z
+    tty: true
+    stdin_open: true
+    # For Linux: uncomment and adjust device for flashing
+    # devices:
+    #   - "/dev/ttyACM0:/dev/ttyACM0"
+    environment:
+      - ZEPHYR_BASE=/opt/nrfconnect/sdk
+    network_mode: host  # Required for nRF Command Line Tools networking
