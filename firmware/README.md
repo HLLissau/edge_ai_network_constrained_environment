@@ -30,11 +30,12 @@ This will:
 3. Start the development container
 4. Auto-initialize West
 
-### Windows (PowerShell)
-```powershell
-cd firmware
-# Run the setup script using Git Bash
-.irmwareash setup.sh run
+### Windows (Git Bash)
+Open **Git Bash** and run:
+```bash
+cd /c/Users/Harald/Documents/DTU/Masters
+chmod +x firmware/setup.sh
+./firmware/setup.sh run
 ```
 
 ### Manual Setup
@@ -103,50 +104,53 @@ nrfjprog --program zephyr.hex -f NRF53 --chiperase
 nrfjprog --reset -f NRF53
 ```
 
-## Creating a New Project
-
-## Project Structure
-
-```
-firmware/
-├── ncs/               # nRF Connect SDK (cloned by you)
-├── app/               # Your application source code
-│   └── src/
-│       └── main.c
-├── CMakeLists.txt     # Your project configuration
-├── prj.conf          # Zephyr project configuration
-├── Dockerfile
-├── docker-compose.yml
-└── README.md
-```
-
-## Building for Thingy:53
-
-```bash
-# From your project directory inside container:
-west build -b thingy53_nrf5340_cpuapp
-```
-
-The build output will be in: `build/zephyr/zephyr.hex`
-
-## Flashing (Host Machine - Native)
-
-Flashing must be done natively on your host machine because it requires direct USB access.
-
-### All OS (using nRF Command Line Tools):
-```bash
-# Navigate to your build directory on HOST machine
-cd firmware/build/zephyr
-
-# Flash
-nrfjprog --program zephyr.hex -f NRF53 --chiperase
-nrfjprog --reset -f NRF53
-```
-
 ### Using West (if installed on host):
 ```bash
 west flash -b thingy53_nrf5340_cpuapp
 ```
+
+## Creating a New Project
+
+The container entrypoint automatically detects and helps set up your project.
+
+### Quick method using existing sample:
+```bash
+# Inside container, from /workspace
+cp -r ncs/samples/hello_world app
+cd app
+west build -b thingy53_nrf5340_cpuapp
+```
+
+### From scratch:
+1. Create `app/CMakeLists.txt`:
+```cmake
+cmake_minimum_required(VERSION 3.20.0)
+include($ENV{ZEPHYR_BASE}/share/zephyr/pkg/zephyr/zephyr.cmake)
+
+project(my_app)
+
+app_sources(
+    src/main.c
+    src/model.cc
+)
+
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+target_link_libraries(app PRIVATE zephyr)
+```
+
+2. Create `app/prj.conf`:
+```conf
+CONFIG_TFLITE=y
+CONFIG_TFLITE_MICRO=y
+```
+
+3. Build:
+```bash
+cd /workspace/app
+west build -b thingy53_nrf5340_cpuapp
+```
+
+The build output will be available at `/workspace/build/zephyr/zephyr.hex` on your host machine.
 
 ## Adding TFLite Model to Firmware
 
@@ -203,49 +207,6 @@ cd /workspace/ncs
 west build -b thingy53_nrf5340_cpuapp
 west flash -b thingy53_nrf5340_cpuapp
 ```
-
-## Creating a New Project
-
-The container entrypoint automatically detects and helps set up your project.
-
-### Quick method using existing sample:
-```bash
-# Inside container, from /workspace
-cp -r ncs/samples/hello_world app
-cd app
-west build -b thingy53_nrf5340_cpuapp
-```
-
-### From scratch:
-1. Create `app/CMakeLists.txt`:
-```cmake
-cmake_minimum_required(VERSION 3.20.0)
-include($ENV{ZEPHYR_BASE}/share/zephyr/pkg/zephyr/zephyr.cmake)
-
-project(my_app)
-
-app_sources(
-    src/main.c
-    src/model.cc
-)
-
-find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
-target_link_libraries(app PRIVATE zephyr)
-```
-
-2. Create `app/prj.conf`:
-```conf
-CONFIG_TFLITE=y
-CONFIG_TFLITE_MICRO=y
-```
-
-3. Build:
-```bash
-cd /workspace/app
-west build -b thingy53_nrf5340_cpuapp
-```
-
-The build output will be available at `/workspace/build/zephyr/zephyr.hex` on your host machine.
 
 ## Useful Commands
 
