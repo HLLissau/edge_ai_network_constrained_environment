@@ -10,8 +10,8 @@ Docker-based development environment for Nordic Thingy:53 firmware with embedded
 
 ### Software (Host Machine)
 - **Docker** installed and running
-- **nRF Command Line Tools** (for flashing, installed natively on host)
-  - Download from: https://www.nordicsemi.com/Products/Development-tools/nRF-Command-Line-Tools
+- **nRF Util** (for flashing, installed natively on host)
+  - Download from: https://www.nordicsemi.com/Products/Development-tools/nrf-util
 
 ## Quick Start (Plug and Play)
 
@@ -100,8 +100,7 @@ The build output will be in: `build/zephyr/zephyr.hex`
 ```bash
 # On host machine (after building in Docker)
 cd firmware/build/zephyr
-nrfjprog --program zephyr.hex -f NRF53 --chiperase
-nrfjprog --reset -f NRF53
+nrfutil dfu serial -pkg app_signed.zip
 ```
 
 ### Using West (if installed on host):
@@ -215,8 +214,8 @@ west flash -b thingy53_nrf5340_cpuapp
 | `west build -b thingy53_nrf5340_cpuapp` | Build for Thingy:53 |
 | `west flash` | Flash to connected device |
 | `west debug` | Start debugging session |
-| `nrfjprog --list` | List connected Nordic devices |
-| `nrfjprog --recover` | Recover bricked device |
+| `nrfutil device list` | List connected Nordic devices |
+| `nrfutil device recover` | Recover bricked device |
 
 ## Troubleshooting
 
@@ -231,7 +230,7 @@ Ensure the SDK was cloned and you ran `west update` in the container.
 
 ### Flashing fails with "No device found"
 - Check USB cable connection
-- Run `nrfjprog --list` to verify device detection
+- Run `nrfutil device list` to verify device detection
 - On Linux, ensure your user is in the `plugdev` group
 
 ## Resources

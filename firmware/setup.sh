@@ -99,14 +99,14 @@ init_west() {
     echo "If this is your first time, it may take a moment."
 }
 
-# Check for nRF Command Line Tools (for flashing)
+# Check for nRF Util (for flashing)
 check_flashing_tools() {
-    if ! command -v nrfjprog &> /dev/null; then
-        warning "nRF Command Line Tools not found on host machine"
+    if ! command -v nrfutil &> /dev/null; then
+        warning "nRF Util not found on host machine"
         warning "You will need to install it for flashing:"
-        warning "  Download from: https://www.nordicsemi.com/Products/Development-tools/nRF-Command-Line-Tools"
+        warning "  Download from: https://www.nordicsemi.com/Products/Development-tools/nrf-util"
     else
-        status "nRF Command Line Tools found - flashing will work"
+        status "nRF Util found - flashing will work"
     fi
 }
 
@@ -144,15 +144,14 @@ main() {
             start_container
             ;;
         flash|f)
-            if command -v nrfjprog &> /dev/null; then
+            if command -v nrfutil &> /dev/null; then
                 status "Flashing firmware..."
                 cd "$SCRIPT_DIR/build/zephyr" 2>/dev/null || \
                     { error "Build directory not found. Build your firmware first."; exit 1; }
-                nrfjprog --program zephyr.hex -f NRF53 --chiperase
-                nrfjprog --reset -f NRF53
+                nrfutil dfu serial -pkg app_signed.zip
                 status "Firmware flashed successfully!"
             else
-                error "nRF Command Line Tools not installed. Cannot flash."
+                error "nRF Util not installed. Cannot flash."
                 exit 1
             fi
             ;;
