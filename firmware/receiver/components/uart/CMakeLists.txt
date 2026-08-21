@@ -4,5 +4,5 @@
 idf_component_register(
     SRCS "uart_handler.c"
     INCLUDE_DIRS "include"
-    REQUIRES driver config
+    REQUIRES driver config esp_driver_uart
 )

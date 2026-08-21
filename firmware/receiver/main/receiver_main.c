@@ -24,8 +24,9 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_system.h"
+#include "esp_chip_info.h"
 #include "esp_log.h"
-#include "esp_spi_flash.h"
+#include "esp_timer.h"
 #include "driver/gpio.h"
 
 // Include our modules
@@ -98,12 +99,6 @@ static void led_blink(int count, int duration_ms) {}
 static bool forward_message(const char* message) {
     if (!message || strlen(message) == 0) {
         ESP_LOGW(TAG, "Empty message");
-        g_messages_failed++;
-        return false;
-    }
-    
-    if (!uart_is_ready(&g_uart_laptop)) {
-        ESP_LOGE(TAG, "UART not ready");
         g_messages_failed++;
         return false;
     }

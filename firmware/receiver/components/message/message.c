@@ -2,6 +2,8 @@
  * Message Implementation
  * ESP-IDF Version
  */
+#include <stdio.h>
+#include <stdarg.h>  // For va_list, va_start, va_end
 
 #include "message.h"
 #include "esp_log.h"

@@ -72,19 +72,11 @@ bool uart_send(uart_handler_t* handler, const char* message);
 bool uart_send_ln(uart_handler_t* handler, const char* message);
 
 /**
- * @brief Check if UART is ready for writing.
- * 
- * @param handler Pointer to uart_handler_t structure
- * @return true if ready
- */
-bool uart_is_ready(uart_handler_t* handler);
-
-/**
  * @brief Flush UART output buffer.
  * 
  * @param handler Pointer to uart_handler_t structure
  */
-void uart_flush(uart_handler_t* handler);
+void uart_handler_flush(uart_handler_t* handler);
 
 /**
  * @brief Get the UART port number.

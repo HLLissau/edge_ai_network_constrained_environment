@@ -6,6 +6,8 @@
 #include "uart_handler.h"
 #include "esp_log.h"
 #include "string.h"
+#include <stdio.h>   // For vsnprintf
+#include <stdarg.h>  // For va_list, va_start, va_end
 
 // Global instance
 uart_handler_t g_uart_laptop = {0};
@@ -175,17 +177,7 @@ bool uart_send_ln(uart_handler_t* handler, const char* message) {
     return true;
 }
 
-bool uart_is_ready(uart_handler_t* handler) {
-    if (!handler || !handler->initialized) {
-        return false;
-    }
-    
-    // Check if TX FIFO has space
-    size_t available = uart_tx_fifo_len(handler->uart_num);
-    return available > 0;
-}
-
-void uart_flush(uart_handler_t* handler) {
+void uart_handler_flush(uart_handler_t* handler) {
     if (!handler || !handler->initialized) {
         return;
     }

@@ -14,6 +14,8 @@
 #include "message.h"
 #include "esp_log.h"
 #include "string.h"
+#include <stdio.h>   // For vsnprintf, snprintf
+#include <stdarg.h>  // For va_list, va_start, va_end
 
 // Global instance
 lora_handler_t g_lora = {0};
