@@ -6,6 +6,11 @@
 
 This firmware runs on the **ESP32S3 receiver device** using **ESP-IDF** (Espressif IoT Development Framework). It receives JSON messages from the edge device via LoRa (RFM96W 433 MHz) and forwards them to the laptop via UART-over-USB for processing and storage in PostgreSQL.
 
+**✅ Status: Built, flashed, and transmitting test messages**
+- Hardware: ESP32S3 receiver connected on COM6
+- UART: 115200 baud, forwarding test messages every 2 seconds
+- Mode: PoC (test message generator active)
+
 ## Project Structure
 
 ```
@@ -216,19 +221,22 @@ I (2270) MAIN: Forwarded message: {"timestamp":"2026-08-21T12:34:58Z","bitstring
 
 ### Verification Steps
 
-1. **Flash firmware** to ESP32S3 receiver
-2. **Monitor serial** with `idf.py monitor`
-3. **Start laptop receiver**:
+1. **Flash firmware** to ESP32S3 receiver (COM6)
+2. **Monitor serial** with `idf.py --port COM6 monitor`
+3. **Verify UART output**: Test messages should appear in serial monitor
+4. **Start laptop receiver**:
    ```bash
    python laptop/src/receiver.py
    ```
-4. **Check PostgreSQL** for incoming data:
+5. **Check PostgreSQL** for incoming data:
    ```bash
    docker exec -it edge-ai-postgres psql -U your_user -d your_db \
      -c "SELECT * FROM results ORDER BY timestamp DESC LIMIT 10;"
    docker exec -it edge-ai-postgres psql -U your_user -d your_db \
      -c "SELECT * FROM raw_data ORDER BY timestamp DESC LIMIT 10;"
    ```
+
+**✅ Verified**: Receiver firmware successfully built, flashed to ESP32S3 on COM6, and transmitting test messages (results and rawData) via UART at 115200 baud.
 
 ## Transition to Production
 

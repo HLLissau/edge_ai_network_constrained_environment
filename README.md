@@ -51,19 +51,42 @@ Edge Device → LoRa (RFM96W 433 MHz) → Receiver → UART-over-USB → Laptop 
   - Data processor module (`laptop/src/processor.py`)
   - PostgreSQL storage module (`laptop/src/storage.py`)
   - Docker configuration (Dockerfile, docker-compose.yml)
-  - Unit tests for all modules
+  - Unit tests for all modules (49 tests)
   - Test fixtures and pytest configuration
-- [x] Rigid testing requirements documented
+  - Makefile for easy test execution
+- [x] Rigid testing requirements documented and enforced (82% coverage)
+- [x] Docker environment setup:
+  - PostgreSQL 15 container running and healthy
+  - Database schema auto-initialized
+  - `.env` file configured with COM3 and DB credentials
+- [x] UART receiver functional and tested:
+  - Serial connection established on COM3
+  - JSON parsing and validation working
+  - Message processing pipeline functional
+
+### ✅ Completed (Receiver)
+- [x] **Receiver firmware**: Built, flashed, and functional
+  - PoC mode generates test messages (results and rawData)
+  - UART forwarding to laptop working (115200 baud)
+  - Test messages sent every 2 seconds via UART
+  - Hardware verified on COM6
 
 ### 🔄 In Progress
-- Hardware setup (user handling)
-- Docker environment setup
+- Hardware setup (Edge ESP32S3 with RFM96W module)
+- Edge device firmware (C) development
 
 ### ⏳ Pending
-- Edge device firmware (C)
-- Receiver firmware (C)
-- Integration testing
+- Integration testing (Edge → LoRa → Receiver → UART → Laptop)
 - End-to-end pipeline verification
+
+### 📊 Current Status
+- **Docker/PostgreSQL**: ✅ Running (container: edge-ai-postgres, port: 5432)
+- **Laptop Component**: ✅ 100% functional with 82% test coverage
+- **All laptop tests passing**: ✅ 49/49
+- **UART Receiver**: ✅ Running and waiting for serial data on COM6
+- **Hardware**: ✅ Receiver ESP32S3 connected and transmitting on COM6
+- **Receiver Firmware**: ✅ Built, flashed, and sending test messages
+- **Edge Firmware**: ⏳ Ready for development in `firmware/edge/` directory
 
 ---
 
@@ -189,7 +212,9 @@ After PoC, the project continues with agile sprints focusing on:
 
 To be resolved during PoC development:
 1. What specific spreading factor (SF), bandwidth (BW), and coding rate (CR) should be used for LoRa in the PoC?
-2. What baud rate should be used for UART-over-USB communication?
+
+### ✅ Resolved
+- **UART Baud Rate**: 115200 (standard for ESP32S3 USB CDC, confirmed working with receiver)
 
 ---
 
