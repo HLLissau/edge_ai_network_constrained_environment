@@ -5,10 +5,18 @@ Receives JSON messages from ESP32S3 receiver via UART-over-USB,
 validates them, and forwards to processing and storage.
 """
 
+import sys
+import os
 import serial
 import json
 import logging
 from typing import Dict, Any, Optional
+
+# Handle direct execution vs module import
+if __name__ == "__main__" and __package__ is None:
+    __package__ = "src"
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from . import processor, storage
 
 # Configure logging

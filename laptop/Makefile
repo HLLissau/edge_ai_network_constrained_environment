@@ -35,6 +35,16 @@ clean:
 # Default target
 all: test-cov
 
+# Run the receiver
+run:
+	@echo "Starting UART receiver..."
+	$(PYTHON) src/receiver.py
+
+# Run with Docker (for production)
+run-docker:
+	@echo "Starting with Docker..."
+	docker-compose up app
+
 # Help
 help:
 	@echo "Available targets:"
@@ -42,6 +52,8 @@ help:
 	@echo "  test-cov      - Run tests with coverage (80% minimum)"
 	@echo "  test-quick    - Run fast tests only"
 	@echo "  test-unit     - Run unit tests only"
+	@echo "  run           - Start UART receiver"
+	@echo "  run-docker    - Start with Docker"
 	@echo "  lint          - Run linter"
 	@echo "  clean         - Clean build artifacts"
 	@echo "  all           - Run tests with coverage (default)"
