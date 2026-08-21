@@ -86,8 +86,14 @@ Edge Device → LoRa (RFM96W 433 MHz) → Receiver → UART-over-USB → Laptop 
 - [ ] Implement basic retry mechanism for failed transmissions
 
 **Laptop Software (Python)**
-- [ ] Implement UART receiver using pyserial
-- [ ] Implement JSON validation against defined schemas
+- [x] Create project structure (Dockerfile, docker-compose.yml, requirements.txt)
+- [x] Implement UART receiver using pyserial (`src/receiver.py`)
+- [x] Implement JSON validation against defined schemas
+- [x] Implement rawData processing pipeline (`src/processor.py`)
+- [x] Implement PostgreSQL storage (`src/storage.py`)
+- [x] Create unit tests (test_receiver.py, test_processor.py, test_storage.py)
+- [ ] Implement error logging to database with malformed data
+- [ ] Configure Docker with serial port pass-through
 
 ---
 
@@ -269,6 +275,52 @@ After PoC completion, the project will continue in an **agile format with sprint
 
 ---
 
+## Testing Requirements
+
+### Rigid Testing Enforcement
+To prevent regressions and ensure system reliability:
+
+1. **Before Implementation**
+   - Write tests first (TDD approach)
+   - Tests define expected behavior before code is written
+   - Add tests to Kanban as separate tasks
+
+2. **Test Coverage**
+   - All Python code must maintain ≥80% test coverage
+   - Run `pytest --cov=src --cov-report=term-missing` to check
+   - Coverage reports are mandatory for all PRs
+
+3. **Test Suites per Component**
+   | Component | Test Location | Current Status |
+   |-----------|---------------|---------------|
+   | Edge Firmware | `firmware/edge/tests/` | To be created |
+   | Receiver Firmware | `firmware/receiver/tests/` | To be created |
+   | Laptop Receiver | `laptop/tests/test_receiver.py` | ✅ Created |
+   | Laptop Processor | `laptop/tests/test_processor.py` | ✅ Created |
+   | Laptop Storage | `laptop/tests/test_storage.py` | ✅ Created |
+
+4. **Testing Workflow**
+   ```
+   1. Add new test file for component
+   2. Write tests for all public functions
+   3. Run tests (they should fail initially)
+   4. Implement code to make tests pass
+   5. Run full test suite to ensure no regressions
+   6. Check coverage meets 80% minimum
+   ```
+
+5. **Integration Testing**
+   - End-to-end tests in root `tests/` directory
+   - Test complete pipeline: Edge → LoRa → Receiver → UART → Laptop → DB
+   - Hardware-in-the-loop tests where possible
+
+6. **Regression Protection**
+   - All existing tests must pass after any change
+   - New code must not reduce overall test coverage
+   - Breaking changes require updating affected tests
+
+---
+
 ## Getting Started for a Fresh Session
 
 1. Read the PRD: `Documentation/Mistral/PoC/prd.md`
@@ -276,7 +328,9 @@ After PoC completion, the project will continue in an **agile format with sprint
 3. Check the `Documentation/Mistral/PoC/` directory for any additional documents
 4. Create the project directory structure (see above)
 5. Begin with tasks in the **To Do** column, respecting dependencies shown in Workflow Notes
-6. Use the Resources section to access relevant documentation
-7. Follow the PoC Timeline as a guide for the 1-week deadline
-8. Move tasks to **In Progress** as you begin working on them
-9. Verify each component using the Testing Checklist
+6. **Write tests first** for any new functionality (see Testing Requirements above)
+7. Use the Resources section to access relevant documentation
+8. Follow the PoC Timeline as a guide for the 1-week deadline
+9. Move tasks to **In Progress** as you begin working on them
+10. Verify each component using the Testing Checklist
+11. Run `pytest` before considering any task complete

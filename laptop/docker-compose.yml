@@ -1,0 +1,43 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: edge-ai-postgres
+    environment:
+      POSTGRES_USER: edge_user
+      POSTGRES_PASSWORD: edge_password
+      POSTGRES_DB: edge_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U edge_user -d edge_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: edge-ai-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: edge_db
+      DB_USER: edge_user
+      DB_PASSWORD: edge_password
+    devices:
+      - "/dev/ttyUSB0:/dev/ttyUSB0"  # Adjust based on your UART device
+    volumes:
+      - ./src:/app/src
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

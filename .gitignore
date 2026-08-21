@@ -61,5 +61,19 @@ tmp/
 out/
 build/
 
+# ESP32/Arduino
+*.elf
+*.bin
+*.hex
+*.eep
+*.lst
+*.map
+*.sym
+
+# PlatformIO
+.pio/
+.pioenvs/
+platformio.ini
+
 # Logs
 *.log

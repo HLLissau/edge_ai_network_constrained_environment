@@ -39,6 +39,34 @@ Edge Device → LoRa (RFM96W 433 MHz) → Receiver → UART-over-USB → Laptop 
 
 ---
 
+## Current Status
+
+**Phase: Proof of Concept (PoC) - In Progress**
+
+### ✅ Completed
+- [x] Project documentation (PRD, READMEs)
+- [x] Directory structure created
+- [x] Laptop Python codebase:
+  - UART receiver module (`laptop/src/receiver.py`)
+  - Data processor module (`laptop/src/processor.py`)
+  - PostgreSQL storage module (`laptop/src/storage.py`)
+  - Docker configuration (Dockerfile, docker-compose.yml)
+  - Unit tests for all modules
+  - Test fixtures and pytest configuration
+- [x] Rigid testing requirements documented
+
+### 🔄 In Progress
+- Hardware setup (user handling)
+- Docker environment setup
+
+### ⏳ Pending
+- Edge device firmware (C)
+- Receiver firmware (C)
+- Integration testing
+- End-to-end pipeline verification
+
+---
+
 ## Project Phases
 
 ### Phase 1: Proof of Concept (PoC) - < 1 Week
@@ -162,6 +190,54 @@ After PoC, the project continues with agile sprints focusing on:
 To be resolved during PoC development:
 1. What specific spreading factor (SF), bandwidth (BW), and coding rate (CR) should be used for LoRa in the PoC?
 2. What baud rate should be used for UART-over-USB communication?
+
+---
+
+## Testing Strategy
+
+### Rigid Testing Requirements
+To ensure new additions do not break current implementation, this project enforces:
+
+1. **Test-Driven Development (TDD)**
+   - All new features must have corresponding tests before implementation
+   - Tests must pass before code is considered complete
+
+2. **Test Coverage**
+   - Minimum 80% code coverage required for all Python code
+   - Use `pytest --cov` to verify coverage
+   - Coverage reports must be reviewed before merging
+
+3. **Test Types**
+   | Type | Location | Purpose |
+   |------|----------|---------|
+   | Unit Tests | `*/tests/` | Test individual functions in isolation |
+   | Integration Tests | `*/tests/` | Test component interactions |
+   | End-to-End Tests | `tests/` | Test complete system workflow |
+
+4. **Continuous Integration**
+   - All tests must pass before code is committed
+   - Tests run automatically on push/pull requests
+   - Database tests are marked and can be skipped with `-m "not database"`
+
+5. **Test Execution**
+   ```bash
+   # Run all tests
+   pytest
+   
+   # Run with coverage
+   pytest --cov=src --cov-report=term-missing
+   
+   # Run only fast tests
+   pytest -m "not slow and not integration and not database"
+   
+   # Run specific test file
+   pytest tests/test_processor.py -v
+   ```
+
+6. **Test Data**
+   - Sample test messages in `tests/fixtures/`
+   - Mock objects for hardware dependencies
+   - Test database uses separate instance from production
 
 ---
 
