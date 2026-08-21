@@ -12,8 +12,11 @@
 
 #include "lora_handler.h"
 #include "message.h"
+#include "config.h"  // For TEST_MESSAGE_INTERVAL_MS
 #include "esp_log.h"
 #include "string.h"
+#include "freertos/FreeRTOS.h"  // Must be included before task.h
+#include "freertos/task.h"  // For vTaskDelay, pdMS_TO_TICKS
 #include <stdio.h>   // For vsnprintf, snprintf
 #include <stdarg.h>  // For va_list, va_start, va_end
 
@@ -180,6 +183,10 @@ int lora_receive(lora_handler_t* handler, char* buffer, size_t buffer_size) {
     _lora_log(DEBUG_LEVEL_VERBOSE, "Generated test message: %s", buffer);
     
     message_free(json);
+    
+    // Rate limit test messages
+    vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
+    
     return json_len;
     
     #else

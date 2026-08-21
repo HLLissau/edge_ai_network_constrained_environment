@@ -23,76 +23,42 @@
 #define UART_CTS             UART_PIN_NO_CHANGE
 
 // ============================================================================
-// DEFAULT VALUES (if Kconfig not used)
+// DEFAULT VALUES
+// These match the values in sdkconfig.defaults
 // ============================================================================
 
-#ifndef MAX_MESSAGE_SIZE
-#define MAX_MESSAGE_SIZE         512
-#endif
+// Test mode - y/n, defaults to y for PoC
+#define TEST_MODE true
 
-#ifndef MAX_BITSTRING_SIZE
-#define MAX_BITSTRING_SIZE       1024
-#endif
+// UART
+#define SERIAL_BAUD_RATE 115200
 
-#ifndef SERIAL_BAUD_RATE
-#define SERIAL_BAUD_RATE          115200
-#endif
+// Message sizes
+#define MAX_MESSAGE_SIZE 512
+#define MAX_BITSTRING_SIZE 1024
 
-#ifndef TEST_MODE
-#define TEST_MODE                false
-#endif
-
-#ifndef TEST_MESSAGE_INTERVAL_MS
+// Test message settings
 #define TEST_MESSAGE_INTERVAL_MS 2000
-#endif
+#define TEST_MESSAGE_COUNT 0
 
-#ifndef TEST_MESSAGE_COUNT
-#define TEST_MESSAGE_COUNT       0
-#endif
+// Debug
+#define DEBUG_ENABLED true
+#define DEBUG_LEVEL 3
 
-#ifndef DEBUG_ENABLED
-#define DEBUG_ENABLED            true
-#endif
-
-#ifndef DEBUG_LEVEL
-#define DEBUG_LEVEL              3
-#endif
-
-#ifndef LED_FEEDBACK_ENABLED
-#define LED_FEEDBACK_ENABLED     true
-#endif
-
-#ifndef LED_PIN
-#define LED_PIN                  GPIO_NUM_2
-#endif
+// LED
+#define LED_FEEDBACK_ENABLED true
+#define LED_PIN GPIO_NUM_2
 
 // ============================================================================
 // LoRa PIN CONFIGURATION
 // ============================================================================
 
-#ifndef LORA_CS_PIN
-#define LORA_CS_PIN              GPIO_NUM_8
-#endif
-
-#ifndef LORA_SCK_PIN
-#define LORA_SCK_PIN             GPIO_NUM_11
-#endif
-
-#ifndef LORA_MISO_PIN
-#define LORA_MISO_PIN            GPIO_NUM_12
-#endif
-
-#ifndef LORA_MOSI_PIN
-#define LORA_MOSI_PIN            GPIO_NUM_13
-#endif
-
-#ifndef LORA_RST_PIN
-#define LORA_RST_PIN             GPIO_NUM_9
-#endif
-
-#ifndef LORA_IRQ_PIN
-#define LORA_IRQ_PIN             GPIO_NUM_10
-#endif
+#define LORA_CS_PIN GPIO_NUM_8
+#define LORA_SCK_PIN GPIO_NUM_11
+#define LORA_MISO_PIN GPIO_NUM_12
+#define LORA_MOSI_PIN GPIO_NUM_13
+#define LORA_RST_PIN GPIO_NUM_9
+#define LORA_IRQ_PIN GPIO_NUM_10
 
 // ============================================================================
 // LoRa PARAMETERS

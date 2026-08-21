@@ -306,7 +306,7 @@ void app_main(void) {
         NULL,                  // Parameters
         5,                     // Priority (0-25, higher = more important)
         NULL,                  // Task handle
-        APP_CPU_NUM            // Core (0 or 1)
+        0                     // Core 0 (PRO CPU)
     );
     
     // Statistics task (low priority)
@@ -317,7 +317,7 @@ void app_main(void) {
         NULL,                  // Parameters
         1,                     // Priority
         NULL,                  // Task handle
-        APP_CPU_NUM            // Core
+        0                     // Core 0 (PRO CPU)
     );
     
     ESP_LOGI(TAG, "Tasks created successfully");
