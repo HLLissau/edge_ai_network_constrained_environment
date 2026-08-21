@@ -89,6 +89,7 @@ class UARTReceiver:
     def receive_message(self) -> Optional[str]:
         """
         Receive a single JSON message from UART.
+        Filters out non-JSON lines (debug logs, ANSI color codes).
         Returns raw message string or None if no data.
         """
         if not self.serial_conn or not self.serial_conn.is_open:
@@ -98,9 +99,30 @@ class UARTReceiver:
         try:
             # Read line (assuming JSON messages are line-delimited)
             line = self.serial_conn.readline().decode('utf-8').strip()
-            if line:
-                logger.debug(f"Received raw message: {line}")
-                return line
+            if not line:
+                return None
+            
+            # Filter out ANSI color codes from ESP32 logs
+            # Remove common ANSI escape sequences
+            clean_line = line
+            for ansi_code in ['\x1b[0;32m', '\x1b[0m', '\x1b[33m', '\x1b[31m', '\x1b[36m', '\x1b[0;31m']:
+                clean_line = clean_line.replace(ansi_code, '')
+            
+            # Filter out ESP32 debug log lines that aren't JSON
+            # ESP32 logs look like: "I (1234) MAIN: Forwarded message: {json}"
+            # Extract the JSON part if present
+            if 'Forwarded message: ' in clean_line:
+                clean_line = clean_line.split('Forwarded message: ')[-1]
+            
+            # Only return lines that look like JSON (start with '{')
+            if clean_line.startswith('{'):
+                logger.debug(f"Received JSON message: {clean_line}")
+                return clean_line
+            else:
+                # Log non-JSON lines at debug level (they're ESP32 system logs)
+                logger.debug(f"Filtered non-JSON line: {clean_line[:100]}")
+                return None
+            
             return None
         except Exception as e:
             logger.error(f"Error reading from serial: {e}")

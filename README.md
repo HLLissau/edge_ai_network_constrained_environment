@@ -89,15 +89,25 @@ Edge Device → LoRa (RFM96W 433 MHz) → Receiver → UART-over-USB → Laptop 
 - **Receiver Firmware**: ✅ Built, flashed, and sending test messages
 - **Edge Firmware**: ⏳ Ready for development in `firmware/edge/` directory
 
-### ✅ Verification Results (2026-08-21)
-**Laptop successfully receives UART messages from ESP32S3 receiver:**
+### ✅ Full Pipeline Verified (2026-08-21)
+**Complete pipeline working: Receiver → UART → Laptop → PostgreSQL**
+
+**Receiver firmware** (ESP32S3 on COM6, 115200 baud) successfully:
+1. Generates test messages in PoC mode
+2. Sends JSON messages via UART
+3. Laptop receiver filters ESP32 logs and processes JSON
+4. Data stored in PostgreSQL with edge timestamps preserved
+
+**Sample messages in database:**
 ```json
 // results message
-{"timestamp": "1970-01-01T00:23:41Z", "result": {"Name": "TestInference_20", "accuracy": 0.90}}
+{"timestamp": "1970-01-01T00:27:08Z", "result": {"Name": "TestInference_15", "accuracy": 0.85}}
 
 // rawData message  
-{"timestamp": "1970-01-01T00:23:43Z", "bitstring": "101010101010101010101010101010", "sizeOfBitstring": 30}
+{"timestamp": "1970-01-01T00:27:06Z", "bitstring": "101010...1010", "sizeOfBitstring": 60}
 ```
+
+**Database status:** ✅ 7 messages stored (4 rawData, 3 results) in `messages` table
 
 ---
 

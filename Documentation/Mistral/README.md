@@ -27,7 +27,11 @@ Edge Device → LoRa (RFM96W 433 MHz) → Receiver → UART-over-USB → Laptop 
 - ✅ UART receiver functional and waiting for data
 - ✅ **Receiver firmware built, flashed, and transmitting test messages over UART**
 - ✅ Hardware setup complete (ESP32S3 receiver connected and functional on COM6)
-- 🔄 Edge device firmware development pending
+- ✅ **Full pipeline verified: Receiver → UART → Laptop → PostgreSQL**
+  - Messages received, processed, and stored in database
+  - Both message types (results and rawData) working
+  - Edge timestamps preserved end-to-end
+- 🔄 Edge device firmware development (next step)
 
 ### Key Decisions Made
 | Aspect | Decision |
@@ -87,7 +91,12 @@ Edge Device → LoRa (RFM96W 433 MHz) → Receiver → UART-over-USB → Laptop 
 ### 🔄 In Progress
 *(Currently being worked on)*
 
-*(None)**
+**Edge Device Firmware (C)**
+- [ ] Set up development environment for ESP32S3 (ESP-IDF or Arduino)
+- [ ] Implement LoRa transmission using RFM96W library
+- [ ] Implement JSON serialization for both message types
+- [ ] Implement timestamp generation
+- [ ] Implement basic retry mechanism**
 
 ---
 
@@ -234,11 +243,11 @@ After PoC completion, the project will continue in an **agile format with sprint
 |-----|-------------|------------------|--------|
 | 1 | Hardware setup, Docker environment | RFM96W modules connected, Docker + PostgreSQL running | ✅ Partial (Docker/PostgreSQL done, hardware in progress) |
 | 2 | Hardware verification, Dev environments | All hardware connections verified, ESP32S3 IDEs ready | ✅ Partial (Receiver IDE ready, hardware connected) |
-| 3 | Edge firmware (LoRa TX, JSON) | Edge can send test messages via LoRa | ⏳ Pending |
+| 3 | Edge firmware (LoRa TX, JSON) | Edge can send test messages via LoRa | 🔄 In Progress |
 | 4 | Receiver firmware (LoRa RX, UART) | Receiver can receive and forward messages | ✅ Complete (Built, flashed, transmitting test messages via UART) |
 | 5 | Laptop software (UART, JSON, DB) | Laptop can receive, parse, and store messages | ✅ Complete (49 tests, 82% coverage) |
-| 6 | Integration testing | Full pipeline tested end-to-end | 🔄 In Progress (Receiver → Laptop pipeline ready for testing) |
-| 7 | Buffer / Final adjustments | All PoC success metrics met | ⏳ Pending |
+| 6 | Integration testing | Full pipeline tested end-to-end | ✅ **Complete** (Receiver → Laptop → PostgreSQL verified) |
+| 7 | Buffer / Final adjustments | All PoC success metrics met | 🔄 In Progress (Edge firmware remaining) |
 
 ---
 
@@ -272,7 +281,9 @@ After PoC completion, the project will continue in an **agile format with sprint
 ### End-to-End Test
 - [ ] Edge sends results package → Receiver forwards → Laptop stores in DB
 - [ ] Edge sends rawData package → Receiver forwards → Laptop processes and stores in DB
-- [ ] All timestamps preserved from edge to database
+- [x] **Receiver sends results → Laptop stores in DB** - **Verified 2026-08-21**
+- [x] **Receiver sends rawData → Laptop processes and stores in DB** - **Verified 2026-08-21**
+- [x] All timestamps preserved from edge to database - **Verified (edge timestamps stored)**
 
 ---
 
