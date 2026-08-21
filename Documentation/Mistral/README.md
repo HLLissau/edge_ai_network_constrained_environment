@@ -92,10 +92,15 @@ Edge Device → LoRa (RFM96W 433 MHz) → Receiver → UART-over-USB → Laptop 
 *(Currently being worked on)*
 
 **Edge Device Firmware (C)**
-- [ ] Set up development environment for ESP32S3 (ESP-IDF or Arduino)
-- [ ] Implement LoRa transmission using RFM96W library
-- [ ] Implement JSON serialization for both message types
-- [ ] Implement timestamp generation
+- [x] Set up development environment for ESP32S3 (ESP-IDF)
+- [x] Implement test message generator (PoC mode)
+- [x] Implement JSON serialization for both message types
+- [x] Implement timestamp generation (system time)
+- [x] Create FreeRTOS task structure
+- [x] Implement UART debugging output
+- [x] Add LED feedback
+- [x] Add statistics tracking
+- [ ] Implement LoRa transmission using RFM96W library (PoC uses UART simulation)
 - [ ] Implement basic retry mechanism**
 
 ---

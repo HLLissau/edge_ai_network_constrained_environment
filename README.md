@@ -71,11 +71,18 @@ Edge Device → LoRa (RFM96W 433 MHz) → Receiver → UART-over-USB → Laptop 
   - Test messages sent every 2 seconds via UART
   - Hardware verified on COM6
 
+### ✅ Completed (Edge Firmware - PoC)
+- [x] **Edge firmware**: Built and ready for flash
+  - PoC mode generates test messages (results and rawData)
+  - UART debugging output at 115200 baud
+  - FreeRTOS tasks with statistics
+  - JSON serialization for both message types
+
 ### 🔄 In Progress
 - Hardware setup (Edge ESP32S3 with RFM96W module)
-- Edge device firmware (C) development
 
 ### ⏳ Pending
+- Build and flash edge firmware to ESP32S3
 - Integration testing (Edge → LoRa → Receiver → UART → Laptop)
 - End-to-end pipeline verification
 
@@ -138,13 +145,45 @@ After PoC, the project continues with agile sprints focusing on:
 .
 ├── README.md                     # This file - project overview
 ├── firmware/                      # ESP32S3 firmware (edge + receiver)
-│   ├── edge/
-│   └── receiver/
+│   ├── edge/                      # Edge device firmware
+│   │   ├── CMakeLists.txt
+│   │   ├── sdkconfig.defaults
+│   │   ├── main/
+│   │   │   ├── CMakeLists.txt
+│   │   │   └── edge_main.c
+│   │   └── components/
+│   │       ├── config/
+│   │       ├── uart/
+│   │       ├── lora/
+│   │       ├── message/
+│   │       └── cjson/
+│   └── receiver/                  # Receiver firmware
+│       ├── CMakeLists.txt
+│       ├── sdkconfig.defaults
+│       ├── main/
+│       │   ├── CMakeLists.txt
+│       │   └── receiver_main.c
+│       └── components/
+│           ├── config/
+│           ├── uart/
+│           ├── lora/
+│           ├── message/
+│           └── cjson/
 ├── laptop/                        # Laptop communication pipeline (PoC)
 │   ├── src/
+│   │   ├── receiver.py
+│   │   ├── processor.py
+│   │   └── storage.py
+│   ├── requirements.txt
+│   ├── Dockerfile
 │   └── docker-compose.yml
 ├── ai_training/                  # Laptop AI training project (post-PoC)
 │   ├── src/
+│   │   ├── models/
+│   │   ├── datasets/
+│   │   └── training.py
+│   ├── requirements.txt
+│   ├── Dockerfile
 │   └── docker-compose.yml
 ├── tests/                         # Test scripts
 │   ├── edge_tests/
