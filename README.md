@@ -83,10 +83,21 @@ Edge Device → LoRa (RFM96W 433 MHz) → Receiver → UART-over-USB → Laptop 
 - **Docker/PostgreSQL**: ✅ Running (container: edge-ai-postgres, port: 5432)
 - **Laptop Component**: ✅ 100% functional with 82% test coverage
 - **All laptop tests passing**: ✅ 49/49
-- **UART Receiver**: ✅ Running and waiting for serial data on COM6
+- **UART Receiver**: ✅ Running and **receiving JSON messages from receiver on COM6**
+  - ✅ Both message types verified: results and rawData
 - **Hardware**: ✅ Receiver ESP32S3 connected and transmitting on COM6
 - **Receiver Firmware**: ✅ Built, flashed, and sending test messages
 - **Edge Firmware**: ⏳ Ready for development in `firmware/edge/` directory
+
+### ✅ Verification Results (2026-08-21)
+**Laptop successfully receives UART messages from ESP32S3 receiver:**
+```json
+// results message
+{"timestamp": "1970-01-01T00:23:41Z", "result": {"Name": "TestInference_20", "accuracy": 0.90}}
+
+// rawData message  
+{"timestamp": "1970-01-01T00:23:43Z", "bitstring": "101010101010101010101010101010", "sizeOfBitstring": 30}
+```
 
 ---
 

@@ -10,6 +10,7 @@ This firmware runs on the **ESP32S3 receiver device** using **ESP-IDF** (Espress
 - Hardware: ESP32S3 receiver connected on COM6
 - UART: 115200 baud, forwarding test messages every 2 seconds
 - Mode: PoC (test message generator active)
+- **Laptop verification**: ✅ Successfully receives both results and rawData JSON messages via UART
 
 ## Project Structure
 

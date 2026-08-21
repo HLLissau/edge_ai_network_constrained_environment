@@ -258,6 +258,9 @@ After PoC completion, the project will continue in an **agile format with sprint
 - [ ] Edge: Retry mechanism functions
 - [x] Receiver: Test message generation (PoC mode) - **Verified**
 - [x] Receiver: UART forwarding to laptop works (115200 baud) - **Verified**
+- [x] **Laptop receives both message types via UART** - **Verified 2026-08-21**
+  - ✅ results: `{"timestamp": "...", "result": {"Name": "...", "accuracy": ...}}`
+  - ✅ rawData: `{"timestamp": "...", "bitstring": "...", "sizeOfBitstring": N}`
 
 ### Laptop Verification
 - [x] UART receiver captures incoming data - **Verified via manual test**
