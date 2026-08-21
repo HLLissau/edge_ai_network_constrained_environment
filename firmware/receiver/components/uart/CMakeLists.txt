@@ -1,0 +1,8 @@
+# UART Component
+# Handles UART communication for the receiver
+
+idf_component_register(
+    SRCS "uart_handler.c"
+    INCLUDE_DIRS "include"
+    REQUIRES driver config
+)

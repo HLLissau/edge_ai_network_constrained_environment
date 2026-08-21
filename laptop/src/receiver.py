@@ -158,8 +158,22 @@ class UARTReceiver:
                         logger.warning(f"Missing required field: {field}")
                         return False
             
+            # Recursively validate nested objects
+            if "properties" in schema:
+                for field, field_schema in schema["properties"].items():
+                    if field in message:
+                        # Check nested required fields
+                        if isinstance(field_schema, dict) and field_schema.get("properties"):
+                            nested_obj = message.get(field, {})
+                            if isinstance(nested_obj, dict):
+                                if field_schema.get("required"):
+                                    for nested_field in field_schema["required"]:
+                                        if nested_field not in nested_obj:
+                                            logger.warning(f"Missing nested required field: {field}.{nested_field}")
+                                            return False
+            
             # Additional type checks for rawData
-            if "bitstring" in schema:
+            if "bitstring" in message:
                 bitstring = message.get("bitstring", "")
                 size = message.get("sizeOfBitstring", 0)
                 if len(bitstring) > 1024:
@@ -205,6 +219,31 @@ def main():
         logger.info("Shutting down...")
     finally:
         receiver.disconnect()
+
+
+def create_receiver(port: str = None, baudrate: int = None) -> UARTReceiver:
+    """
+    Factory function to create a UARTReceiver with environment configuration.
+    Useful for testing and dependency injection.
+    
+    Args:
+        port: Serial port (defaults to SERIAL_PORT env or /dev/ttyUSB0)
+        baudrate: Baud rate (defaults to SERIAL_BAUD env or 115200)
+    
+    Returns:
+        Configured UARTReceiver instance
+    """
+    import os
+    from dotenv import load_dotenv
+    
+    load_dotenv()
+    
+    if port is None:
+        port = os.getenv('SERIAL_PORT', '/dev/ttyUSB0')
+    if baudrate is None:
+        baudrate = int(os.getenv('SERIAL_BAUD', '115200'))
+    
+    return UARTReceiver(port=port, baudrate=baudrate)
 
 
 if __name__ == "__main__":

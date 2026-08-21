@@ -88,6 +88,15 @@ class TestUARTReceiver:
         result = receiver.receive_message()
         assert result is None
     
+    def test_receive_message_exception(self, receiver, mock_serial):
+        """Test receiving when serial read raises exception."""
+        import serial
+        mock_serial.readline.side_effect = serial.SerialException("Read error")
+        receiver.serial_conn = mock_serial
+        
+        result = receiver.receive_message()
+        assert result is None
+    
     @patch('src.receiver.storage.store_results')
     def test_process_results_message(self, mock_store, receiver, mock_serial):
         """Test processing a results message."""
@@ -180,6 +189,46 @@ class TestValidation:
         assert result is False
 
 
+class TestErrorLogging:
+    """Tests for error logging paths."""
+    
+    @patch('src.receiver.storage.log_error')
+    def test_process_results_invalid_schema(self, mock_log, receiver, mock_serial):
+        """Test processing results with invalid schema logs error."""
+        mock_serial.readline.return_value = b'{"timestamp": "2024-01-01", "result": {"Name": "test"}}'
+        receiver.serial_conn = mock_serial
+        
+        result = receiver.process_incoming()
+        
+        assert result is False
+        mock_log.assert_called_once()
+    
+    @patch('src.receiver.processor.process_rawdata')
+    @patch('src.receiver.storage.store_rawdata')
+    def test_process_rawdata_success(self, mock_store, mock_process, receiver, mock_serial):
+        """Test processing rawData successfully."""
+        mock_serial.readline.return_value = b'{"timestamp": "2024-01-01", "bitstring": "1010", "sizeOfBitstring": 4}'
+        receiver.serial_conn = mock_serial
+        mock_process.return_value = {"status": "processed"}
+        
+        result = receiver.process_incoming()
+        
+        assert result is True
+        mock_store.assert_called_once()
+        mock_process.assert_called_once()
+    
+    @patch('src.receiver.storage.log_error')
+    def test_process_rawdata_invalid_schema(self, mock_log, receiver, mock_serial):
+        """Test processing rawData with invalid schema logs error."""
+        mock_serial.readline.return_value = b'{"timestamp": "2024-01-01", "bitstring": "1" * 1025, "sizeOfBitstring": 1025}'
+        receiver.serial_conn = mock_serial
+        
+        result = receiver.process_incoming()
+        
+        assert result is False
+        mock_log.assert_called_once()
+
+
 class TestSchemas:
     """Tests for message schemas."""
     
@@ -197,3 +246,20 @@ class TestSchemas:
         assert "timestamp" in RAWDATA_SCHEMA["properties"]
         assert "bitstring" in RAWDATA_SCHEMA["properties"]
         assert "sizeOfBitstring" in RAWDATA_SCHEMA["properties"]
+
+
+class TestMain:
+    """Tests for main entry point and factory function."""
+    
+    @patch('src.receiver.UARTReceiver')
+    def test_create_receiver_override(self, mock_receiver):
+        """Test create_receiver with override parameters."""
+        from src.receiver import create_receiver
+        
+        mock_instance = MagicMock()
+        mock_receiver.return_value = mock_instance
+        
+        receiver = create_receiver(port='/dev/ttyUSB1', baudrate=57600)
+        
+        mock_receiver.assert_called_once_with(port='/dev/ttyUSB1', baudrate=57600)
+        assert receiver == mock_instance

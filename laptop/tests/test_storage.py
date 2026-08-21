@@ -21,9 +21,12 @@ from src.storage import (
 @pytest.fixture
 def mock_storage():
     """Create a mock PostgreSQLStorage instance."""
-    with patch('src.storage.psycopg2.connect'):
+    with patch('src.storage.psycopg2.connect') as mock_connect, \
+         patch('src.storage.psycopg2.Error') as mock_error:
+        mock_conn = MagicMock()
+        mock_connect.return_value = mock_conn
         storage = PostgreSQLStorage()
-        storage.connection = MagicMock()
+        storage.connection = mock_conn
         return storage
 
 
@@ -47,11 +50,18 @@ class TestPostgreSQLStorage:
     
     def test_connect_failure(self):
         """Test database connection failure."""
-        with patch('src.storage.psycopg2.connect') as mock_connect:
-            mock_connect.side_effect = Exception("Connection failed")
-            storage = PostgreSQLStorage()
+        import psycopg2
+        storage = PostgreSQLStorage()
+        
+        # Mock the connect function to raise an error
+        original_connect = psycopg2.connect
+        psycopg2.connect = MagicMock(side_effect=psycopg2.Error("Connection failed"))
+        
+        try:
             result = storage.connect()
             assert result is False
+        finally:
+            psycopg2.connect = original_connect
     
     def test_disconnect(self, mock_storage):
         """Test closing database connection."""
@@ -81,18 +91,28 @@ class TestPostgreSQLStorage:
         assert result is True
         mock_storage.connection.commit.assert_called_once()
     
-    def test_store_results_failure(self, mock_storage):
+    def test_store_results_failure(self):
         """Test storing results with database error."""
-        with patch.object(mock_storage.connection, 'cursor') as mock_cursor:
-            mock_cursor.side_effect = Exception("DB error")
-            
-            message = {
-                "timestamp": "2024-01-01T12:00:00",
-                "result": {"Name": "test", "accuracy": 0.95}
-            }
-            
-            result = mock_storage.store_results(message)
-            assert result is False
+        import psycopg2
+        storage = PostgreSQLStorage()
+        
+        # Create mock connection and cursor
+        mock_conn = MagicMock()
+        storage.connection = mock_conn
+        
+        # Mock cursor to raise exception on enter
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = MagicMock(side_effect=psycopg2.Error("DB error"))
+        mock_cursor.__exit__ = MagicMock()
+        mock_conn.cursor.return_value = mock_cursor
+        
+        message = {
+            "timestamp": "2024-01-01T12:00:00",
+            "result": {"Name": "test", "accuracy": 0.95}
+        }
+        
+        result = storage.store_results(message)
+        assert result is False
     
     def test_store_rawdata_success(self, mock_storage, mock_cursor):
         """Test storing rawData message with processed data."""
@@ -112,20 +132,30 @@ class TestPostgreSQLStorage:
         assert result is True
         mock_storage.connection.commit.assert_called_once()
     
-    def test_store_rawdata_failure(self, mock_storage):
+    def test_store_rawdata_failure(self):
         """Test storing rawData with database error."""
-        with patch.object(mock_storage.connection, 'cursor') as mock_cursor:
-            mock_cursor.side_effect = Exception("DB error")
-            
-            message = {
-                "timestamp": "2024-01-01T12:00:00",
-                "bitstring": "1010",
-                "sizeOfBitstring": 4
-            }
-            processed = {"status": "processed"}
-            
-            result = mock_storage.store_rawdata(message, processed)
-            assert result is False
+        import psycopg2
+        storage = PostgreSQLStorage()
+        
+        # Create mock connection and cursor
+        mock_conn = MagicMock()
+        storage.connection = mock_conn
+        
+        # Mock cursor to raise exception on enter
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = MagicMock(side_effect=psycopg2.Error("DB error"))
+        mock_cursor.__exit__ = MagicMock()
+        mock_conn.cursor.return_value = mock_cursor
+        
+        message = {
+            "timestamp": "2024-01-01T12:00:00",
+            "bitstring": "1010",
+            "sizeOfBitstring": 4
+        }
+        processed = {"status": "processed"}
+        
+        result = storage.store_rawdata(message, processed)
+        assert result is False
     
     def test_log_error_with_dict(self, mock_storage, mock_cursor):
         """Test logging error with dict message."""
@@ -151,25 +181,88 @@ class TestPostgreSQLStorage:
         assert result is True
         mock_storage.connection.commit.assert_called_once()
     
-    def test_get_message_count(self, mock_storage, mock_cursor):
+    @patch('src.storage.psycopg2.connect')
+    def test_get_message_count(self, mock_connect):
         """Test getting message count."""
-        mock_cursor.fetchone.return_value = (42,)
-        mock_storage.connection.cursor.return_value.__enter__ = mock_cursor
-        mock_storage.connection.cursor.return_value.__exit__ = MagicMock()
+        mock_conn = MagicMock()
+        mock_connect.return_value = mock_conn
         
-        count = mock_storage.get_message_count()
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_cursor.__exit__ = MagicMock()
+        mock_cursor.fetchone.return_value = (42,)
+        mock_conn.cursor.return_value = mock_cursor
+        
+        storage = PostgreSQLStorage()
+        storage.connection = mock_conn
+        
+        count = storage.get_message_count()
         
         assert count == 42
     
-    def test_get_error_count(self, mock_storage, mock_cursor):
+    @patch('src.storage.psycopg2.connect')
+    def test_get_error_count(self, mock_connect):
         """Test getting error count."""
-        mock_cursor.fetchone.return_value = (5,)
-        mock_storage.connection.cursor.return_value.__enter__ = mock_cursor
-        mock_storage.connection.cursor.return_value.__exit__ = MagicMock()
+        mock_conn = MagicMock()
+        mock_connect.return_value = mock_conn
         
-        count = mock_storage.get_error_count()
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_cursor.__exit__ = MagicMock()
+        mock_cursor.fetchone.return_value = (5,)
+        mock_conn.cursor.return_value = mock_cursor
+        
+        storage = PostgreSQLStorage()
+        storage.connection = mock_conn
+        
+        count = storage.get_error_count()
         
         assert count == 5
+
+
+class TestDatabaseInitialization:
+    """Tests for database initialization."""
+    
+    @patch('src.storage.psycopg2.connect')
+    def test_initialize_database_tables(self, mock_connect):
+        """Test that database tables are created on first connect."""
+        import psycopg2
+        mock_conn = MagicMock()
+        mock_connect.return_value = mock_conn
+        
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = MagicMock(return_value=mock_cursor)
+        mock_cursor.__exit__ = MagicMock()
+        mock_conn.cursor.return_value = mock_cursor
+        mock_conn.commit = MagicMock()
+        
+        storage = PostgreSQLStorage()
+        storage.connection = mock_conn
+        storage._initialize_database()
+        
+        # Should create messages table, error_log table, and indexes
+        assert mock_cursor.__enter__().execute.call_count >= 3
+        mock_conn.commit.assert_called_once()
+    
+    @patch('src.storage.psycopg2.connect')
+    def test_initialize_database_failure(self, mock_connect):
+        """Test database initialization handles errors gracefully."""
+        import psycopg2
+        mock_conn = MagicMock()
+        mock_connect.return_value = mock_conn
+        
+        mock_cursor = MagicMock()
+        mock_cursor.__enter__ = MagicMock(side_effect=psycopg2.Error("DB error"))
+        mock_cursor.__exit__ = MagicMock()
+        mock_conn.cursor.return_value = mock_cursor
+        mock_conn.rollback = MagicMock()
+        
+        storage = PostgreSQLStorage()
+        storage.connection = mock_conn
+        
+        # Should not raise, just log
+        storage._initialize_database()
+        mock_conn.rollback.assert_called_once()
 
 
 class TestConvenienceFunctions:

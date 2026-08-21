@@ -1,0 +1,112 @@
+# ESP-IDF Default Configuration for Receiver Firmware
+# DTU Masters Thesis Project
+
+# ============================================================================
+# ESP32S3 Specific Configuration
+# ============================================================================
+
+# Set target chip to ESP32S3
+CONFIG_IDF_TARGET="esp32s3"
+
+# Enable USB CDC (for UART-over-USB to laptop)
+CONFIG_USB_CDC_ENABLE=y
+CONFIG_TINYUSB_CDC_RX_BUFSIZE=4096
+CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
+
+# ============================================================================
+# UART Configuration (Receiver -> Laptop)
+# ============================================================================
+
+# UART baud rate - must match laptop receiver.py (115200)
+CONFIG_UART_BAUD_RATE=115200
+
+# UART buffer sizes
+CONFIG_UART_RX_BUFSIZE=4096
+CONFIG_UART_TX_BUFSIZE=4096
+
+# ============================================================================
+# LoRa / SPI Configuration (Edge -> Receiver)
+# ============================================================================
+
+# SPI master configuration for RFM96W
+CONFIG_SPI_MASTER_ISR_IN_IRAM=y
+CONFIG_SPI_MASTER_IN_IRAM=y
+
+# Default SPI bus for LoRa
+CONFIG_LORA_SPI_HOST=SPI2_HOST
+CONFIG_LORA_SCK_PIN=11
+CONFIG_LORA_MISO_PIN=12
+CONFIG_LORA_MOSI_PIN=13
+CONFIG_LORA_CS_PIN=8
+
+# ============================================================================
+# FreeRTOS Configuration
+# ============================================================================
+
+# Task priorities
+CONFIG_FREERTOS_UNICORE=y
+CONFIG_FREERTOS_TICKLESS_IDLE=y
+
+# ============================================================================
+# Logging Configuration
+# ============================================================================
+
+# Enable logging
+CONFIG_LOG_DEFAULT_LEVEL=3
+CONFIG_LOG_COLORS=y
+
+# Enable timestamp in logs
+CONFIG_LOG_TIMESTAMP_SOURCE_RTOS=y
+
+# ============================================================================
+# WiFi / Bluetooth (Disabled for this project)
+# ============================================================================
+
+CONFIG_WIFI_ENABLED=n
+CONFIG_BT_ENABLED=n
+CONFIG_BLE_ENABLED=n
+
+# ============================================================================
+# Memory Configuration
+# ============================================================================
+
+# Increase stack sizes for tasks
+CONFIG_FREERTOS_TASK_STACK_ALLOCATION_TYPE=static
+CONFIG_MAIN_TASK_STACK_SIZE=8192
+
+# ============================================================================
+# PoC / Test Mode Configuration
+# ============================================================================
+
+# Enable test mode for PoC (set to n for production)
+CONFIG_TEST_MODE=y
+CONFIG_TEST_MESSAGE_INTERVAL_MS=2000
+
+# Number of test messages to send (0 = infinite)
+CONFIG_TEST_MESSAGE_COUNT=0
+
+# ============================================================================
+# Message Configuration
+# ============================================================================
+
+# Maximum message size (bytes)
+CONFIG_MAX_MESSAGE_SIZE=512
+
+# Maximum bitstring size for rawData messages
+CONFIG_MAX_BITSTRING_SIZE=1024
+
+# ============================================================================
+# Debug Configuration
+# ============================================================================
+
+# Enable debug output
+CONFIG_DEBUG_ENABLED=y
+CONFIG_DEBUG_LEVEL=3
+
+# ============================================================================
+# LED Configuration
+# ============================================================================
+
+# Enable LED feedback
+CONFIG_LED_FEEDBACK_ENABLED=y
+CONFIG_LED_PIN=2

@@ -88,6 +88,24 @@ class TestDataProcessor:
         
         assert result["status"] == "processed"
         assert result["original_size"] == 1024
+    
+    def test_process_missing_bitstring_key(self, processor):
+        """Test processing message with missing bitstring key."""
+        message = {
+            "timestamp": "2024-01-01T12:00:00",
+            "sizeOfBitstring": 8
+        }
+        result = processor.process_rawdata(message)
+        
+        assert result["status"] == "invalid"
+        assert result["error"] == "empty bitstring"
+    
+    def test_process_missing_all_fields(self, processor):
+        """Test processing empty message."""
+        message = {}
+        result = processor.process_rawdata(message)
+        
+        assert result["status"] == "invalid"
 
 
 class TestProcessRawdataFunction:
