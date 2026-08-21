@@ -160,9 +160,123 @@ After PoC completion, the project will continue in an **agile format with sprint
 
 ---
 
+## Project Directory Structure
+```
+/project-root/
+├── firmware/
+│   ├── edge/                  # ESP32S3 Sense firmware
+│   │   ├── src/
+│   │   ├── include/
+│   │   └── CMakeLists.txt
+│   └── receiver/              # ESP32S3 Receiver firmware
+│       ├── src/
+│       ├── include/
+│       └── CMakeLists.txt
+├── laptop/                   # Laptop communication pipeline (PoC)
+│   ├── src/
+│   │   ├── receiver.py       # UART receiver
+│   │   ├── processor.py      # rawData processing
+│   │   └── storage.py        # PostgreSQL storage
+│   ├── requirements.txt
+│   ├── Dockerfile
+│   └── docker-compose.yml
+├── ai_training/              # Laptop AI training project (post-PoC)
+│   ├── src/
+│   │   ├── models/
+│   │   ├── datasets/
+│   │   └── training.py
+│   ├── requirements.txt
+│   ├── Dockerfile
+│   └── docker-compose.yml
+├── tests/                    # Test scripts
+│   ├── edge_tests/
+│   ├── receiver_tests/
+│   ├── laptop_tests/
+│   └── ai_tests/
+└── Documentation/
+    └── Mistral/
+        ├── README.md          # This file
+        └── PoC/
+            └── prd.md         # Product Requirements Document
+```
+
+---
+
+## PoC Timeline (1 Week)
+
+| Day | Focus Areas | Key Deliverables |
+|-----|-------------|------------------|
+| 1 | Hardware setup, Docker environment | RFM96W modules connected, Docker + PostgreSQL running |
+| 2 | Hardware verification, Dev environments | All hardware connections verified, ESP32S3 IDEs ready |
+| 3 | Edge firmware (LoRa TX, JSON) | Edge can send test messages via LoRa |
+| 4 | Receiver firmware (LoRa RX, UART) | Receiver can receive and forward messages |
+| 5 | Laptop software (UART, JSON, DB) | Laptop can receive, parse, and store messages |
+| 6 | Integration testing | Full pipeline tested end-to-end |
+| 7 | Buffer / Final adjustments | All PoC success metrics met |
+
+---
+
+## Testing Checklist
+
+### Hardware Verification
+- [ ] RFM96W module responds on edge ESP32S3
+- [ ] RFM96W module responds on receiver ESP32S3
+- [ ] UART connection from receiver to laptop established
+- [ ] LoRa communication range test (close proximity)
+
+### Firmware Verification
+- [ ] Edge: LoRa transmission successful
+- [ ] Edge: JSON serialization works for both message types
+- [ ] Edge: Timestamp is generated and included
+- [ ] Edge: Retry mechanism functions
+- [ ] Receiver: LoRa reception successful
+- [ ] Receiver: UART forwarding to laptop works
+
+### Laptop Verification
+- [ ] UART receiver captures incoming data
+- [ ] JSON parsing validates message structure
+- [ ] rawData processing pipeline executes
+- [ ] PostgreSQL storage works for both message types
+- [ ] Error logging captures malformed data
+
+### End-to-End Test
+- [ ] Edge sends results package → Receiver forwards → Laptop stores in DB
+- [ ] Edge sends rawData package → Receiver forwards → Laptop processes and stores in DB
+- [ ] All timestamps preserved from edge to database
+
+---
+
+## Resources
+
+### Hardware Documentation
+- [Seed Studio Xiao ESP32S3 Sense](https://wiki.seeedstudio.com/XIAO_ESP32S3_Sense/) - Datasheet, pinout, specifications
+- [RFM96W LoRa Module](https://www.hoperf.com/modules/lora/RFM96W.html) - Datasheet and technical reference
+- [ESP32-S3 Datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf) - Official Espressif documentation
+
+### Software & Libraries
+- [ESP-IDF Framework](https://docs.espressif.com/projects/esp-idf/en/latest/) - Official ESP32 development framework
+- [Arduino-ESP32 Core](https://github.com/espressif/arduino-esp32) - Arduino support for ESP32
+- [RadioLib](https://github.com/jgromes/RadioLib) - Recommended C++ library for RFM96W (Arduino-compatible)
+- [pyserial](https://pyserial.readthedocs.io/en/latest/) - Python serial port library
+- [psycopg2](https://www.psycopg.org/docs/) - PostgreSQL adapter for Python
+- [Docker Documentation](https://docs.docker.com/) - Containerization guides
+- [Docker Compose](https://docs.docker.com/compose/) - Multi-container setup
+- [PostgreSQL](https://www.postgresql.org/docs/) - Database documentation
+
+### Development Tools
+- [PlatformIO](https://platformio.org/) - Cross-platform IDE for embedded development
+- [VS Code](https://code.visualstudio.com/) - Recommended editor with Docker integration
+
+---
+
 ## Getting Started for a Fresh Session
 
 1. Read the PRD: `Documentation/Mistral/PoC/prd.md`
-2. Review this README for current status and next steps
+2. Review this README for current status, Kanban board, and next steps
 3. Check the `Documentation/Mistral/PoC/` directory for any additional documents
-4. Begin with hardware setup, then proceed through the numbered development steps above
+4. Create the project directory structure (see above)
+5. Begin with tasks in the **To Do** column, respecting dependencies shown in Workflow Notes
+6. Use the Resources section to access relevant documentation
+7. Follow the PoC Timeline as a guide for the 1-week deadline
+8. Move tasks to **In Progress** as you begin working on them
+9. Verify each component using the Testing Checklist
