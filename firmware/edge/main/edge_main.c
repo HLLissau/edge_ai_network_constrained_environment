@@ -44,9 +44,6 @@ static const char* TAG = TAG_MAIN;
 // GLOBAL VARIABLES
 // ============================================================================
 
-// Message buffer
-static char message_buffer[MAX_MESSAGE_SIZE + 1]; // +1 for null terminator
-
 // Statistics
 static uint32_t g_messages_sent = 0;
 static uint32_t g_messages_failed = 0;
@@ -84,61 +81,6 @@ static void led_set(bool state) {}
 static void led_blink(int count, int duration_ms) {}
 
 #endif
-
-// ============================================================================
-// MESSAGE TRANSMISSION
-// ============================================================================
-
-/**
- * @brief Transmit a message via LoRa.
- * 
- * @param message The message to transmit
- * @return true if successful
- */
-static bool transmit_message(const char* message) {
-    if (!message || strlen(message) == 0) {
-        ESP_LOGW(TAG, "Empty message");
-        g_messages_failed++;
-        return false;
-    }
-    
-    // Validate message
-    message_type_t msg_type = message_get_type(message);
-    bool is_valid = false;
-    
-    switch (msg_type) {
-        case MSG_TYPE_RESULTS:
-            is_valid = message_validate_results(message);
-            break;
-        case MSG_TYPE_RAWDATA:
-            is_valid = message_validate_rawdata(message);
-            break;
-        case MSG_TYPE_UNKNOWN:
-        default:
-            ESP_LOGW(TAG, "Unknown message type, transmitting anyway");
-            is_valid = true;
-            break;
-    }
-    
-    if (!is_valid) {
-        ESP_LOGW(TAG, "Invalid message, transmitting anyway");
-    }
-    
-    // Send message via LoRa (or UART in PoC mode)
-    int sent_len = lora_transmit(&g_lora, message);
-    
-    if (sent_len > 0) {
-        g_messages_sent++;
-        g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000); // ms
-        ESP_LOGI(TAG, "Transmitted message: %s", message);
-        led_blink(1, 50);
-        return true;
-    } else {
-        g_messages_failed++;
-        ESP_LOGE(TAG, "Failed to transmit message");
-        return false;
-    }
-}
 
 // ============================================================================
 // STATISTICS & MONITORING

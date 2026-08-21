@@ -170,7 +170,7 @@ bool uart_send_ln(uart_handler_t* handler, const char* message) {
     return true;
 }
 
-void uart_flush(uart_handler_t* handler) {
+void uart_handler_flush(uart_handler_t* handler) {
     if (!handler || !handler->initialized) {
         return;
     }

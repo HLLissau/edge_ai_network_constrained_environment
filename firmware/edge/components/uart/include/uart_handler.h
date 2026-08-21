@@ -71,7 +71,7 @@ bool uart_send_ln(uart_handler_t* handler, const char* message);
  * 
  * @param handler Pointer to uart_handler_t structure
  */
-void uart_flush(uart_handler_t* handler);
+void uart_handler_flush(uart_handler_t* handler);
 
 /**
  * @brief Check if UART is initialized.

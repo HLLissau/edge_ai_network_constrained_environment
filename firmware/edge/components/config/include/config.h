@@ -13,8 +13,16 @@
 // DEBUG CONFIGURATION
 // ============================================================================
 
+// Debug level enum (used across multiple components)
+typedef enum {
+    DEBUG_LEVEL_ERROR = 0,
+    DEBUG_LEVEL_WARNING = 1,
+    DEBUG_LEVEL_INFO = 2,
+    DEBUG_LEVEL_VERBOSE = 3
+} debug_level_t;
+
 #define DEBUG_ENABLED true
-#define DEBUG_LEVEL 3  // 0=Error, 1=Warning, 2=Info, 3=Verbose
+#define DEBUG_LEVEL DEBUG_LEVEL_VERBOSE  // 0=Error, 1=Warning, 2=Info, 3=Verbose
 
 // ============================================================================
 // LOG TAGS

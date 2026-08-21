@@ -10,6 +10,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "config.h"
 
 // LoRa handler structure
 typedef struct {
@@ -22,14 +23,6 @@ typedef struct {
 
 // Global LoRa handler instance
 extern lora_handler_t g_lora;
-
-// Debug levels
-typedef enum {
-    DEBUG_LEVEL_ERROR = 0,
-    DEBUG_LEVEL_WARNING = 1,
-    DEBUG_LEVEL_INFO = 2,
-    DEBUG_LEVEL_VERBOSE = 3
-} debug_level_t;
 
 // ============================================================================
 // PUBLIC FUNCTIONS
@@ -90,5 +83,14 @@ uint32_t lora_get_messages_sent(const lora_handler_t* handler);
  * @return Number of send errors
  */
 uint32_t lora_get_send_errors(const lora_handler_t* handler);
+
+/**
+ * @brief Generate a test message and transmit it.
+ * Used for PoC testing without actual LoRa hardware.
+ * 
+ * @param handler Pointer to lora_handler_t structure
+ * @return true if successful
+ */
+bool lora_generate_and_transmit(lora_handler_t* handler);
 
 #endif // LORA_HANDLER_H
