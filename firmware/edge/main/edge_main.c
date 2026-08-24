@@ -125,14 +125,67 @@ static void edge_task(void* pvParameters) {
     ESP_LOGI(TAG, "Edge device task started");
     
     while (1) {
-        // In PoC mode, generate and transmit test messages
+        // Generate and transmit messages
+        char* json = NULL;
+        
         if (g_lora.in_test_mode) {
-            if (lora_generate_and_transmit(&g_lora)) {
-                g_messages_sent++;
-                led_blink(1, 50);
+            // In PoC/test mode, generate test messages
+            static uint32_t test_counter = 0;
+            float accuracy = 0.85f + (test_counter % 3) * 0.05f;
+            char name[64];
+            snprintf(name, sizeof(name), "EdgeInference_%lu", test_counter / 2);
+            if (test_counter % 2 == 0) {
+                json = message_generate_test_results(name, accuracy);
+            } else {
+                char bitstring[MAX_BITSTRING_SIZE + 1];
+                int length = 20 + (test_counter % 5) * 10;
+                if (length > MAX_BITSTRING_SIZE) length = MAX_BITSTRING_SIZE;
+                for (int i = 0; i < length; i++) {
+                    bitstring[i] = (i % 2 == 0) ? '1' : '0';
+                }
+                bitstring[length] = '\0';
+                json = message_generate_test_rawdata(bitstring);
+            }
+            test_counter++;
+        } else {
+            // In production mode, generate actual sensor data messages
+            // TODO: Replace with real sensor/AI inference data
+            // For now, still generate test messages for verification
+            static uint32_t prod_counter = 0;
+            float accuracy = 0.85f + (prod_counter % 3) * 0.05f;
+            char name[64];
+            snprintf(name, sizeof(name), "EdgeInference_%lu", prod_counter / 2);
+            if (prod_counter % 2 == 0) {
+                json = message_generate_test_results(name, accuracy);
+            } else {
+                char bitstring[MAX_BITSTRING_SIZE + 1];
+                int length = 20 + (prod_counter % 5) * 10;
+                if (length > MAX_BITSTRING_SIZE) length = MAX_BITSTRING_SIZE;
+                for (int i = 0; i < length; i++) {
+                    bitstring[i] = (i % 2 == 0) ? '1' : '0';
+                }
+                bitstring[length] = '\0';
+                json = message_generate_test_rawdata(bitstring);
+            }
+            prod_counter++;
+        }
+        
+        if (json) {
+            size_t json_len = strlen(json);
+            if (json_len <= MAX_MESSAGE_SIZE) {
+                if (lora_transmit(&g_lora, json) == (int)json_len) {
+                    g_messages_sent++;
+                    led_blink(1, 50);
+                } else {
+                    g_messages_failed++;
+                }
             } else {
                 g_messages_failed++;
+                ESP_LOGE(TAG, "Message too large");
             }
+            message_free(json);
+        } else {
+            g_messages_failed++;
         }
         
         // Delay between messages (configurable via TEST_MESSAGE_INTERVAL_MS in config.h)

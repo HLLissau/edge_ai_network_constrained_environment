@@ -151,7 +151,7 @@ static bool _init_spi(void) {
         .sclk_io_num = LORA_SCK_PIN,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
-        .max_transfer_sz = 32,
+        .max_transfer_sz = 256,
     };
     spi_device_interface_config_t devcfg = {
         .clock_speed_hz = 10 * 1000 * 1000,
@@ -258,7 +258,7 @@ static void _set_bandwidth(float bw_khz) {
  */
 static void _set_coding_rate(uint8_t cr) {
     uint8_t reg = _read_register(RFM96W_REG_MODULATION_CONFIG1);
-    reg = (reg & 0xF1) | ((cr << 1) & 0x0E);
+    reg = (reg & 0xF1) | (((cr - 4) << 1) & 0x0E);
     _write_register(RFM96W_REG_MODULATION_CONFIG1, reg);
 }
 
