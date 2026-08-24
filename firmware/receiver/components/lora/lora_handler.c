@@ -13,8 +13,10 @@
 #include "message.h"
 #include "config.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "driver/uart.h"    // For UART_NUM_* types used in config.h
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
 

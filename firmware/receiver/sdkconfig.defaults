@@ -17,6 +17,13 @@ CONFIG_TINYUSB_CDC_TX_BUFSIZE=4096
 # UART Configuration (Receiver -> Laptop)
 # ============================================================================
 
+# UART port
+CONFIG_UART_PORT=UART_NUM_0
+
+# UART pins (ESP32S3 USB CDC uses GPIO 43/44)
+CONFIG_UART_TXD_PIN=43
+CONFIG_UART_RXD_PIN=44
+
 # UART baud rate - must match laptop receiver.py (115200)
 CONFIG_UART_BAUD_RATE=115200
 
@@ -34,6 +41,9 @@ CONFIG_SPI_MASTER_IN_IRAM=y
 
 # Default SPI bus for LoRa
 CONFIG_LORA_SPI_HOST=SPI2_HOST
+CONFIG_LORA_SPI_CLOCK_SPEED=SPI_MASTER_FREQ_10M
+
+# LoRa SPI pins
 CONFIG_LORA_SCK_PIN=11
 CONFIG_LORA_MISO_PIN=12
 CONFIG_LORA_MOSI_PIN=13
@@ -92,7 +102,7 @@ CONFIG_MAIN_TASK_STACK_SIZE=8192
 # ============================================================================
 
 # Enable test mode for PoC (set to n for production)
-CONFIG_TEST_MODE=n
+CONFIG_TEST_MODE=y
 CONFIG_TEST_MESSAGE_INTERVAL_MS=2000
 
 # Number of test messages to send (0 = infinite)
@@ -123,3 +133,13 @@ CONFIG_DEBUG_LEVEL=3
 # Enable LED feedback
 CONFIG_LED_FEEDBACK_ENABLED=y
 CONFIG_LED_PIN=2
+
+# ============================================================================
+# Statistics Configuration
+# ============================================================================
+
+# Enable statistics tracking
+CONFIG_STATISTICS_ENABLED=y
+
+# Statistics reporting interval (seconds)
+CONFIG_STATISTICS_INTERVAL_SEC=10

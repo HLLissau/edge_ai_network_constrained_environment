@@ -4,5 +4,5 @@
 idf_component_register(
     SRCS "lora_handler.c"
     INCLUDE_DIRS "include"
-    REQUIRES driver message config
+    REQUIRES driver message config esp_timer
 )
