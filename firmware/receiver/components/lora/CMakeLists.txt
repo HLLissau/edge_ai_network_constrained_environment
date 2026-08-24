@@ -1,5 +1,5 @@
 # LoRa Component
-# Handles LoRa communication via RFM96W
+# Handles LoRa communication via RFM96W using direct SPI
 
 idf_component_register(
     SRCS "lora_handler.c"

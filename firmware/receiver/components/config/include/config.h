@@ -4,7 +4,7 @@
  * ESP-IDF Version
  * 
  * This header contains compile-time configuration constants.
- * Runtime configuration is in sdkconfig.defaults (Kconfig).
+ * For runtime configuration, use menuconfig or edit sdkconfig.
  */
 
 #pragma once
@@ -27,8 +27,8 @@
 // These match the values in sdkconfig.defaults
 // ============================================================================
 
-// Test mode - y/n, defaults to y for PoC
-#define TEST_MODE true
+// Test mode - set to 0 for production, 1 for PoC
+#define TEST_MODE 0
 
 // UART
 #define SERIAL_BAUD_RATE 115200
@@ -42,11 +42,11 @@
 #define TEST_MESSAGE_COUNT 0
 
 // Debug
-#define DEBUG_ENABLED true
+#define DEBUG_ENABLED 1
 #define DEBUG_LEVEL 3
 
 // LED
-#define LED_FEEDBACK_ENABLED true
+#define LED_FEEDBACK_ENABLED 1
 #define LED_PIN GPIO_NUM_2
 
 // ============================================================================
