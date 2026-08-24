@@ -135,8 +135,8 @@ static void edge_task(void* pvParameters) {
             }
         }
         
-        // Small delay to prevent CPU overload
-        vTaskDelay(pdMS_TO_TICKS(10));
+        // Delay between messages (configurable via TEST_MESSAGE_INTERVAL_MS in config.h)
+        vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
     }
 }
 

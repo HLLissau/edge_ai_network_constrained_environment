@@ -27,12 +27,12 @@ This document describes the hardware setup for the **ESP32S3-based LoRa receiver
 |--------------|--------------|----------|-------------------|-------|
 | **3.3V**     | 3.3V         | Power | Red | ⚠️ **3.3V ONLY - NOT 5V tolerant** |
 | **GND**      | GND          | Ground | Black | Common ground |
-| **CS**       | GPIO 8       | Chip Select | Orange | Active low SPI select |
+| **NSS (CS)** | GPIO 8       | Chip Select | Orange | Active low SPI select (labeled NSS on module) |
 | **SCK**      | GPIO 11      | SPI Clock | Yellow | Clock signal |
 | **MISO**     | GPIO 12      | Master In Slave Out | Green | Data from LoRa to ESP32 |
 | **MOSI**     | GPIO 13      | Master Out Slave In | Blue | Data from ESP32 to LoRa |
 | **RST**      | GPIO 9       | Reset | Purple | Active high reset |
-| **DIO0/IRQ** | GPIO 10      | Interrupt | White | Packet received indicator |
+| **DIO0**     | GPIO 10      | Interrupt | White | Packet received indicator |
 
 ### Visual Connection Diagram
 
@@ -40,19 +40,19 @@ This document describes the hardware setup for the **ESP32S3-based LoRa receiver
 ESP32S3 Dev Board                      RFM96W LoRa Module
 +------------------+                   +------------------+
 |                  |                   |                  |
-| 3.3V    ---------+------------------>| 3.3V            |
-| GND     ---------+------------------>| GND             |
-| GPIO 8  ---------+------------------>| CS              |
-| GPIO 11 ---------+------------------>| SCK             |
-| GPIO 12 <---------+------------------>| MISO            |
-| GPIO 13 ---------+------------------>| MOSI            |
-| GPIO 9  ---------+------------------>| RST             |
-| GPIO 10 <---------+------------------>| DIO0/IRQ        |
+| 3.3V    ---------+------------------>| 3.3V (Pin 2,14)  |
+| GND     ---------+------------------>| GND (Pin 1,15)   |
+| GPIO 8  ---------+------------------>| NSS (Pin 6, CS)  |
+| GPIO 11 ---------+------------------>| SCK (Pin 3)      |
+| GPIO 12 <---------+------------------>| MISO (Pin 4)     |
+| GPIO 13 ---------+------------------>| MOSI (Pin 5)     |
+| GPIO 9  ---------+------------------>| RST (Pin 7)      |
+| GPIO 10 <---------+------------------>| DIO0 (Pin 8)     |
 |                  |                   |                  |
 +------------------+                   +------------------+
          |                                     |
          v                                     v
-    USB-C (to laptop)                    Antenna (433 MHz)
+    USB-C (to laptop)                    ANT (Pin 16)
 ```
 
 ---
@@ -77,18 +77,20 @@ ESP32S3 Dev Board                      RFM96W LoRa Module
 
 ### RFM96W Pinout
 
+> **Note**: The Chip Select pin is labeled **NSS** (Slave Select) on the RFM96W module, not CS. Use the labels on your physical module.
+
 ```
           +------------------+
           |      RFM96W      |
           |                  |
-    3.3V | 1  +-----+ 16 | GND
-    SCK  | 2  |     | 15 | RST
-    MISO | 3  |     | 14 | DIO0/IRQ
-    MOSI | 4  |     | 13 | DIO1
-    CS   | 5  |     | 12 | DIO2
-    GND  | 6  |     | 11 | DIO3
-    3.3V | 7  |     | 10 | DIO4
-    RST  | 8  |     | 9  | DIO5
+    GND  | 1  +-----+ 16 | ANT
+    3.3V | 2  |     | 15 | GND
+    SCK  | 3  |     | 14 | 3.3V
+    MISO | 4  |     | 13 | DIO5
+    MOSI | 5  |     | 12 | DIO4
+    NSS  | 6  |     | 11 | DIO3
+    RST  | 7  |     | 10 | DIO2
+    DIO0 | 8  |     | 9  | DIO1
           +------------------+
 ```
 
@@ -155,14 +157,14 @@ ESP32S3 Dev Board                      RFM96W LoRa Module
 3. Verify power connections before proceeding
 
 ### Step 3: Connect SPI Bus
-1. Connect RFM96W **CS** to ESP32S3 **GPIO 8**
+1. Connect RFM96W **NSS** (Slave Select/CS) to ESP32S3 **GPIO 8**
 2. Connect RFM96W **SCK** to ESP32S3 **GPIO 11**
 3. Connect RFM96W **MISO** to ESP32S3 **GPIO 12**
 4. Connect RFM96W **MOSI** to ESP32S3 **GPIO 13**
 
 ### Step 4: Connect Control Pins
 1. Connect RFM96W **RST** to ESP32S3 **GPIO 9**
-2. Connect RFM96W **DIO0/IRQ** to ESP32S3 **GPIO 10**
+2. Connect RFM96W **DIO0** to ESP32S3 **GPIO 10**
 
 ### Step 5: Connect Antenna
 1. Attach 433 MHz antenna to RFM96W **ANT** connector
@@ -170,9 +172,9 @@ ESP32S3 Dev Board                      RFM96W LoRa Module
 
 ### Step 6: Verify All Connections
 - [ ] All power connections correct (3.3V, GND)
-- [ ] All SPI connections correct (CS, SCK, MISO, MOSI)
-- [ ] All control connections correct (RST, IRQ)
-- [ ] Antenna securely connected
+- [ ] All SPI connections correct (NSS/CS, SCK, MISO, MOSI)
+- [ ] All control connections correct (RST, DIO0)
+- [ ] Antenna securely connected to ANT pin
 - [ ] No loose connections
 
 ---
@@ -200,7 +202,7 @@ ESP32S3 Dev Board                      RFM96W LoRa Module
 |---------|--------------|----------|
 | No power to RFM96W | Wrong voltage or loose connection | Check 3.3V connection |
 | ESP32S3 not detected by laptop | USB cable issue | Try different cable, check port |
-| LoRa not receiving | Incorrect SPI wiring | Verify CS, SCK, MISO, MOSI |
+| LoRa not receiving | Incorrect SPI wiring | Verify NSS/CS, SCK, MISO, MOSI |
 | Garbled data | Wrong baud rate or UART pins | Check UART configuration |
 | RFM96W gets hot | Connected to 5V | **IMMEDIATELY DISCONNECT** - use 3.3V only |
 | No messages received | Antenna not connected or wrong frequency | Check antenna and LoRa config |
@@ -249,6 +251,6 @@ To modify LoRa settings (frequency, power, etc.):
 
 ---
 
-**Document Version**: 1.0  
+**Document Version**: 1.1  
 **Last Updated**: 2026-08-24  
 **Author**: DTU Masters Thesis - Embedded AI Edge Device Project
