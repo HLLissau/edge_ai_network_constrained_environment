@@ -146,6 +146,34 @@ static bool _write_register(uint8_t reg, uint8_t value) {
 }
 
 /**
+ * @brief Verify SPI communication with RFM96W by reading back a known register.
+ * @return true if communication is working
+ */
+static bool _verify_spi_communication(void) {
+    // Write a test value to a register and read it back
+    uint8_t test_reg = RFM96W_REG_OCP;
+    uint8_t original = _read_register(test_reg);
+    uint8_t test_val = 0xAA;
+    
+    if (!_write_register(test_reg, test_val)) {
+        return false;
+    }
+    
+    // Read back - if SPI is working, we should get the value we wrote
+    uint8_t readback = _read_register(test_reg);
+    
+    // Restore original value
+    _write_register(test_reg, original);
+    
+    if (readback != test_val) {
+        _lora_log(DEBUG_LEVEL_ERROR, "SPI communication test failed - readback=0x%02X, expected=0x%02X", readback, test_val);
+        return false;
+    }
+    
+    return true;
+}
+
+/**
  * @brief Initialize SPI bus for LoRa module.
  */
 static bool _init_spi(void) {
@@ -158,7 +186,7 @@ static bool _init_spi(void) {
         .max_transfer_sz = 256,
     };
     spi_device_interface_config_t devcfg = {
-        .clock_speed_hz = 10 * 1000 * 1000,
+        .clock_speed_hz = 1 * 1000 * 1000,
         .mode = 0,
         .spics_io_num = LORA_CS_PIN,
         .queue_size = 1,
@@ -344,6 +372,12 @@ bool lora_init(lora_handler_t* handler) {
     uint8_t version = _read_register(RFM96W_REG_VERSION);
     _lora_log(DEBUG_LEVEL_INFO, "RFM96W version: 0x%02X", version);
     
+    // Verify RFM96W is responding - version should be 0x12 for RFM96W
+    if (version != 0x12) {
+        _lora_log(DEBUG_LEVEL_ERROR, "RFM96W not responding - check power and wiring (version=0x%02X, expected=0x12)", version);
+        return false;
+    }
+    
     _set_mode(RFM96W_MODE_SLEEP);
     _set_frequency(LORA_FREQUENCY);
     _set_spreading_factor(LORA_SPREADING_FACTOR);
@@ -391,6 +425,13 @@ int lora_transmit(lora_handler_t* handler, const char* message) {
         return 0;
     }
     
+    // Verify RFM96W is still communicating before attempting transmit
+    if (!_verify_spi_communication()) {
+        handler->send_errors++;
+        _lora_log(DEBUG_LEVEL_ERROR, "RFM96W not responding to SPI commands");
+        return 0;
+    }
+    
     size_t msg_len = strlen(message);
     if (msg_len == 0 || msg_len > 255) {
         handler->send_errors++;
@@ -404,17 +445,28 @@ int lora_transmit(lora_handler_t* handler, const char* message) {
     if (!_write_fifo(message, msg_len) ||
         !_write_register(RFM96W_REG_PAYLOAD_LENGTH, (uint8_t)msg_len)) {
         handler->send_errors++;
+        _lora_log(DEBUG_LEVEL_ERROR, "Failed to prepare LoRa packet for transmission");
         return 0;
     }
 
     _set_mode(RFM96W_MODE_TX);
+    
+    // Verify we're actually in TX mode by reading back OP_MODE
+    uint8_t mode_reg = _read_register(RFM96W_REG_OP_MODE);
+    if ((mode_reg & 0x07) != RFM96W_MODE_TX) {
+        handler->send_errors++;
+        _set_mode(RFM96W_MODE_STDBY);
+        _lora_log(DEBUG_LEVEL_ERROR, "Failed to enter TX mode - RFM96W not responding (OP_MODE=0x%02X)", mode_reg);
+        return 0;
+    }
+    
     TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(5000);
     
     while (!(_read_register(RFM96W_REG_IRQ_FLAGS) & RFM96W_IRQ_TX_DONE)) {
         if (xTaskGetTickCount() >= deadline) {
             handler->send_errors++;
             _set_mode(RFM96W_MODE_STDBY);
-            _lora_log(DEBUG_LEVEL_ERROR, "LoRa transmit timeout");
+            _lora_log(DEBUG_LEVEL_ERROR, "LoRa transmit timeout - no TX_DONE interrupt received");
             return 0;
         }
         vTaskDelay(pdMS_TO_TICKS(2));
@@ -424,7 +476,7 @@ int lora_transmit(lora_handler_t* handler, const char* message) {
     _set_mode(RFM96W_MODE_STDBY);
     
     handler->messages_sent++;
-    _lora_log(DEBUG_LEVEL_INFO, "LoRa transmitted %d bytes", msg_len);
+    _lora_log(DEBUG_LEVEL_INFO, "LoRa transmitted %d bytes successfully", msg_len);
     return (int)msg_len;
 }
 
@@ -441,4 +493,17 @@ uint32_t lora_get_messages_sent(const lora_handler_t* handler) {
 uint32_t lora_get_send_errors(const lora_handler_t* handler) {
     if (!handler) return 0;
     return handler->send_errors;
+}
+
+void lora_print_stats(const lora_handler_t* handler) {
+    if (!handler) return;
+    _lora_log(DEBUG_LEVEL_INFO, "=== LoRa Statistics ===");
+    _lora_log(DEBUG_LEVEL_INFO, "Messages sent: %lu", handler->messages_sent);
+    _lora_log(DEBUG_LEVEL_INFO, "Send errors: %lu", handler->send_errors);
+    if (handler->messages_sent > 0) {
+        float success_rate = (float)handler->messages_sent / 
+                              (handler->messages_sent + handler->send_errors) * 100;
+        _lora_log(DEBUG_LEVEL_INFO, "Success rate: %.1f%%", success_rate);
+    }
+    _lora_log(DEBUG_LEVEL_INFO, "========================");
 }

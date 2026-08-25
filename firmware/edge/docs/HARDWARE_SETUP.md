@@ -27,14 +27,14 @@ This document describes the hardware setup for the **ESP32S3-based edge device**
 
 | RFM96W Pin   | ESP32S3 GPIO | Xiao Pin Label | Function | Color (Recommended) | Notes |
 |--------------|--------------|----------------|----------|-------------------|-------|
-| **3.3V**     | 3.3V         | 3V3            | Power | Red | ⚠️ **3.3V ONLY - NOT 5V tolerant** |
-| **GND**      | GND          | GND            | Ground | Black | Common ground |
-| **NSS (CS)** | GPIO 4       | **D3**         | Chip Select | Orange | Active low SPI select |
-| **SCK**      | GPIO 7       | **D8**         | SPI Clock | Yellow | Clock signal |
+| **3.3V**     | 3.3V         | 3V3            | Power               | Red | ⚠️ **3.3V ONLY - NOT 5V tolerant** |
+| **GND**      | GND          | GND            | Ground              | Black(Brown) | Common ground |
+| **NSS (CS)** | GPIO 4       | **D3**         | Chip Select         | Orange | Active low SPI select |
+| **SCK**      | GPIO 7       | **D8**         | SPI Clock           | Yellow | Clock signal |
 | **MISO**     | GPIO 6       | **D5**         | Master In Slave Out | Green | Data from LoRa to ESP32 |
 | **MOSI**     | GPIO 5       | **D4**         | Master Out Slave In | Blue | Data from ESP32 to LoRa |
-| **RST**      | GPIO 3       | **D2**         | Reset | Purple | Active high reset |
-| **DIO0**     | GPIO 1       | **D0**         | Interrupt | White | Transmission complete indicator |
+| **RST**      | GPIO 3       | **D2**         | Reset               | Purple | Active high reset |
+| **DIO0**     | GPIO 1       | **D0**         | Interrupt           | Grey | Transmission complete indicator |
 
 ### Visual Connection Diagram
 
@@ -44,7 +44,7 @@ Seed Studio Xiao ESP32S3 Sense      RFM96W LoRa Module
 |                  |               |                  |
 | 3.3V    ---------+-------------->| 3.3V (Pin 2,14)  |
 | GND     ---------+-------------->| GND (Pin 1,15)   |
-| GPIO 8  ---------+-------------->| NSS (Pin 6, CS)  |
+| GPIO 4  ---------+-------------->| NSS (Pin 6, CS)  |
 | GPIO 7  ---------+-------------->| SCK (Pin 3)      |
 | GPIO 6  <---------+-------------->| MISO (Pin 4)     |
 | GPIO 5  ---------+-------------->| MOSI (Pin 5)     |
@@ -99,6 +99,8 @@ Seed Studio Xiao ESP32S3 Sense      RFM96W LoRa Module
 > **Note**: The Chip Select pin is labeled **NSS** (Slave Select) on the RFM96W module, not CS. Use the labels on your physical module.
 >
 > **Xiao ESP32S3 Sense Pin Mapping**: Physical pins D0-D8 correspond to ESP32S3 GPIO 1-7. All LoRa connections now use lower GPIO numbers (1, 3-7).
+>
+> **Correction (v1.1)**: The visual connection diagram previously showed GPIO 8 for NSS/CS - this was incorrect. The correct pin is **GPIO 4 (D3)**. Ensure your wiring matches the table and updated diagram.
 
 ```
           +------------------+
@@ -328,6 +330,7 @@ To enable sensors:
 
 ---
 
-**Document Version**: 1.0  
-**Last Updated**: 2026-08-24  
-**Author**: DTU Masters Thesis - Embedded AI Edge Device Project
+**Document Version**: 1.1  
+**Last Updated**: 2026-08-25  
+**Author**: DTU Masters Thesis - Embedded AI Edge Device Project  
+**Change**: Fixed NSS/CS pin in visual diagram (was GPIO 8, now GPIO 4/D3 to match table and firmware config)

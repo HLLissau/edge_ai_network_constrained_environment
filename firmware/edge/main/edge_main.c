@@ -178,6 +178,7 @@ static void edge_task(void* pvParameters) {
                     led_blink(1, 50);
                 } else {
                     g_messages_failed++;
+                    ESP_LOGE(TAG, "LoRa transmit failed - check lora_handler logs for details");
                 }
             } else {
                 g_messages_failed++;
@@ -186,6 +187,7 @@ static void edge_task(void* pvParameters) {
             message_free(json);
         } else {
             g_messages_failed++;
+            ESP_LOGE(TAG, "Failed to generate message");
         }
         
         // Delay between messages (configurable via TEST_MESSAGE_INTERVAL_MS in config.h)
@@ -220,6 +222,7 @@ static void stats_task(void* pvParameters) {
         // Print statistics every 10 seconds
         if (pdTICKS_TO_MS(current_time - last_stats_time) >= 10000) {
             print_statistics();
+            lora_print_stats(&g_lora);
             last_stats_time = current_time;
         }
         

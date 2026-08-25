@@ -93,4 +93,11 @@ uint32_t lora_get_send_errors(const lora_handler_t* handler);
  */
 bool lora_generate_and_transmit(lora_handler_t* handler);
 
+/**
+ * @brief Print LoRa error statistics.
+ * 
+ * @param handler Pointer to lora_handler_t structure
+ */
+void lora_print_stats(const lora_handler_t* handler);
+
 #endif // LORA_HANDLER_H
