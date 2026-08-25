@@ -150,26 +150,21 @@ static bool _write_register(uint8_t reg, uint8_t value) {
  * @return true if communication is working
  */
 static bool _verify_spi_communication(void) {
-    // Write a test value to a register and read it back
-    uint8_t test_reg = RFM96W_REG_OCP;
-    uint8_t original = _read_register(test_reg);
-    uint8_t test_val = 0xAA;
-    
-    if (!_write_register(test_reg, test_val)) {
+    // Use the SX1276/RFM96W VERSION register as the SPI communication test.
+    // Register 0x42 should return 0x12.
+    uint8_t version = _read_register(RFM96W_REG_VERSION);
+
+    _lora_log(DEBUG_LEVEL_INFO,
+              "RFM96W VERSION register = 0x%02X",
+              version);
+
+    if (version != 0x12) {
+        _lora_log(DEBUG_LEVEL_ERROR,
+                  "RFM96W SPI/version check failed - read 0x%02X, expected 0x12",
+                  version);
         return false;
     }
-    
-    // Read back - if SPI is working, we should get the value we wrote
-    uint8_t readback = _read_register(test_reg);
-    
-    // Restore original value
-    _write_register(test_reg, original);
-    
-    if (readback != test_val) {
-        _lora_log(DEBUG_LEVEL_ERROR, "SPI communication test failed - readback=0x%02X, expected=0x%02X", readback, test_val);
-        return false;
-    }
-    
+
     return true;
 }
 
@@ -210,9 +205,8 @@ static bool _init_spi(void) {
  * @brief Configure GPIO pins.
  */
 static bool _init_gpio(void) {
-    gpio_reset_pin(LORA_CS_PIN);
-    gpio_set_direction(LORA_CS_PIN, GPIO_MODE_OUTPUT);
-    gpio_set_level(LORA_CS_PIN, 1);
+    // CS/NSS is owned by the ESP-IDF SPI driver via spics_io_num.
+    // Do not configure the CS pin separately as a GPIO.
     gpio_reset_pin(LORA_RST_PIN);
     gpio_set_direction(LORA_RST_PIN, GPIO_MODE_OUTPUT);
     gpio_set_level(LORA_RST_PIN, 1);
@@ -327,7 +321,10 @@ static void _set_preamble(uint16_t len) {
 /**
  * @brief Write to FIFO.
  */
-static bool _write_fifo(const char* data, size_t len) {
+static bool _write_fifo(const char* data, size_t len) {    if (!data || len > 255) {
+        return false;
+    }
+
     uint8_t tx_buf[256] = {0};
     tx_buf[0] = RFM96W_REG_FIFO | 0x80;
     memcpy(&tx_buf[1], data, len);
@@ -441,7 +438,11 @@ int lora_transmit(lora_handler_t* handler, const char* message) {
 
     _set_mode(RFM96W_MODE_STDBY);
     _write_register(RFM96W_REG_IRQ_FLAGS, 0xFF);
-    
+
+    // Explicitly initialize the TX FIFO base and current address.
+    _write_register(RFM96W_REG_FIFO_TX_BASE_ADDR, 0x00);
+    _write_register(RFM96W_REG_FIFO_ADDR_PTR, 0x00);
+
     if (!_write_fifo(message, msg_len) ||
         !_write_register(RFM96W_REG_PAYLOAD_LENGTH, (uint8_t)msg_len)) {
         handler->send_errors++;
@@ -451,12 +452,21 @@ int lora_transmit(lora_handler_t* handler, const char* message) {
 
     _set_mode(RFM96W_MODE_TX);
     
-    // Verify we're actually in TX mode by reading back OP_MODE
-    uint8_t mode_reg = _read_register(RFM96W_REG_OP_MODE);
+    // Wait for mode transition to complete (FSTX -> TX)
+    TickType_t mode_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(100);
+    uint8_t mode_reg;
+    do {
+        mode_reg = _read_register(RFM96W_REG_OP_MODE);
+        if ((mode_reg & 0x07) == RFM96W_MODE_TX) {
+            break; // Successfully entered TX mode
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    } while (xTaskGetTickCount() < mode_deadline);
+    
     if ((mode_reg & 0x07) != RFM96W_MODE_TX) {
         handler->send_errors++;
         _set_mode(RFM96W_MODE_STDBY);
-        _lora_log(DEBUG_LEVEL_ERROR, "Failed to enter TX mode - RFM96W not responding (OP_MODE=0x%02X)", mode_reg);
+        _lora_log(DEBUG_LEVEL_ERROR, "Failed to enter TX mode - RFM96W stuck in state 0x%02X", mode_reg);
         return 0;
     }
     
