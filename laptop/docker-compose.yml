@@ -1,9 +1,8 @@
-version: '3.8'
 
 services:
   postgres:
     image: postgres:15-alpine
-    container_name: edge-ai-postgres
+    container_name: cloud-postgres
     environment:
       POSTGRES_USER: edge_user
       POSTGRES_PASSWORD: edge_password
@@ -23,7 +22,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: edge-ai-app
+    container_name: cloud-server
     depends_on:
       postgres:
         condition: service_healthy
