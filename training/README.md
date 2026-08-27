@@ -4,49 +4,58 @@ Docker-based training environment for embedded AI models.
 
 ## Quick Start
 
-### Build the image
+### Using docker-compose (recommended)
+
+The easiest way to run training is using docker-compose, which automatically:
+- Builds the training container
+- Mounts the project directory
+- Persists generated files to `/gen` on the host
+
 ```bash
-docker build -t thesis-training .
+# Make sure /gen directory exists and is writable
+sudo mkdir -p /gen
+sudo chown -R $USER:$USER /gen
+
+# Build and run
+docker-compose build && docker-compose up
 ```
 
-### Run with local volume mount
+After training completes, generated files (TFLite models, etc.) will be available in `/gen` on your host machine.
+
+### Using docker directly
+
 ```bash
+# Build the image
+docker build -t thesis-training .
+
+# Run with volume mounts for data and generated files
 docker run -it --rm \
-  -v ${PWD}/notebooks:/workspace/notebooks \
-  -v ${PWD}/data:/workspace/data \
-  -v ${PWD}/models:/workspace/models \
+  -v $(pwd)/../:/workspace \
+  -v /gen:/workspace/training/gen \
   --name training-container \
   thesis-training
 ```
 
-### Run Jupyter Lab (optional)
+### Using the convenience script
+
 ```bash
-docker run -it --rm \
-  -p 8888:8888 \
-  -v ${PWD}:/workspace \
-  --name jupyter-container \
-  thesis-training \
-  pip install jupyterlab && jupyter lab --no-browser --ip=0.0.0.0 --port=8888
+./run.sh
 ```
 
-## Converting Keras Models to TFLite
+This script creates `/gen` if it doesn't exist, builds the container, and runs training.
 
-After training, convert your model for embedded deployment:
+## Requirements
 
-```python
-import tensorflow as tf
+- Docker and docker-compose installed
+- Training data must be available at `<project-root>/data/`
+- ESP32 directory must be available at `<project-root>/esp32/` if you want C headers generated
+- `/gen` directory will be created automatically for output files
 
-# Load your trained Keras model
-model = tf.keras.models.load_model('my_model.h5')
+## Output
 
-# Convert to TensorFlow Lite
-converter = tf.lite.TFLiteConverter.from_keras_model(model)
-tflite_model = converter.convert()
-
-# Save for embedded deployment
-with open('model.tflite', 'wb') as f:
-    f.write(tflite_model)
-```
+Generated files are saved to:
+- `/gen/` on the host machine (TFLite models)
+- `<project-root>/esp32/main/models.c` and `models.h` (ESP32 C headers)
 
 ## Adding GPU Support
 

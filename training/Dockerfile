@@ -15,8 +15,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Create volume for training data and notebooks
-VOLUME /workspace
+# Copy training scripts
+COPY main.py .
+COPY export_model.py .
+COPY utils.py .
 
-# Default command
-CMD ["python"]
+# Default command - run training
+CMD ["python", "main.py"]

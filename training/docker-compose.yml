@@ -1,0 +1,20 @@
+services:
+  training:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: thesis-training
+    volumes:
+      # Mount the current project root to /workspace in container
+      - ../:/workspace
+      # Mount /gen on host to /workspace/training/gen in container
+      # This is where the training script outputs generated files
+      - /gen:/workspace/training/gen
+    # Run as root to avoid permission issues with /gen
+    user: "0:0"
+    environment:
+      - PYTHONUNBUFFERED=1
+    # Set working directory to /workspace/training
+    working_dir: /workspace/training
+    # Override command to run training
+    command: python main.py
