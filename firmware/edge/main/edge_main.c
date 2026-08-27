@@ -33,6 +33,7 @@
 #include "uart_handler.h"
 #include "lora_handler.h"
 #include "message.h"
+#include "inference_wrapper.h"
 
 // ============================================================================
 // LOG TAG
@@ -124,50 +125,36 @@ static void edge_task(void* pvParameters) {
     
     ESP_LOGI(TAG, "Edge device task started");
     
+    // Initialize inference wrapper
+    if (!inference_wrapper_init()) {
+        ESP_LOGE(TAG, "Failed to initialize inference wrapper");
+        // Continue without inference - will use fallback
+    }
+    
     while (1) {
-        // Generate and transmit messages
+        // Run AI inference
+        inference_result_t inference_result = {0};
+        bool inference_success = inference_wrapper_run(&inference_result);
+        
         char* json = NULL;
         
-        if (g_lora.in_test_mode) {
-            // In PoC/test mode, generate test messages
-            static uint32_t test_counter = 0;
-            float accuracy = 0.85f + (test_counter % 3) * 0.05f;
-            char name[64];
-            snprintf(name, sizeof(name), "EdgeInference_%lu", test_counter / 2);
-            if (test_counter % 2 == 0) {
-                json = message_generate_test_results(name, accuracy);
-            } else {
-                char bitstring[MAX_BITSTRING_SIZE + 1];
-                int length = 20 + (test_counter % 5) * 10;
-                if (length > MAX_BITSTRING_SIZE) length = MAX_BITSTRING_SIZE;
-                for (int i = 0; i < length; i++) {
-                    bitstring[i] = (i % 2 == 0) ? '1' : '0';
-                }
-                bitstring[length] = '\0';
-                json = message_generate_test_rawdata(bitstring);
-            }
-            test_counter++;
+        if (inference_success && inference_result.class_name != NULL) {
+            // Create a results message from inference output
+            results_message_t msg = {
+                .timestamp = message_get_timestamp(),
+                .name = inference_result.class_name,
+                .accuracy = inference_result.accuracy
+            };
+            json = message_generate_results(&msg);
         } else {
-            // In production mode, generate actual sensor data messages
-            // TODO: Replace with real sensor/AI inference data
-            // For now, still generate test messages for verification
-            static uint32_t prod_counter = 0;
-            float accuracy = 0.85f + (prod_counter % 3) * 0.05f;
-            char name[64];
-            snprintf(name, sizeof(name), "EdgeInference_%lu", prod_counter / 2);
-            if (prod_counter % 2 == 0) {
-                json = message_generate_test_results(name, accuracy);
-            } else {
-                char bitstring[MAX_BITSTRING_SIZE + 1];
-                int length = 20 + (prod_counter % 5) * 10;
-                if (length > MAX_BITSTRING_SIZE) length = MAX_BITSTRING_SIZE;
-                for (int i = 0; i < length; i++) {
-                    bitstring[i] = (i % 2 == 0) ? '1' : '0';
-                }
-                bitstring[length] = '\0';
-                json = message_generate_test_rawdata(bitstring);
-            }
-            prod_counter++;
+            // Fallback: generate a test message if inference failed
+            ESP_LOGW(TAG, "Inference failed, using fallback message");
+            results_message_t msg = {
+                .timestamp = message_get_timestamp(),
+                .name = "InferenceError",
+                .accuracy = 0.0f
+            };
+            json = message_generate_results(&msg);
         }
         
         if (json) {

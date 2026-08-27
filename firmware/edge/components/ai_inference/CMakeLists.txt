@@ -1,0 +1,10 @@
+idf_component_register(SRCS "main.cpp"
+ "camera.cpp"
+ "inference.cpp"
+ "image_preprocess.cpp"
+ "models.c"
+ "camera_stream.cpp"
+ "face_id_inference.cpp"
+ "inference_wrapper.cpp"
+                    INCLUDE_DIRS "." "./include"
+                    PRIV_REQUIRES nvs_flash esp_driver_usb_serial_jtag esp_timer)

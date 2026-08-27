@@ -4,5 +4,5 @@
 idf_component_register(
     SRCS "edge_main.c"
     INCLUDE_DIRS "."
-    REQUIRES uart lora message config driver log esp_timer esp_driver_gpio
+    REQUIRES uart lora message config ai_inference driver log esp_timer esp_driver_gpio
 )
