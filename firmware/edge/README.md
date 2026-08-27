@@ -19,10 +19,7 @@ firmware/edge/
     ├── config/                 # Configuration headers
     │   ├── CMakeLists.txt
     │   └── include/config.h
-    ├── uart/                   # UART driver
-    │   ├── CMakeLists.txt
-    │   ├── include/uart_handler.h
-    │   └── uart_handler.c
+    ├── ai_inference/           # Camera, detection, and face identification
     ├── lora/                   # LoRa handler
     │   ├── CMakeLists.txt
     │   ├── include/lora_handler.h
@@ -35,14 +32,11 @@ firmware/edge/
 
 ## Features
 
-- **ESP-IDF Native**: Uses ESP-IDF APIs (UART driver, FreeRTOS, esp_log)
+- **ESP-IDF Native**: Uses ESP-IDF APIs (FreeRTOS, esp_log, SPI)
 - **FreeRTOS Multitasking**: Separate tasks for edge processing and statistics
 - **Modular Architecture**: Clean separation of concerns
-- **Test Mode**: Generates test messages for pipeline validation (PoC)
 - **Statistics**: Tracks messages sent/failed, success rate
 - **LED Feedback**: Visual status indication (GPIO 2)
-- **JSON Validation**: Basic message validation using cJSON
-- **Line-delimited JSON**: Matches receiver expectations
 
 ## Message Types
 
@@ -106,14 +100,12 @@ idf.py menuconfig
 
 | Component | Pin | ESP-IDF Define |
 |-----------|-----|----------------|
-| UART TXD | 43 | UART_TXD |
-| UART RXD | 44 | UART_RXD |
-| LoRa CS | 8 | LORA_CS_PIN |
-| LoRa RST | 9 | LORA_RST_PIN |
-| LoRa IRQ | 10 | LORA_IRQ_PIN |
-| LoRa SCK | 11 | LORA_SCK_PIN |
-| LoRa MISO | 12 | LORA_MISO_PIN |
-| LoRa MOSI | 13 | LORA_MOSI_PIN |
+| LoRa CS | 4 | LORA_CS_PIN |
+| LoRa RST | 3 | LORA_RST_PIN |
+| LoRa IRQ | 1 | LORA_IRQ_PIN |
+| LoRa SCK | 7 | LORA_SCK_PIN |
+| LoRa MISO | 6 | LORA_MISO_PIN |
+| LoRa MOSI | 5 | LORA_MOSI_PIN |
 | LED | 2 | LED_PIN |
 
 ### LoRa Settings (config.h)

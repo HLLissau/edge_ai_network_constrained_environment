@@ -85,15 +85,6 @@ uint32_t lora_get_messages_sent(const lora_handler_t* handler);
 uint32_t lora_get_send_errors(const lora_handler_t* handler);
 
 /**
- * @brief Generate a test message and transmit it.
- * Used for PoC testing without actual LoRa hardware.
- * 
- * @param handler Pointer to lora_handler_t structure
- * @return true if successful
- */
-bool lora_generate_and_transmit(lora_handler_t* handler);
-
-/**
  * @brief Print LoRa error statistics.
  * 
  * @param handler Pointer to lora_handler_t structure

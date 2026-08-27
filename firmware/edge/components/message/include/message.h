@@ -76,23 +76,6 @@ char* message_generate_results(const results_message_t* msg);
 char* message_generate_rawdata(const rawdata_message_t* msg);
 
 /**
- * @brief Generate a test results message with auto-generated timestamp.
- * 
- * @param name Inference name
- * @param accuracy Accuracy value (0.0-1.0)
- * @return Pointer to allocated JSON string (caller must free)
- */
-char* message_generate_test_results(const char* name, float accuracy);
-
-/**
- * @brief Generate a test rawData message with auto-generated timestamp.
- * 
- * @param bitstring The bitstring data
- * @return Pointer to allocated JSON string (caller must free)
- */
-char* message_generate_test_rawdata(const char* bitstring);
-
-/**
  * @brief Get current ISO 8601 timestamp string.
  * 
  * @return Pointer to static buffer with timestamp (not thread-safe)

@@ -1,9 +1,8 @@
-idf_component_register(SRCS "main.cpp"
+idf_component_register(SRCS
  "camera.cpp"
  "inference.cpp"
  "image_preprocess.cpp"
  "models.c"
- "camera_stream.cpp"
  "face_id_inference.cpp"
  "inference_wrapper.cpp"
                     INCLUDE_DIRS "." "./include"

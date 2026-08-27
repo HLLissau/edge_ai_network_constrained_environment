@@ -30,7 +30,6 @@ typedef enum {
 
 #define TAG_MAIN "MAIN"
 #define TAG_LORA "LORA"
-#define TAG_UART "UART"
 #define TAG_MESSAGE "MSG"
 
 // ============================================================================
@@ -56,20 +55,11 @@ typedef enum {
 #define LORA_IRQ_PIN 1   // D0 - Interrupt (DIO0)
 
 // ============================================================================
-// UART CONFIGURATION (for debugging)
-// ============================================================================
-
-#define SERIAL_BAUD_RATE 115200
-#define UART_NUM_0 UART_NUM_0
-#define UART_TXD 43
-#define UART_RXD 44
-
-// ============================================================================
 // MESSAGE CONFIGURATION
 // ============================================================================
 
-#define MAX_MESSAGE_SIZE 512
 #define MAX_BITSTRING_SIZE 1024
+#define LORA_MAX_PAYLOAD_SIZE 255
 
 // Test message interval (milliseconds) - for PoC mode
 #define TEST_MESSAGE_INTERVAL_MS 2000

@@ -153,3 +153,18 @@ void evaluate_face_id(float *face_id_score, char *id_msg)
         break;
     }
 }
+
+const char *face_id_class_name(int class_index)
+{
+    switch (class_index)
+    {
+    case 0:
+        return "Harald";
+    case 1:
+        return "Lucas";
+    case 2:
+        return "Søren";
+    default:
+        return "Unknown";
+    }
+}

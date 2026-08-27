@@ -15,13 +15,11 @@
  * - rawData: {"timestamp": "ISO8601", "bitstring": "string", "sizeOfBitstring": int}
  */
 
-#include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "freertos/semphr.h"
 #include "esp_system.h"
 #include "esp_chip_info.h"
 #include "esp_log.h"
@@ -30,7 +28,6 @@
 
 // Include our modules
 #include "config.h"
-#include "uart_handler.h"
 #include "lora_handler.h"
 #include "message.h"
 #include "inference_wrapper.h"
@@ -159,9 +156,11 @@ static void edge_task(void* pvParameters) {
         
         if (json) {
             size_t json_len = strlen(json);
-            if (json_len <= MAX_MESSAGE_SIZE) {
+            ESP_LOGI(TAG, "Sending inference result over LoRa: %s", json);
+            if (json_len <= LORA_MAX_PAYLOAD_SIZE) {
                 if (lora_transmit(&g_lora, json) == (int)json_len) {
                     g_messages_sent++;
+                    g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
                     led_blink(1, 50);
                 } else {
                     g_messages_failed++;
@@ -169,7 +168,8 @@ static void edge_task(void* pvParameters) {
                 }
             } else {
                 g_messages_failed++;
-                ESP_LOGE(TAG, "Message too large");
+                ESP_LOGE(TAG, "Message too large: %u bytes (maximum %u)",
+                         json_len, LORA_MAX_PAYLOAD_SIZE);
             }
             message_free(json);
         } else {
@@ -252,12 +252,6 @@ void app_main(void) {
     
     // Initialize LED
     led_init();
-    
-    // Initialize UART (for debugging)
-    if (!uart_init(&g_uart_debug, UART_NUM_0, UART_TXD, UART_RXD, SERIAL_BAUD_RATE)) {
-        ESP_LOGE(TAG, "Failed to initialize UART");
-        // Continue anyway - UART is just for debugging
-    }
     
     // Initialize LoRa handler
     if (!lora_init(&g_lora)) {

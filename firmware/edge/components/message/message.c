@@ -154,30 +154,6 @@ char* message_generate_rawdata(const rawdata_message_t* msg) {
     return json_str;
 }
 
-char* message_generate_test_results(const char* name, float accuracy) {
-    results_message_t msg = {
-        .timestamp = message_get_timestamp(),
-        .name = name,
-        .accuracy = accuracy
-    };
-    return message_generate_results(&msg);
-}
-
-char* message_generate_test_rawdata(const char* bitstring) {
-    size_t len = strlen(bitstring);
-    if (len > MAX_BITSTRING_SIZE) {
-        _message_log(DEBUG_LEVEL_WARNING, "Test bitstring too long, truncating");
-        len = MAX_BITSTRING_SIZE;
-    }
-    
-    rawdata_message_t msg = {
-        .timestamp = message_get_timestamp(),
-        .bitstring = bitstring,
-        .sizeOfBitstring = (int)len
-    };
-    return message_generate_rawdata(&msg);
-}
-
 // ============================================================================
 // VALIDATION
 // ============================================================================

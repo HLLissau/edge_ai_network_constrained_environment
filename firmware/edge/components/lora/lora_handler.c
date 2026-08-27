@@ -11,7 +11,6 @@
  */
 
 #include "lora_handler.h"
-#include "message.h"
 #include "config.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -338,14 +337,6 @@ static bool _write_fifo(const char* data, size_t len) {    if (!data || len > 25
         return false;
     }
     return true;
-}
-
-/**
- * @brief Clear IRQ flags.
- */
-static void _clear_irq(void) {
-    uint8_t flags = _read_register(RFM96W_REG_IRQ_FLAGS);
-    _write_register(RFM96W_REG_IRQ_FLAGS, flags);
 }
 
 // ============================================================================
