@@ -106,13 +106,16 @@
 // ============================================================================
 // LoRa PIN CONFIGURATION
 // ============================================================================
+// IMPORTANT: On ESP32-S3, avoid strapping pins (GPIO 0-8, 15-17 have restrictions)
+// GPIO 9 is a PSRAM data pin and CANNOT be used as GPIO!
+// Using same pin scheme as working edge device for compatibility
 
-#define LORA_CS_PIN          GPIO_NUM_8
-#define LORA_SCK_PIN         GPIO_NUM_11
-#define LORA_MISO_PIN        GPIO_NUM_12
-#define LORA_MOSI_PIN        GPIO_NUM_13
-#define LORA_RST_PIN         GPIO_NUM_9
-#define LORA_IRQ_PIN         GPIO_NUM_10
+#define LORA_SCK_PIN         7   // SPI Clock
+#define LORA_MISO_PIN        6   // Master In Slave Out
+#define LORA_MOSI_PIN        5   // Master Out Slave In
+#define LORA_CS_PIN          4   // Chip Select
+#define LORA_RST_PIN         3   // Reset - AVOID GPIO_NUM_9!
+#define LORA_IRQ_PIN         1   // Interrupt (DIO0)
 
 #include "lora_config.h"
 
