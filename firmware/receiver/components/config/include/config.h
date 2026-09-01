@@ -17,6 +17,9 @@
 #pragma once
 
 #include "sdkconfig.h"
+#include "driver/gpio.h"
+#include "driver/uart.h"
+#include "driver/spi_master.h"
 
 // Note: This header uses GPIO_NUM_* and UART_NUM_* types.
 // Components that include this header should also include:
@@ -118,7 +121,6 @@
 // ============================================================================
 
 #define LORA_SPI_HOST        SPI2_HOST
-#define LORA_SPI_CLOCK_SPEED SPI_MASTER_FREQ_10M
 
 // ============================================================================
 // MESSAGE TYPE IDENTIFIERS

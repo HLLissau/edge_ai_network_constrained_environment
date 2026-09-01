@@ -1,9 +1,8 @@
-# LoRa Component
-# Handles LoRa transmission for the edge device
+# LoRa Component - RadioLib TX
 
 idf_component_register(
-    SRCS "lora_handler.c"
+    SRCS "lora_handler.cpp"
     INCLUDE_DIRS "include"
-    REQUIRES driver config esp_timer
+    REQUIRES RadioLib config
     PRIV_REQUIRES esp_driver_spi esp_driver_gpio
 )

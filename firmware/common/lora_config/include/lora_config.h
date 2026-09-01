@@ -10,5 +10,6 @@
 #define LORA_TX_POWER         20
 #define LORA_SYNC_WORD        0x12
 #define LORA_PREAMBLE_LENGTH  8
+#define LORA_SPI_CLOCK_SPEED  10000000  // 10 MHz shared SPI clock for RFM96W
 
 #endif // LORA_CONFIG_H

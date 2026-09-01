@@ -68,6 +68,7 @@ CONFIG_LORA_PREAMBLE_LENGTH=8
 
 # Task priorities
 CONFIG_FREERTOS_UNICORE=y
+CONFIG_FREERTOS_HZ=1000
 CONFIG_FREERTOS_TICKLESS_IDLE=y
 
 # ============================================================================

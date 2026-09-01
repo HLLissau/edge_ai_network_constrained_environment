@@ -1,9 +1,8 @@
-# LoRa Component
-# Handles LoRa communication via RFM96W using direct SPI
+# LoRa Component - RadioLib RX
 
 idf_component_register(
-    SRCS "lora_handler.c"
+    SRCS "lora_handler.cpp"
     INCLUDE_DIRS "include"
-    REQUIRES driver message config esp_timer
-    PRIV_REQUIRES esp_driver_uart esp_driver_spi esp_driver_gpio
+    REQUIRES RadioLib config
+    PRIV_REQUIRES esp_driver_spi esp_driver_gpio
 )
