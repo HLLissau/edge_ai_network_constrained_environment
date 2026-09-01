@@ -14,25 +14,12 @@
 
 static const char* TAG = "MAIN";
 
-void app_main(void) {
-    ESP_LOGI(TAG, "========================");
-    ESP_LOGI(TAG, "EDGE DEVICE - LoRa TX");
-    ESP_LOGI(TAG, "========================");
-    
-    if (!lora_init(&g_lora)) {
-        ESP_LOGE(TAG, "Failed to initialize LoRa!");
-        while(1) { vTaskDelay(pdMS_TO_TICKS(1000)); }
-    }
-    
-    ESP_LOGI(TAG, "LoRa initialized. Sending hello messages...");
-    
-    int counter = 0;
-    char msg[32];
-    
-    loop();
-}
+
 
 void loop() {
+        int counter = 0;
+    char msg[32];
+    
     // This function is intentionally left empty as the main loop is handled in app_main.
     while(1) {
         snprintf(msg, sizeof(msg), "hello %d", counter++);
@@ -47,4 +34,19 @@ void loop() {
         
         vTaskDelay(pdMS_TO_TICKS(2000));
     }
+}
+void app_main(void) {
+    ESP_LOGI(TAG, "========================");
+    ESP_LOGI(TAG, "EDGE DEVICE - LoRa TX");
+    ESP_LOGI(TAG, "========================");
+    
+    if (!lora_init(&g_lora)) {
+        ESP_LOGE(TAG, "Failed to initialize LoRa!");
+        while(1) { vTaskDelay(pdMS_TO_TICKS(1000)); }
+    }
+    
+    ESP_LOGI(TAG, "LoRa initialized. Sending hello messages...");
+    
+
+    loop();
 }
