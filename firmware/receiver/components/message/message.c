@@ -119,38 +119,58 @@ char* message_generate_results(const results_message_t* msg) {
     return json_str;
 }
 
-char* message_generate_rawdata(const rawdata_message_t* msg) {
-    if (!msg || !msg->timestamp || !msg->bitstring) {
-        _message_log(DEBUG_LEVEL_ERROR, "Invalid rawdata message");
+char* message_generate_image(const image_message_t* msg) {
+    if (!msg || !msg->timestamp || !msg->encoding || !msg->data || msg->data_len == 0 ||
+        msg->width == 0 || msg->height == 0) {
+        _message_log(DEBUG_LEVEL_ERROR, "Invalid image message");
         return NULL;
     }
-    
-    // Validate bitstring size
-    size_t bitstring_len = strlen(msg->bitstring);
-    if (bitstring_len > MAX_BITSTRING_SIZE) {
-        _message_log(DEBUG_LEVEL_WARNING, "Bitstring truncated from %u to %d", 
-                    bitstring_len, MAX_BITSTRING_SIZE);
+
+    static const char hex[] = "0123456789abcdef";
+    char* encoded = malloc((msg->data_len * 2) + 1);
+    if (!encoded) {
+        _message_log(DEBUG_LEVEL_ERROR, "Failed to allocate image hex buffer");
+        return NULL;
     }
-    
+
+    for (size_t i = 0; i < msg->data_len; ++i) {
+        encoded[i * 2] = hex[(msg->data[i] >> 4) & 0x0F];
+        encoded[(i * 2) + 1] = hex[msg->data[i] & 0x0F];
+    }
+    encoded[msg->data_len * 2] = '\0';
+
     cJSON* root = cJSON_CreateObject();
     if (!root) {
-        _message_log(DEBUG_LEVEL_ERROR, "Failed to create JSON object");
+        free(encoded);
+        _message_log(DEBUG_LEVEL_ERROR, "Failed to create image JSON object");
         return NULL;
     }
-    
+
     cJSON_AddStringToObject(root, "timestamp", msg->timestamp);
-    cJSON_AddStringToObject(root, "bitstring", msg->bitstring);
-    cJSON_AddNumberToObject(root, "sizeOfBitstring", msg->sizeOfBitstring);
-    
+    cJSON* image = cJSON_AddObjectToObject(root, "image");
+    if (!image) {
+        free(encoded);
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    cJSON_AddNumberToObject(image, "width", (double)msg->width);
+    cJSON_AddNumberToObject(image, "height", (double)msg->height);
+    cJSON_AddStringToObject(image, "encoding", msg->encoding);
+    cJSON_AddNumberToObject(image, "bytes", (double)msg->data_len);
+    cJSON_AddStringToObject(image, "data", encoded);
+
+    free(encoded);
+
     char* json_str = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
-    
+
     if (!json_str) {
-        _message_log(DEBUG_LEVEL_ERROR, "Failed to print JSON");
+        _message_log(DEBUG_LEVEL_ERROR, "Failed to print image JSON");
         return NULL;
     }
-    
-    _message_log(DEBUG_LEVEL_VERBOSE, "Generated rawdata: %s", json_str);
+
+    _message_log(DEBUG_LEVEL_VERBOSE, "Generated image payload: %s", json_str);
     return json_str;
 }
 
@@ -161,21 +181,6 @@ char* message_generate_test_results(const char* name, float accuracy) {
         .accuracy = accuracy
     };
     return message_generate_results(&msg);
-}
-
-char* message_generate_test_rawdata(const char* bitstring) {
-    size_t len = strlen(bitstring);
-    if (len > MAX_BITSTRING_SIZE) {
-        _message_log(DEBUG_LEVEL_WARNING, "Test bitstring too long, truncating");
-        len = MAX_BITSTRING_SIZE;
-    }
-    
-    rawdata_message_t msg = {
-        .timestamp = message_get_timestamp(),
-        .bitstring = bitstring,
-        .sizeOfBitstring = (int)len
-    };
-    return message_generate_rawdata(&msg);
 }
 
 // ============================================================================
@@ -232,56 +237,6 @@ bool message_generate_results_to_buffer(const results_message_t* msg,
     return true;
 }
 
-bool message_generate_rawdata_to_buffer(const rawdata_message_t* msg,
-                                          char* buffer, size_t buffer_size) {
-    if (!msg || !msg->timestamp || !msg->bitstring || !buffer || buffer_size == 0) {
-        _message_log(DEBUG_LEVEL_ERROR, "Invalid parameters for buffer-based rawdata generation");
-        return false;
-    }
-    
-    // Validate bitstring size
-    size_t bitstring_len = strlen(msg->bitstring);
-    if (bitstring_len > MAX_BITSTRING_SIZE) {
-        _message_log(DEBUG_LEVEL_WARNING, "Bitstring truncated from %u to %d", 
-                    bitstring_len, MAX_BITSTRING_SIZE);
-    }
-    
-    // Create JSON object
-    cJSON* root = cJSON_CreateObject();
-    if (!root) {
-        _message_log(DEBUG_LEVEL_ERROR, "Failed to create JSON object");
-        return false;
-    }
-    
-    // Add fields
-    cJSON_AddStringToObject(root, "timestamp", msg->timestamp);
-    cJSON_AddStringToObject(root, "bitstring", msg->bitstring);
-    cJSON_AddNumberToObject(root, "sizeOfBitstring", msg->sizeOfBitstring);
-    
-    // Print to buffer
-    char* json_str = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    
-    if (!json_str) {
-        _message_log(DEBUG_LEVEL_ERROR, "Failed to print JSON");
-        return false;
-    }
-    
-    // Copy to output buffer
-    size_t len = strlen(json_str);
-    if (len >= buffer_size) {
-        free(json_str);
-        _message_log(DEBUG_LEVEL_ERROR, "Buffer too small for rawdata message");
-        return false;
-    }
-    
-    strcpy(buffer, json_str);
-    free(json_str);
-    
-    _message_log(DEBUG_LEVEL_VERBOSE, "Generated rawdata to buffer: %s", buffer);
-    return true;
-}
-
 bool message_generate_test_results_to_buffer(const char* name, float accuracy,
                                                char* buffer, size_t buffer_size) {
     results_message_t msg = {
@@ -290,22 +245,6 @@ bool message_generate_test_results_to_buffer(const char* name, float accuracy,
         .accuracy = accuracy
     };
     return message_generate_results_to_buffer(&msg, buffer, buffer_size);
-}
-
-bool message_generate_test_rawdata_to_buffer(const char* bitstring,
-                                               char* buffer, size_t buffer_size) {
-    size_t len = strlen(bitstring);
-    if (len > MAX_BITSTRING_SIZE) {
-        _message_log(DEBUG_LEVEL_WARNING, "Test bitstring too long, truncating");
-        len = MAX_BITSTRING_SIZE;
-    }
-    
-    rawdata_message_t msg = {
-        .timestamp = message_get_timestamp(),
-        .bitstring = bitstring,
-        .sizeOfBitstring = (int)len
-    };
-    return message_generate_rawdata_to_buffer(&msg, buffer, buffer_size);
 }
 
 // ============================================================================
@@ -357,56 +296,36 @@ bool message_validate_results(const char* json) {
     return true;
 }
 
-bool message_validate_rawdata(const char* json) {
+bool message_validate_image(const char* json) {
     if (!json) return false;
-    
+
     cJSON* root = cJSON_Parse(json);
     if (!root) {
-        _message_log(DEBUG_LEVEL_WARNING, "Invalid JSON");
+        _message_log(DEBUG_LEVEL_WARNING, "Invalid image JSON");
         return false;
     }
-    
-    // Check for timestamp
+
     cJSON* timestamp = cJSON_GetObjectItemCaseSensitive(root, "timestamp");
-    if (!timestamp || !cJSON_IsString(timestamp)) {
-        _message_log(DEBUG_LEVEL_WARNING, "Missing or invalid timestamp");
+    cJSON* image = cJSON_GetObjectItemCaseSensitive(root, "image");
+    if (!timestamp || !cJSON_IsString(timestamp) || !image || !cJSON_IsObject(image)) {
         cJSON_Delete(root);
         return false;
     }
-    
-    // Check for bitstring
-    cJSON* bitstring = cJSON_GetObjectItemCaseSensitive(root, "bitstring");
-    if (!bitstring || !cJSON_IsString(bitstring)) {
-        _message_log(DEBUG_LEVEL_WARNING, "Missing or invalid bitstring");
-        cJSON_Delete(root);
-        return false;
-    }
-    
-    // Check bitstring size
-    size_t bitstring_len = strlen(bitstring->valuestring);
-    if (bitstring_len > MAX_BITSTRING_SIZE) {
-        _message_log(DEBUG_LEVEL_WARNING, "Bitstring exceeds max size");
-        cJSON_Delete(root);
-        return false;
-    }
-    
-    // Check for sizeOfBitstring
-    cJSON* size = cJSON_GetObjectItemCaseSensitive(root, "sizeOfBitstring");
-    if (!size || !cJSON_IsNumber(size)) {
-        _message_log(DEBUG_LEVEL_WARNING, "Missing or invalid sizeOfBitstring");
-        cJSON_Delete(root);
-        return false;
-    }
-    
-    // Verify size matches
-    if (bitstring_len != (size_t)size->valueint) {
-        _message_log(DEBUG_LEVEL_WARNING, "Bitstring size mismatch");
-        cJSON_Delete(root);
-        return false;
-    }
-    
+
+    cJSON* width = cJSON_GetObjectItemCaseSensitive(image, "width");
+    cJSON* height = cJSON_GetObjectItemCaseSensitive(image, "height");
+    cJSON* encoding = cJSON_GetObjectItemCaseSensitive(image, "encoding");
+    cJSON* bytes = cJSON_GetObjectItemCaseSensitive(image, "bytes");
+    cJSON* data = cJSON_GetObjectItemCaseSensitive(image, "data");
+
+    bool valid = width && cJSON_IsNumber(width) && width->valueint > 0 &&
+                 height && cJSON_IsNumber(height) && height->valueint > 0 &&
+                 encoding && cJSON_IsString(encoding) &&
+                 bytes && cJSON_IsNumber(bytes) && bytes->valueint > 0 &&
+                 data && cJSON_IsString(data) && strlen(data->valuestring) > 0;
+
     cJSON_Delete(root);
-    return true;
+    return valid;
 }
 
 message_type_t message_get_type(const char* json) {
@@ -421,10 +340,10 @@ message_type_t message_get_type(const char* json) {
         cJSON_Delete(root);
         return MSG_TYPE_RESULTS;
     }
-    
-    if (cJSON_HasObjectItem(root, "bitstring")) {
+
+    if (cJSON_HasObjectItem(root, "image")) {
         cJSON_Delete(root);
-        return MSG_TYPE_RAWDATA;
+        return MSG_TYPE_IMAGE;
     }
     
     cJSON_Delete(root);
@@ -506,44 +425,26 @@ bool message_validate_results_structure(const cJSON* root) {
     return true;
 }
 
-bool message_validate_rawdata_structure(const cJSON* root) {
+bool message_validate_image_structure(const cJSON* root) {
     if (!root) return false;
-    
-    // Check for timestamp
+
     cJSON* timestamp = cJSON_GetObjectItemCaseSensitive(root, "timestamp");
-    if (!timestamp || !cJSON_IsString(timestamp)) {
-        _message_log(DEBUG_LEVEL_WARNING, "Missing or invalid timestamp in rawdata");
+    cJSON* image = cJSON_GetObjectItemCaseSensitive(root, "image");
+    if (!timestamp || !cJSON_IsString(timestamp) || !image || !cJSON_IsObject(image)) {
         return false;
     }
-    
-    // Check for bitstring
-    cJSON* bitstring = cJSON_GetObjectItemCaseSensitive(root, "bitstring");
-    if (!bitstring || !cJSON_IsString(bitstring)) {
-        _message_log(DEBUG_LEVEL_WARNING, "Missing or invalid bitstring");
-        return false;
-    }
-    
-    // Check bitstring size
-    size_t bitstring_len = strlen(bitstring->valuestring);
-    if (bitstring_len > MAX_BITSTRING_SIZE) {
-        _message_log(DEBUG_LEVEL_WARNING, "Bitstring exceeds max size");
-        return false;
-    }
-    
-    // Check for sizeOfBitstring
-    cJSON* size = cJSON_GetObjectItemCaseSensitive(root, "sizeOfBitstring");
-    if (!size || !cJSON_IsNumber(size)) {
-        _message_log(DEBUG_LEVEL_WARNING, "Missing or invalid sizeOfBitstring");
-        return false;
-    }
-    
-    // Verify size matches
-    if (bitstring_len != (size_t)size->valueint) {
-        _message_log(DEBUG_LEVEL_WARNING, "Bitstring size mismatch");
-        return false;
-    }
-    
-    return true;
+
+    cJSON* width = cJSON_GetObjectItemCaseSensitive(image, "width");
+    cJSON* height = cJSON_GetObjectItemCaseSensitive(image, "height");
+    cJSON* encoding = cJSON_GetObjectItemCaseSensitive(image, "encoding");
+    cJSON* bytes = cJSON_GetObjectItemCaseSensitive(image, "bytes");
+    cJSON* data = cJSON_GetObjectItemCaseSensitive(image, "data");
+
+    return width && cJSON_IsNumber(width) && width->valueint > 0 &&
+           height && cJSON_IsNumber(height) && height->valueint > 0 &&
+           encoding && cJSON_IsString(encoding) &&
+           bytes && cJSON_IsNumber(bytes) && bytes->valueint > 0 &&
+           data && cJSON_IsString(data) && strlen(data->valuestring) > 0;
 }
 
 message_validation_result_t message_validate_and_detect(const char* json) {
@@ -577,9 +478,9 @@ message_validation_result_t message_validate_and_detect(const char* json) {
     if (cJSON_HasObjectItem(root, "result")) {
         result.type = MSG_TYPE_RESULTS;
         result.is_valid = message_validate_results_structure(root);
-    } else if (cJSON_HasObjectItem(root, "bitstring")) {
-        result.type = MSG_TYPE_RAWDATA;
-        result.is_valid = message_validate_rawdata_structure(root);
+    } else if (cJSON_HasObjectItem(root, "image")) {
+        result.type = MSG_TYPE_IMAGE;
+        result.is_valid = message_validate_image_structure(root);
     } else {
         result.type = MSG_TYPE_UNKNOWN;
         // Unknown message types are considered valid for forwarding

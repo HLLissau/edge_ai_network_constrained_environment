@@ -31,9 +31,29 @@ static uint8_t *s_resized_id_buffer;
 static int8_t *s_input_tensor;
 static int8_t *s_input_tensor_id;
 static const char *s_error_name = "InferenceError";
+static float s_input_scale;
+static int s_input_zero_point;
+static float s_input_id_scale;
+static int s_input_id_zero_point;
 
 // Static variables for tracking initialization
 static bool s_initialized = false;
+
+static void free_buffers(void)
+{
+    heap_caps_free(s_frame_buffer);
+    heap_caps_free(s_rgb_buffer);
+    heap_caps_free(s_resized_buffer);
+    heap_caps_free(s_resized_id_buffer);
+    heap_caps_free(s_input_tensor);
+    heap_caps_free(s_input_tensor_id);
+    s_frame_buffer = nullptr;
+    s_rgb_buffer = nullptr;
+    s_resized_buffer = nullptr;
+    s_resized_id_buffer = nullptr;
+    s_input_tensor = nullptr;
+    s_input_tensor_id = nullptr;
+}
 
 // ============================================================================
 // C WRAPPER FUNCTIONS
@@ -46,12 +66,6 @@ extern "C" bool inference_wrapper_init(void) {
     }
 
     ESP_LOGI(TAG, "Initializing inference engine...");
-    
-    if (!camera_init() || !inference_init() || !face_id_init()) {
-        ESP_LOGE(TAG, "Failed to initialize inference engine");
-        return false;
-    }
-
     s_frame_buffer = static_cast<uint8_t *>(heap_caps_malloc(FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     s_rgb_buffer = static_cast<uint8_t *>(heap_caps_malloc(FRAME_W * FRAME_H * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     s_resized_buffer = static_cast<uint8_t *>(heap_caps_malloc(IMAGE_SIZE * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -62,6 +76,18 @@ extern "C" bool inference_wrapper_init(void) {
     if (!s_frame_buffer || !s_rgb_buffer || !s_resized_buffer ||
         !s_resized_id_buffer || !s_input_tensor || !s_input_tensor_id) {
         ESP_LOGE(TAG, "Failed to allocate inference buffers");
+        free_buffers();
+        return false;
+    }
+
+    if (!camera_init() || !inference_init() || !face_id_init() ||
+        !inference_get_input_quantization(&s_input_scale, &s_input_zero_point) ||
+        !face_id_get_input_quantization(&s_input_id_scale, &s_input_id_zero_point)) {
+        ESP_LOGE(TAG, "Failed to initialize inference engine");
+        face_id_deinit();
+        inference_deinit();
+        camera_deinit();
+        free_buffers();
         return false;
     }
 
@@ -88,8 +114,14 @@ extern "C" bool inference_wrapper_run(inference_result_t* result) {
     }
 
     image_preprocess(s_frame_buffer, s_rgb_buffer, s_resized_buffer,
-                     s_resized_id_buffer, s_input_tensor, s_input_tensor_id);
-    inference_set_input(s_input_tensor);
+                     s_resized_id_buffer, s_input_tensor, s_input_tensor_id,
+                     s_input_scale, s_input_zero_point,
+                     s_input_id_scale, s_input_id_zero_point);
+    if (!inference_set_input(s_input_tensor)) {
+        result->class_name = s_error_name;
+        result->accuracy = 0.0f;
+        return false;
+    }
 
     float face_prob = 0.0f;
     
@@ -104,9 +136,13 @@ extern "C" bool inference_wrapper_run(inference_result_t* result) {
         result->class_name = "No-face";
         result->accuracy = face_prob;
     } else {
-        face_id_set_input(s_input_tensor_id);
+        if (!face_id_set_input(s_input_tensor_id)) {
+            result->class_name = s_error_name;
+            result->accuracy = 0.0f;
+            return false;
+        }
         float face_id_scores[NUM_CLASSES2] = {0};
-        if (!face_id_predict(face_id_scores)) {
+        if (!face_id_predict(face_id_scores, NUM_CLASSES2)) {
             result->class_name = s_error_name;
             result->accuracy = 0.0f;
             return false;
@@ -129,8 +165,14 @@ extern "C" bool inference_wrapper_run(inference_result_t* result) {
 }
 
 extern "C" void inference_wrapper_deinit(void) {
-    // For now, we don't have a deinit function in the base inference code
-    // Just mark as uninitialized
+    if (!s_initialized) {
+        return;
+    }
+
+    face_id_deinit();
+    inference_deinit();
+    camera_deinit();
+    free_buffers();
     s_initialized = false;
     ESP_LOGI(TAG, "Inference engine deinitialized");
 }

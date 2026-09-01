@@ -68,12 +68,6 @@
 #define MAX_MESSAGE_SIZE CONFIG_MAX_MESSAGE_SIZE
 #endif
 
-#ifndef CONFIG_MAX_BITSTRING_SIZE
-#define MAX_BITSTRING_SIZE 1024
-#else
-#define MAX_BITSTRING_SIZE CONFIG_MAX_BITSTRING_SIZE
-#endif
-
 // Debug
 #ifndef CONFIG_DEBUG_ENABLED
 #define DEBUG_ENABLED 1
@@ -117,17 +111,7 @@
 #define LORA_RST_PIN         GPIO_NUM_9
 #define LORA_IRQ_PIN         GPIO_NUM_10
 
-// ============================================================================
-// LoRa PARAMETERS
-// ============================================================================
-
-#define LORA_FREQUENCY       433.0f
-#define LORA_SPREADING_FACTOR 12
-#define LORA_BANDWIDTH       125.0f
-#define LORA_CODING_RATE     5
-#define LORA_TX_POWER        20
-#define LORA_SYNC_WORD       0x12
-#define LORA_PREAMBLE_LENGTH 8
+#include "lora_config.h"
 
 // ============================================================================
 // SPI CONFIGURATION
@@ -143,7 +127,7 @@
 typedef enum {
     MSG_TYPE_UNKNOWN = 0,
     MSG_TYPE_RESULTS = 1,
-    MSG_TYPE_RAWDATA = 2
+    MSG_TYPE_IMAGE = 2
 } message_type_t;
 
 // ============================================================================

@@ -80,6 +80,11 @@ bool camera_init(void)
     return true;
 }
 
+void camera_deinit(void)
+{
+    esp_camera_deinit();
+}
+
 /**
  * Capture a frame.
  * @param image_buffer Pointer to the output buffer (must be at least FRAME_W x FRAME_H x FRAME_C bytes).

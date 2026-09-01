@@ -32,17 +32,11 @@ typedef enum {
 #define TAG_LORA "LORA"
 #define TAG_MESSAGE "MSG"
 
-// ============================================================================
-// LoRa CONFIGURATION (RFM96W 433 MHz)
-// ============================================================================
+#include "lora_config.h"
 
-#define LORA_FREQUENCY 433.0
-#define LORA_BANDWIDTH 125.0
-#define LORA_SPREADING_FACTOR 12
-#define LORA_CODING_RATE 5    // Must match receiver (was 8)
-#define LORA_SYNC_WORD 0x12
-#define LORA_TX_POWER 20
-#define LORA_PREAMBLE_LENGTH 8
+// ============================================================================
+// LoRa GPIO / SPI CONFIGURATION (board-specific)
+// ============================================================================
 
 // SPI Configuration - USING LOWER GPIO NUMBERS
 // Xiao ESP32S3 Sense physical pins: CS=D3, SCK=D8, MISO=D5, MOSI=D4, RST=D2, IRQ=D0
@@ -58,7 +52,6 @@ typedef enum {
 // MESSAGE CONFIGURATION
 // ============================================================================
 
-#define MAX_BITSTRING_SIZE 1024
 #define LORA_MAX_PAYLOAD_SIZE 255
 
 // Test message interval (milliseconds) - for PoC mode

@@ -19,6 +19,7 @@
 #include "driver/uart.h"    // For UART_NUM_* types used in config.h
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
+#include <string.h>
 
 // ============================================================================
 // RFM96W REGISTER DEFINITIONS
@@ -303,10 +304,20 @@ static int16_t _read_rssi(void) {
  * @brief Read FIFO.
  */
 static bool _read_fifo(char* buffer, size_t* len) {
+    if (!buffer || !len || *len == 0) {
+        return false;
+    }
+
+    memset(buffer, 0, *len);
+
     uint8_t current_addr = _read_register(RFM96W_REG_FIFO_RX_CURRENT_ADDR);
     _write_register(RFM96W_REG_FIFO_ADDR_PTR, current_addr);
+
     uint8_t rx_bytes = _read_register(RFM96W_REG_RX_NB_BYTES);
-    if (rx_bytes == 0 || rx_bytes > *len) return false;
+    if (rx_bytes == 0 || rx_bytes >= *len) {
+        return false;
+    }
+
     uint8_t tx_buf[1] = {RFM96W_REG_FIFO};
     uint8_t rx_buf[256] = {0};
     spi_transaction_t t = {
@@ -315,8 +326,12 @@ static bool _read_fifo(char* buffer, size_t* len) {
         .rx_buffer = rx_buf
     };
     esp_err_t ret = spi_device_polling_transmit(g_spi_handle, &t);
-    if (ret != ESP_OK) return false;
+    if (ret != ESP_OK) {
+        return false;
+    }
+
     memcpy(buffer, &rx_buf[1], rx_bytes);
+    buffer[rx_bytes] = '\0';
     *len = rx_bytes;
     return true;
 }
@@ -380,7 +395,13 @@ int lora_receive(lora_handler_t* handler, char* buffer, size_t buffer_size) {
         if (handler) handler->receive_errors++;
         return 0;
     }
-    if (!lora_available(handler)) return 0;
+
+    memset(buffer, 0, buffer_size);
+
+    if (!lora_available(handler)) {
+        return 0;
+    }
+
     size_t received_len = buffer_size;
     if (!_read_fifo(buffer, &received_len)) {
         handler->receive_errors++;
@@ -388,7 +409,12 @@ int lora_receive(lora_handler_t* handler, char* buffer, size_t buffer_size) {
         _set_mode(RFM96W_MODE_RX_CONTINUOUS);
         return 0;
     }
+
+    if (received_len >= buffer_size) {
+        received_len = buffer_size - 1;
+    }
     buffer[received_len] = '\0';
+
     handler->messages_received++;
     _lora_log(DEBUG_LEVEL_VERBOSE, "Received %d bytes: %s", received_len, buffer);
     _clear_irq();

@@ -12,11 +12,11 @@
  * 
  * Message Types:
  * - results: {"timestamp": "ISO8601", "result": {"Name": "string", "accuracy": float}}
- * - rawData: {"timestamp": "ISO8601", "bitstring": "string", "sizeOfBitstring": int}
  */
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -31,6 +31,7 @@
 #include "lora_handler.h"
 #include "message.h"
 #include "inference_wrapper.h"
+#include "camera.h"
 
 // ============================================================================
 // LOG TAG
@@ -46,6 +47,10 @@ static const char* TAG = TAG_MAIN;
 static uint32_t g_messages_sent = 0;
 static uint32_t g_messages_failed = 0;
 static uint32_t g_last_activity_time = 0;
+static uint32_t g_next_message_id = 1;
+
+// Keep both payload paths available, but default to the simpler shared-fragment test message.
+static bool g_send_simple_message = true;
 
 // ============================================================================
 // LED FEEDBACK
@@ -106,14 +111,166 @@ static void print_statistics(void) {
 }
 
 // ============================================================================
+// RESULT TRANSMIT HELPERS
+// ============================================================================
+
+static bool send_result_payload(void) {
+    char name[256];
+    snprintf(name, sizeof(name),
+             "LoRa-result-%lu-%lu-%s",
+             (unsigned long)(esp_timer_get_time() / 1000),
+             (unsigned long)g_next_message_id,
+             "fragment-test");
+
+    results_message_t result_msg = {
+        .timestamp = message_get_timestamp(),
+        .name = name,
+        .accuracy = 0.99f
+    };
+
+    char* json = message_generate_results(&result_msg);
+    if (!json) {
+        ESP_LOGE(TAG, "Failed to generate result JSON");
+        g_messages_failed++;
+        return false;
+    }
+
+    size_t json_len = strlen(json);
+    ESP_LOGI(TAG, "Sending result message over LoRa (%zu bytes)", json_len);
+    bool success = false;
+
+    message_protocol_fragment_t* shared_fragments = NULL;
+    size_t fragment_count = 0;
+    uint32_t message_id = g_next_message_id++;
+
+    if (message_protocol_split_lora(json,
+                                  LORA_MAX_PAYLOAD_SIZE,
+                                  message_id,
+                                  &shared_fragments,
+                                  &fragment_count)) {
+        success = true;
+        for (size_t i = 0; i < fragment_count; ++i) {
+            int written = lora_transmit(&g_lora, shared_fragments[i].packet);
+            if (written != (int)strlen(shared_fragments[i].packet)) {
+                success = false;
+                ESP_LOGE(TAG, "LoRa fragment %zu/%zu transmit failed: wrote %d bytes, expected %zu",
+                         i + 1, fragment_count, written, strlen(shared_fragments[i].packet));
+                break;
+            }
+        }
+
+        message_protocol_free_fragment_packets(shared_fragments, fragment_count);
+        free(shared_fragments);
+    } else {
+        ESP_LOGE(TAG, "Failed to split result payload into LoRa fragments");
+    }
+
+    if (success) {
+        g_messages_sent++;
+        g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+        led_blink(1, 50);
+    } else {
+        g_messages_failed++;
+        ESP_LOGE(TAG, "Result transmit failed");
+    }
+
+    message_free(json);
+    return success;
+}
+
+static bool send_image_payload(void) {
+    uint8_t* frame = malloc(FRAME_W * FRAME_H * FRAME_C);
+    if (!frame) {
+        ESP_LOGE(TAG, "Failed to allocate image buffer");
+        g_messages_failed++;
+        return false;
+    }
+
+    if (!camera_init()) {
+        ESP_LOGE(TAG, "Failed to initialize camera for image capture");
+        free(frame);
+        g_messages_failed++;
+        return false;
+    }
+
+    if (!camera_capture_frame(frame)) {
+        ESP_LOGE(TAG, "Failed to capture camera frame");
+        camera_deinit();
+        free(frame);
+        g_messages_failed++;
+        return false;
+    }
+
+    image_message_t image_msg = {
+        .timestamp = message_get_timestamp(),
+        .width = FRAME_W,
+        .height = FRAME_H,
+        .encoding = "rgb565",
+        .data = frame,
+        .data_len = (size_t)FRAME_W * FRAME_H * FRAME_C
+    };
+
+    char* json = message_generate_image(&image_msg);
+    camera_deinit();
+    free(frame);
+
+    if (!json) {
+        ESP_LOGE(TAG, "Failed to generate image JSON");
+        g_messages_failed++;
+        return false;
+    }
+
+    size_t json_len = strlen(json);
+    ESP_LOGI(TAG, "Sending image over LoRa (%zu bytes)", json_len);
+    bool success = false;
+
+    message_protocol_fragment_t* shared_fragments = NULL;
+    size_t fragment_count = 0;
+    uint32_t message_id = g_next_message_id++;
+
+    if (message_protocol_split_lora(json,
+                                  LORA_MAX_PAYLOAD_SIZE,
+                                  message_id,
+                                  &shared_fragments,
+                                  &fragment_count)) {
+        success = true;
+        for (size_t i = 0; i < fragment_count; ++i) {
+            int written = lora_transmit(&g_lora, shared_fragments[i].packet);
+            if (written != (int)strlen(shared_fragments[i].packet)) {
+                success = false;
+                ESP_LOGE(TAG, "LoRa image fragment %zu/%zu transmit failed: wrote %d bytes, expected %zu",
+                         i + 1, fragment_count, written, strlen(shared_fragments[i].packet));
+                break;
+            }
+        }
+
+        message_protocol_free_fragment_packets(shared_fragments, fragment_count);
+        free(shared_fragments);
+    } else {
+        ESP_LOGE(TAG, "Failed to split image payload into LoRa fragments");
+    }
+
+    if (success) {
+        g_messages_sent++;
+        g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+        led_blink(1, 50);
+    } else {
+        g_messages_failed++;
+        ESP_LOGE(TAG, "Image transmit failed");
+    }
+
+    message_free(json);
+    return success;
+}
+
+// ============================================================================
 // MAIN TASK
 // ============================================================================
 
 /**
  * @brief Main edge device task.
  * 
- * Generates test messages (PoC) or senses data (production)
- * and transmits them via LoRa.
+ * Captures a camera frame and sends it as a JSON image payload over LoRa.
  * 
  * @param pvParameters Task parameters (unused)
  */
@@ -121,63 +278,14 @@ static void edge_task(void* pvParameters) {
     (void)pvParameters;
     
     ESP_LOGI(TAG, "Edge device task started");
-    
-    // Initialize inference wrapper
-    if (!inference_wrapper_init()) {
-        ESP_LOGE(TAG, "Failed to initialize inference wrapper");
-        // Continue without inference - will use fallback
-    }
-    
+
     while (1) {
-        // Run AI inference
-        inference_result_t inference_result = {0};
-        bool inference_success = inference_wrapper_run(&inference_result);
-        
-        char* json = NULL;
-        
-        if (inference_success && inference_result.class_name != NULL) {
-            // Create a results message from inference output
-            results_message_t msg = {
-                .timestamp = message_get_timestamp(),
-                .name = inference_result.class_name,
-                .accuracy = inference_result.accuracy
-            };
-            json = message_generate_results(&msg);
-        } else {
-            // Fallback: generate a test message if inference failed
-            ESP_LOGW(TAG, "Inference failed, using fallback message");
-            results_message_t msg = {
-                .timestamp = message_get_timestamp(),
-                .name = "InferenceError",
-                .accuracy = 0.0f
-            };
-            json = message_generate_results(&msg);
+        bool success = g_send_simple_message ? send_result_payload() : send_image_payload();
+        if (!success) {
+            ESP_LOGW(TAG, "%s send attempt failed; retrying after delay",
+                     g_send_simple_message ? "Result" : "Image");
         }
-        
-        if (json) {
-            size_t json_len = strlen(json);
-            ESP_LOGI(TAG, "Sending inference result over LoRa: %s", json);
-            if (json_len <= LORA_MAX_PAYLOAD_SIZE) {
-                if (lora_transmit(&g_lora, json) == (int)json_len) {
-                    g_messages_sent++;
-                    g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
-                    led_blink(1, 50);
-                } else {
-                    g_messages_failed++;
-                    ESP_LOGE(TAG, "LoRa transmit failed - check lora_handler logs for details");
-                }
-            } else {
-                g_messages_failed++;
-                ESP_LOGE(TAG, "Message too large: %u bytes (maximum %u)",
-                         json_len, LORA_MAX_PAYLOAD_SIZE);
-            }
-            message_free(json);
-        } else {
-            g_messages_failed++;
-            ESP_LOGE(TAG, "Failed to generate message");
-        }
-        
-        // Delay between messages (configurable via TEST_MESSAGE_INTERVAL_MS in config.h)
+
         vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
     }
 }
@@ -274,7 +382,7 @@ void app_main(void) {
     // ================================================================
     
     // Main edge task (high priority)
-    xTaskCreatePinnedToCore(
+    BaseType_t edge_task_status = xTaskCreatePinnedToCore(
         edge_task,           // Task function
         "edge_task",         // Name
         8192,               // Stack size (bytes)
@@ -285,7 +393,7 @@ void app_main(void) {
     );
     
     // Statistics task (low priority)
-    xTaskCreatePinnedToCore(
+    BaseType_t stats_task_status = xTaskCreatePinnedToCore(
         stats_task,         // Task function
         "stats_task",       // Name
         4096,               // Stack size (bytes)
@@ -295,5 +403,13 @@ void app_main(void) {
         0                  // Core 0 (PRO CPU)
     );
     
+    if (edge_task_status != pdPASS || stats_task_status != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create application tasks");
+        while (1) {
+            led_blink(5, 100);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+
     ESP_LOGI(TAG, "Tasks created successfully");
 }

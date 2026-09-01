@@ -115,6 +115,10 @@ static void _lora_log(debug_level_t level, const char* format, ...) {
  * @brief Read a register from RFM96W.
  */
 static uint8_t _read_register(uint8_t reg) {
+    if (!g_spi_handle) {
+        return 0;
+    }
+
     uint8_t tx_buf[2] = {reg & 0x7F, 0x00};
     uint8_t rx_buf[2] = {0};
     spi_transaction_t t = {
@@ -125,6 +129,7 @@ static uint8_t _read_register(uint8_t reg) {
         _lora_log(DEBUG_LEVEL_ERROR, "SPI read failed: %s", esp_err_to_name(ret));
         return 0;
     }
+
     return rx_buf[1];
 }
 
@@ -229,39 +234,41 @@ static void _hardware_reset(void) {
 /**
  * @brief Set mode.
  */
-static void _set_mode(uint8_t mode) {
-    _write_register(RFM96W_REG_OP_MODE, mode | RFM96W_MODE_LONG_RANGE);
+static bool _set_mode(uint8_t mode) {
+    bool success = _write_register(RFM96W_REG_OP_MODE, mode | RFM96W_MODE_LONG_RANGE);
     vTaskDelay(pdMS_TO_TICKS(1));
+    return success;
 }
 
 /**
  * @brief Configure frequency.
  */
-static void _set_frequency(float freq_mhz) {
+static bool _set_frequency(float freq_mhz) {
     uint32_t freq = (uint32_t)((freq_mhz * 1000000.0) / 61.03515625);
-    _write_register(RFM96W_REG_FRF_MSB, (freq >> 16) & 0xFF);
-    _write_register(RFM96W_REG_FRF_MID, (freq >> 8) & 0xFF);
-    _write_register(RFM96W_REG_FRF_LSB, freq & 0xFF);
+    return _write_register(RFM96W_REG_FRF_MSB, (freq >> 16) & 0xFF) &&
+           _write_register(RFM96W_REG_FRF_MID, (freq >> 8) & 0xFF) &&
+           _write_register(RFM96W_REG_FRF_LSB, freq & 0xFF);
 }
 
 /**
  * @brief Configure spreading factor.
  */
-static void _set_spreading_factor(uint8_t sf) {
+static bool _set_spreading_factor(uint8_t sf) {
     uint8_t reg = _read_register(RFM96W_REG_MODULATION_CONFIG2);
     reg = (reg & 0x0F) | ((sf << 4) & 0xF0);
-    _write_register(RFM96W_REG_MODULATION_CONFIG2, reg);
+    bool success = _write_register(RFM96W_REG_MODULATION_CONFIG2, reg);
     if (sf > 6) {
-        _write_register(0x26, 0x0C);
+        success = _write_register(0x26, 0x0C) && success;
     } else {
-        _write_register(0x26, 0x04);
+        success = _write_register(0x26, 0x04) && success;
     }
+    return success;
 }
 
 /**
  * @brief Configure bandwidth.
  */
-static void _set_bandwidth(float bw_khz) {
+static bool _set_bandwidth(float bw_khz) {
     uint8_t bw_val;
     if (bw_khz <= 7.8) bw_val = 0;
     else if (bw_khz <= 10.4) bw_val = 1;
@@ -275,22 +282,22 @@ static void _set_bandwidth(float bw_khz) {
     else bw_val = 9;
     uint8_t reg = _read_register(RFM96W_REG_MODULATION_CONFIG1);
     reg = (reg & 0x0F) | (bw_val << 4);
-    _write_register(RFM96W_REG_MODULATION_CONFIG1, reg);
+    return _write_register(RFM96W_REG_MODULATION_CONFIG1, reg);
 }
 
 /**
  * @brief Configure coding rate.
  */
-static void _set_coding_rate(uint8_t cr) {
+static bool _set_coding_rate(uint8_t cr) {
     uint8_t reg = _read_register(RFM96W_REG_MODULATION_CONFIG1);
     reg = (reg & 0xF1) | (((cr - 4) << 1) & 0x0E);
-    _write_register(RFM96W_REG_MODULATION_CONFIG1, reg);
+    return _write_register(RFM96W_REG_MODULATION_CONFIG1, reg);
 }
 
 /**
  * @brief Configure TX power.
  */
-static void _set_tx_power(int8_t power) {
+static bool _set_tx_power(int8_t power) {
     uint8_t pa_config = _read_register(RFM96W_REG_PA_CONFIG);
     if (power > 17) {
         pa_config = (pa_config & 0x7F) | 0x80;
@@ -299,22 +306,22 @@ static void _set_tx_power(int8_t power) {
         pa_config = pa_config & 0x7F;
     }
     pa_config = (pa_config & 0xF0) | (power & 0x0F);
-    _write_register(RFM96W_REG_PA_CONFIG, pa_config);
+    return _write_register(RFM96W_REG_PA_CONFIG, pa_config);
 }
 
 /**
  * @brief Configure sync word.
  */
-static void _set_sync_word(uint8_t sync) {
-    _write_register(RFM96W_REG_SYNC_WORD, sync);
+static bool _set_sync_word(uint8_t sync) {
+    return _write_register(RFM96W_REG_SYNC_WORD, sync);
 }
 
 /**
  * @brief Configure preamble length.
  */
-static void _set_preamble(uint16_t len) {
-    _write_register(RFM96W_REG_PREAMBLE_MSB, (len >> 8) & 0xFF);
-    _write_register(RFM96W_REG_PREAMBLE_LSB, len & 0xFF);
+static bool _set_preamble(uint16_t len) {
+    return _write_register(RFM96W_REG_PREAMBLE_MSB, (len >> 8) & 0xFF) &&
+           _write_register(RFM96W_REG_PREAMBLE_LSB, len & 0xFF);
 }
 
 /**
@@ -363,21 +370,26 @@ bool lora_init(lora_handler_t* handler) {
     // Verify RFM96W is responding - version should be 0x12 for RFM96W
     if (version != 0x12) {
         _lora_log(DEBUG_LEVEL_ERROR, "RFM96W not responding - check power and wiring (version=0x%02X, expected=0x12)", version);
+        lora_deinit(handler);
         return false;
     }
-    
-    _set_mode(RFM96W_MODE_SLEEP);
-    _set_frequency(LORA_FREQUENCY);
-    _set_spreading_factor(LORA_SPREADING_FACTOR);
-    _set_bandwidth(LORA_BANDWIDTH);
-    _set_coding_rate(LORA_CODING_RATE);
-    _set_tx_power(LORA_TX_POWER);
-    _set_sync_word(LORA_SYNC_WORD);
-    _set_preamble(LORA_PREAMBLE_LENGTH);
-    
-    _write_register(RFM96W_REG_MAX_PAYLOAD_LENGTH, 0xFF);
-    _write_register(RFM96W_REG_DIO_MAPPING1, 0x00);
-    _set_mode(RFM96W_MODE_STDBY);
+
+    if (!_set_mode(RFM96W_MODE_SLEEP) ||
+        !_set_frequency(LORA_FREQUENCY) ||
+        !_set_spreading_factor(LORA_SPREADING_FACTOR) ||
+        !_set_bandwidth(LORA_BANDWIDTH) ||
+        !_set_coding_rate(LORA_CODING_RATE) ||
+        !_set_tx_power(LORA_TX_POWER) ||
+        !_set_sync_word(LORA_SYNC_WORD) ||
+        !_set_preamble(LORA_PREAMBLE_LENGTH) ||
+        !_write_register(RFM96W_REG_MAX_PAYLOAD_LENGTH, 0xFF) ||
+        !_write_register(RFM96W_REG_DIO_MAPPING1, 0x40) ||
+        !_write_register(RFM96W_REG_DIO_MAPPING2, 0x00) ||
+        !_set_mode(RFM96W_MODE_STDBY)) {
+        _lora_log(DEBUG_LEVEL_ERROR, "Failed to configure RFM96W");
+        lora_deinit(handler);
+        return false;
+    }
     
     _lora_log(DEBUG_LEVEL_INFO, "RFM96W initialized: %.1fMHz, SF%d, BW%.1fkHz, CR4/%d, %ddBm",
               LORA_FREQUENCY, LORA_SPREADING_FACTOR, LORA_BANDWIDTH,
@@ -427,13 +439,17 @@ int lora_transmit(lora_handler_t* handler, const char* message) {
         return 0;
     }
 
-    _set_mode(RFM96W_MODE_STDBY);
-    _write_register(RFM96W_REG_IRQ_FLAGS, 0xFF);
+    if (!_set_mode(RFM96W_MODE_STDBY) ||
+        !_write_register(RFM96W_REG_IRQ_FLAGS, 0xFF) ||
+        !_write_register(RFM96W_REG_DIO_MAPPING1, 0x40) ||
+        !_write_register(RFM96W_REG_FIFO_TX_BASE_ADDR, 0x00) ||
+        !_write_register(RFM96W_REG_FIFO_ADDR_PTR, 0x00)) {
+        handler->send_errors++;
+        _lora_log(DEBUG_LEVEL_ERROR, "Failed to prepare RFM96W for transmission");
+        return 0;
+    }
 
     // Explicitly initialize the TX FIFO base and current address.
-    _write_register(RFM96W_REG_FIFO_TX_BASE_ADDR, 0x00);
-    _write_register(RFM96W_REG_FIFO_ADDR_PTR, 0x00);
-
     if (!_write_fifo(message, msg_len) ||
         !_write_register(RFM96W_REG_PAYLOAD_LENGTH, (uint8_t)msg_len)) {
         handler->send_errors++;
@@ -441,7 +457,13 @@ int lora_transmit(lora_handler_t* handler, const char* message) {
         return 0;
     }
 
-    _set_mode(RFM96W_MODE_TX);
+    if (!_set_mode(RFM96W_MODE_TX)) {
+        handler->send_errors++;
+        _set_mode(RFM96W_MODE_STDBY);
+        return 0;
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(5));
     
     // Wait for mode transition to complete (FSTX -> TX)
     TickType_t mode_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(100);
@@ -461,20 +483,33 @@ int lora_transmit(lora_handler_t* handler, const char* message) {
         return 0;
     }
     
-    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(5000);
-    
-    while (!(_read_register(RFM96W_REG_IRQ_FLAGS) & RFM96W_IRQ_TX_DONE)) {
-        if (xTaskGetTickCount() >= deadline) {
-            handler->send_errors++;
-            _set_mode(RFM96W_MODE_STDBY);
-            _lora_log(DEBUG_LEVEL_ERROR, "LoRa transmit timeout - no TX_DONE interrupt received");
-            return 0;
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(2000);
+    bool tx_done_seen = false;
+
+    while (xTaskGetTickCount() < deadline) {
+        uint8_t irq_flags = _read_register(RFM96W_REG_IRQ_FLAGS);
+        if (irq_flags & RFM96W_IRQ_TX_DONE) {
+            tx_done_seen = true;
+            break;
         }
-        vTaskDelay(pdMS_TO_TICKS(2));
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
 
-    _write_register(RFM96W_REG_IRQ_FLAGS, RFM96W_IRQ_TX_DONE);
-    _set_mode(RFM96W_MODE_STDBY);
+    if (!tx_done_seen) {
+        _write_register(RFM96W_REG_IRQ_FLAGS, 0xFF);
+        _set_mode(RFM96W_MODE_STDBY);
+        handler->send_errors++;
+        _lora_log(DEBUG_LEVEL_ERROR,
+                  "TX_DONE flag not asserted within timeout; packet not confirmed transmitted");
+        return 0;
+    }
+
+    if (!_write_register(RFM96W_REG_IRQ_FLAGS, 0xFF) ||
+        !_set_mode(RFM96W_MODE_STDBY)) {
+        handler->send_errors++;
+        _lora_log(DEBUG_LEVEL_ERROR, "Failed to restore RFM96W standby mode");
+        return 0;
+    }
     
     handler->messages_sent++;
     _lora_log(DEBUG_LEVEL_INFO, "LoRa transmitted %d bytes successfully", msg_len);

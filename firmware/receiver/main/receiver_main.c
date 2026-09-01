@@ -13,7 +13,6 @@
  * 
  * Message Types:
  * - results: {"timestamp": "ISO8601", "result": {"Name": "string", "accuracy": float}}
- * - rawData: {"timestamp": "ISO8601", "bitstring": "string", "sizeOfBitstring": int}
  */
 
 #include <stdio.h>
@@ -50,6 +49,109 @@ static const char* TAG = TAG_MAIN;
 
 // Message buffer
 static char message_buffer[MAX_MESSAGE_SIZE + 1]; // +1 for null terminator
+
+#define MAX_PENDING_FRAGMENT_MESSAGES 32
+
+static message_fragment_t g_pending_fragments[MAX_PENDING_FRAGMENT_MESSAGES];
+static size_t g_pending_fragment_count = 0;
+
+static bool forward_message(const char* message);
+
+static void clear_fragment_entry(message_fragment_t* entry) {
+    if (!entry) {
+        return;
+    }
+
+    if (entry->packet) {
+        free(entry->packet);
+        entry->packet = NULL;
+    }
+    entry->message_id = 0;
+    entry->index = 0;
+    entry->total = 0;
+}
+
+static void remove_fragment_set(uint32_t message_id) {
+    size_t write_index = 0;
+    for (size_t i = 0; i < g_pending_fragment_count; ++i) {
+        if (g_pending_fragments[i].message_id == message_id) {
+            clear_fragment_entry(&g_pending_fragments[i]);
+        } else {
+            if (write_index != i) {
+                g_pending_fragments[write_index] = g_pending_fragments[i];
+            }
+            write_index++;
+        }
+    }
+
+    for (size_t i = write_index; i < g_pending_fragment_count; ++i) {
+        clear_fragment_entry(&g_pending_fragments[i]);
+    }
+    g_pending_fragment_count = write_index;
+}
+
+static bool handle_fragment_packet(char* packet) {
+    message_protocol_fragment_t fragment = {0};
+    if (!message_protocol_parse_fragment(packet, &fragment)) {
+        return false;
+    }
+
+    for (size_t i = 0; i < g_pending_fragment_count; ++i) {
+        if (g_pending_fragments[i].message_id == fragment.message_id &&
+            g_pending_fragments[i].index == fragment.index) {
+            free(fragment.packet);
+            fragment.packet = NULL;
+            return false;
+        }
+    }
+
+    if (g_pending_fragment_count >= MAX_PENDING_FRAGMENT_MESSAGES) {
+        remove_fragment_set(g_pending_fragments[0].message_id);
+    }
+
+    g_pending_fragments[g_pending_fragment_count++] = fragment;
+
+    size_t matches = 0;
+    for (size_t i = 0; i < g_pending_fragment_count; ++i) {
+        if (g_pending_fragments[i].message_id == fragment.message_id) {
+            matches++;
+        }
+    }
+
+    if (matches != fragment.total) {
+        return true;
+    }
+
+    message_protocol_fragment_t* sorted = calloc(fragment.total, sizeof(*sorted));
+    if (!sorted) {
+        remove_fragment_set(fragment.message_id);
+        return true;
+    }
+
+    bool valid = true;
+    for (size_t i = 0; i < g_pending_fragment_count; ++i) {
+        if (g_pending_fragments[i].message_id == fragment.message_id) {
+            if (g_pending_fragments[i].index >= fragment.total) {
+                valid = false;
+                break;
+            }
+            sorted[g_pending_fragments[i].index] = g_pending_fragments[i];
+            g_pending_fragments[i].packet = NULL;
+        }
+    }
+
+    if (valid) {
+        char* reassembled = NULL;
+        if (message_protocol_reassemble_lora(sorted, fragment.total, &reassembled)) {
+            forward_message(reassembled);
+            free(reassembled);
+        }
+    }
+
+    remove_fragment_set(fragment.message_id);
+    free(sorted);
+    return true;
+}
 
 // Message queue for decoupling receiver and forwarder tasks
 static QueueHandle_t g_message_queue = NULL;
@@ -121,6 +223,10 @@ static bool forward_message(const char* message) {
         ESP_LOGW(TAG, "Invalid message structure, forwarding anyway");
         statistics_validation_error();
     }
+
+    if (validation.type == MSG_TYPE_IMAGE) {
+        ESP_LOGI(TAG, "Forwarding image payload to UART");
+    }
     
     // Send message to UART with newline
     bool success = uart_send_ln(&g_uart_laptop, message);
@@ -180,6 +286,12 @@ static void receiver_task(void* pvParameters) {
                 
                 // Update statistics
                 statistics_lora_success();
+
+                if (message_protocol_is_fragment_packet(message_buffer)) {
+                    if (handle_fragment_packet(message_buffer)) {
+                        continue;
+                    }
+                }
                 
                 // Try to send to queue if available, otherwise forward directly
                 if (g_message_queue) {
