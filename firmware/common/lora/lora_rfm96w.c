@@ -174,9 +174,9 @@ void lora_rfm96w_deinit(lora_rfm96w_t *radio)
     }
 }
 
-bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const char *message, size_t length)
+bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const uint8_t *data, size_t length)
 {
-    if (radio == NULL || radio->spi_handle == NULL || message == NULL || length == 0 || length > 255 ||
+    if (radio == NULL || radio->spi_handle == NULL || data == NULL || length == 0 || length > 255 ||
         read_register(radio, RFM96W_REG_VERSION) != 0x12) {
         return false;
     }
@@ -186,7 +186,7 @@ bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const char *message, size_t leng
     write_register(radio, RFM96W_REG_FIFO_TX_BASE_ADDR, 0x00);
     write_register(radio, RFM96W_REG_FIFO_ADDR_PTR, 0x00);
     uint8_t tx_buffer[256] = {RFM96W_REG_FIFO | 0x80};
-    memcpy(&tx_buffer[1], message, length);
+    memcpy(&tx_buffer[1], data, length);
     spi_transaction_t transaction = {.length = (length + 1) * 8, .tx_buffer = tx_buffer};
     if (spi_device_polling_transmit(radio->spi_handle, &transaction) != ESP_OK ||
         !write_register(radio, RFM96W_REG_PAYLOAD_LENGTH, length)) {
@@ -213,7 +213,7 @@ bool lora_rfm96w_packet_available(lora_rfm96w_t *radio)
            (read_register(radio, RFM96W_REG_IRQ_FLAGS) & RFM96W_IRQ_RX_DONE) != 0;
 }
 
-bool lora_rfm96w_receive(lora_rfm96w_t *radio, char *buffer, size_t *length)
+bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length)
 {
     if (radio == NULL || radio->spi_handle == NULL || buffer == NULL || length == NULL) {
         return false;

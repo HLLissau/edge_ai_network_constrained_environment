@@ -133,15 +133,16 @@ void uart_deinit(uart_handler_t* handler) {
     _uart_log(DEBUG_LEVEL_INFO, "Deinitialized UART%u", handler->uart_num);
 }
 
-bool uart_send(uart_handler_t* handler, const char* message) {
-    if (!handler || !handler->initialized || !message) {
-        handler->send_errors++;
-        _uart_log(DEBUG_LEVEL_ERROR, "Invalid handler or message");
+bool uart_send_bytes(uart_handler_t* handler, const uint8_t* data, size_t length) {
+    if (!handler || !handler->initialized || !data || length == 0) {
+        if (handler) {
+            handler->send_errors++;
+        }
+        _uart_log(DEBUG_LEVEL_ERROR, "Invalid handler or data");
         return false;
     }
-    
-    size_t length = strlen(message);
-    int bytes_written = uart_write_bytes(handler->uart_num, message, length);
+
+    int bytes_written = uart_write_bytes(handler->uart_num, data, length);
     
     if (bytes_written == length) {
         handler->messages_sent++;
@@ -157,6 +158,10 @@ bool uart_send(uart_handler_t* handler, const char* message) {
         _uart_log(DEBUG_LEVEL_ERROR, "Failed to write to UART");
         return false;
     }
+}
+
+bool uart_send(uart_handler_t* handler, const char* message) {
+    return message != NULL && uart_send_bytes(handler, (const uint8_t*)message, strlen(message));
 }
 
 bool uart_send_ln(uart_handler_t* handler, const char* message) {

@@ -35,6 +35,6 @@ typedef struct {
 
 bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config);
 void lora_rfm96w_deinit(lora_rfm96w_t *radio);
-bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const char *message, size_t length);
+bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const uint8_t *data, size_t length);
 bool lora_rfm96w_packet_available(lora_rfm96w_t *radio);
-bool lora_rfm96w_receive(lora_rfm96w_t *radio, char *buffer, size_t *length);
+bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length);

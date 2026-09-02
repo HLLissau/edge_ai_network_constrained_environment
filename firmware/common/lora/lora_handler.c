@@ -37,17 +37,16 @@ bool lora_available(lora_handler_t *handler)
     return lora_ready(handler) && lora_rfm96w_packet_available(&handler->radio);
 }
 
-int lora_transmit(lora_handler_t *handler, const char *message)
+int lora_transmit(lora_handler_t *handler, const uint8_t *data, size_t length)
 {
-    if (!lora_ready(handler) || message == NULL) {
+    if (!lora_ready(handler) || data == NULL || length == 0) {
         if (handler != NULL) {
             handler->send_errors++;
         }
         return 0;
     }
 
-    size_t length = strlen(message);
-    if (!lora_rfm96w_transmit(&handler->radio, message, length)) {
+    if (!lora_rfm96w_transmit(&handler->radio, data, length)) {
         handler->send_errors++;
         return 0;
     }
@@ -56,7 +55,7 @@ int lora_transmit(lora_handler_t *handler, const char *message)
     return (int)length;
 }
 
-int lora_receive(lora_handler_t *handler, char *buffer, size_t buffer_size)
+int lora_receive(lora_handler_t *handler, uint8_t *buffer, size_t buffer_size)
 {
     if (!lora_ready(handler) || buffer == NULL || buffer_size == 0) {
         if (handler != NULL) {
@@ -71,7 +70,6 @@ int lora_receive(lora_handler_t *handler, char *buffer, size_t buffer_size)
         return 0;
     }
 
-    buffer[received_length] = '\0';
     handler->messages_received++;
     return (int)received_length;
 }

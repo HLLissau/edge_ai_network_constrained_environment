@@ -5,25 +5,21 @@
  * DTU Masters Thesis Project: Embedded AI Edge Device with LoRa Communication
  * 
  * This firmware runs on the ESP32S3 receiver device.
- * It receives JSON messages from the edge device via LoRa (RFM96W 433MHz)
+ * It receives binary messages from the edge device via LoRa (RFM96W 433MHz)
  * and forwards them to the laptop via UART-over-USB.
  * 
  * PoC Mode: When TEST_MODE is enabled, this firmware generates test messages
  * instead of receiving from LoRa, allowing pipeline validation.
  * 
  * Message Types:
- * - results: {"timestamp": "ISO8601", "result": {"Name": "string", "accuracy": float}}
- * - rawData: {"timestamp": "ISO8601", "bitstring": "string", "sizeOfBitstring": int}
+ * - result: inference label and confidence
+ * - raw image: binary image fragments
  */
 
-#include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "freertos/semphr.h"
-#include "freertos/queue.h"
 #include "esp_system.h"
 #include "esp_chip_info.h"
 #include "esp_log.h"
@@ -35,7 +31,7 @@
 #include "config.h"
 #include "uart_handler.h"
 #include "lora_handler.h"
-#include "message.h"
+#include "message_protocol.h"
 #include "statistics.h"
 
 // ============================================================================
@@ -48,11 +44,7 @@ static const char* TAG = TAG_MAIN;
 // GLOBAL VARIABLES
 // ============================================================================
 
-// Message buffer
-static char message_buffer[MAX_MESSAGE_SIZE + 1]; // +1 for null terminator
-
-// Message queue for decoupling receiver and forwarder tasks
-static QueueHandle_t g_message_queue = NULL;
+static uint8_t message_buffer[MESSAGE_MAX_PACKET_SIZE];
 
 // Statistics are now handled by the statistics module
 // Legacy variables kept for backward compatibility if needed
@@ -116,40 +108,28 @@ static void led_blink(int count, int duration_ms) {}
 // ============================================================================
 
 /**
- * @brief Forward a message from LoRa to UART.
- * 
- * Uses single-parse validation with message_validate_and_detect() for efficiency.
- * Updates statistics module automatically.
- * 
- * @param message The message to forward
+ * @brief Forward one validated binary LoRa packet to UART.
+ *
+ * @param packet The complete LoRa packet
+ * @param packet_length Number of bytes in packet
  * @return true if successful
  */
-static bool forward_message(const char* message) {
-    if (!message || strlen(message) == 0) {
-        ESP_LOGW(TAG, "Empty message");
+static bool forward_packet(const uint8_t* packet, size_t packet_length) {
+    message_packet_t message;
+    if (!message_decode(packet, packet_length, &message)) {
+        ESP_LOGW(TAG, "Invalid LoRa packet");
         statistics_message_failed();
+        statistics_validation_error();
         return false;
     }
-    
-    // Validate and detect message type in a single JSON parse
-    message_validation_result_t validation = message_validate_and_detect(message);
-    
-    if (!validation.is_json_valid) {
-        ESP_LOGW(TAG, "Invalid JSON, forwarding anyway");
-        statistics_json_parse_error();
-    } else if (!validation.is_valid) {
-        ESP_LOGW(TAG, "Invalid message structure, forwarding anyway");
-        statistics_validation_error();
-    }
-    
-    // Send message to UART with newline
-    bool success = uart_send_ln(&g_uart_laptop, message);
-    
+
+    bool success = uart_send_bytes(&g_uart_laptop, packet, packet_length);
     if (success) {
         statistics_message_forwarded();
         statistics_uart_success();
-        g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000); // ms
-        ESP_LOGI(TAG, "Forwarded message: %s", message);
+        g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+        ESP_LOGI(TAG, "Forwarded type %u message %u fragment %u/%u (%u bytes)", message.type,
+                 message.message_id, message.fragment_index + 1, message.fragment_count, message.payload_length);
         led_blink(1, 50);
         return true;
     } else {
@@ -180,8 +160,7 @@ static void print_statistics(void) {
 /**
  * @brief Main receiver task.
  * 
- * Receives messages from LoRa (or generates test messages in PoC mode)
- * and sends them to the forwarder task via message queue.
+ * Receives binary messages from LoRa and forwards them to UART.
  * 
  * @param pvParameters Task parameters (unused)
  */
@@ -193,30 +172,11 @@ static void receiver_task(void* pvParameters) {
     while (1) {
         // Check if LoRa has a message
         if (lora_available(&g_lora)) {
-            int received_len = lora_receive(&g_lora, message_buffer, MAX_MESSAGE_SIZE);
+            int received_len = lora_receive(&g_lora, message_buffer, sizeof(message_buffer));
             
             if (received_len > 0) {
-                message_buffer[received_len] = '\0';
-                
-                // Update statistics
                 statistics_lora_success();
-                
-                // Try to send to queue if available, otherwise forward directly
-                if (g_message_queue) {
-                    char* msg_copy = message_strdup(message_buffer);
-                    if (msg_copy) {
-                        if (xQueueSend(g_message_queue, &msg_copy, pdMS_TO_TICKS(100)) != pdTRUE) {
-                            // Queue full, forward directly
-                            forward_message(msg_copy);
-                        }
-                    } else {
-                        // Allocation failed, forward directly
-                        forward_message(message_buffer);
-                    }
-                } else {
-                    // No queue, forward directly
-                    forward_message(message_buffer);
-                }
+                forward_packet(message_buffer, (size_t)received_len);
             } else {
                 statistics_lora_failure();
             }
@@ -228,69 +188,27 @@ static void receiver_task(void* pvParameters) {
 }
 
 // ============================================================================
-// FORWARDER TASK
-// ============================================================================
-
-/**
- * @brief Forwarder task.
- * 
- * Receives messages from the queue and forwards them to UART.
- * This decouples receiving from forwarding for better modularity.
- * 
- * @param pvParameters Task parameters (unused)
- */
-static void forwarder_task(void* pvParameters) {
-    (void)pvParameters;
-    
-    ESP_LOGI(TAG, "Forwarder task started");
-    
-    while (1) {
-        if (g_message_queue) {
-            char* message = NULL;
-            
-            // Wait for message from queue
-            if (xQueueReceive(g_message_queue, &message, portMAX_DELAY) == pdTRUE) {
-                forward_message(message);
-                message_free(message);
-            }
-        } else {
-            // No queue available, sleep to avoid CPU usage
-            vTaskDelay(pdMS_TO_TICKS(100));
-        }
-    }
-}
-
-// ============================================================================
 // STATISTICS TASK
 // ============================================================================
 
-/**
- * @brief Statistics reporting task.
- * 
- * Periodically prints statistics and performs heartbeat LED blink.
- * 
- * @param pvParameters Task parameters (unused)
- */
 static void stats_task(void* pvParameters) {
     (void)pvParameters;
-    
+
     ESP_LOGI(TAG, "Statistics task started");
-    
+
     TickType_t last_stats_time = xTaskGetTickCount();
     TickType_t last_heartbeat_time = xTaskGetTickCount();
-    
+
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(100));
-        
+
         TickType_t current_time = xTaskGetTickCount();
-        
-        // Print statistics every STATISTICS_INTERVAL_SEC seconds
+
         if (pdTICKS_TO_MS(current_time - last_stats_time) >= (STATISTICS_INTERVAL_SEC * 1000)) {
             print_statistics();
             last_stats_time = current_time;
         }
-        
-        // Heartbeat LED every 5 seconds (if no activity)
+
         uint32_t current_time_ms = (uint32_t)(esp_timer_get_time() / 1000);
         if (current_time_ms - g_last_activity_time >= 5000 &&
             pdTICKS_TO_MS(current_time - last_heartbeat_time) >= 5000) {
@@ -352,13 +270,6 @@ void app_main(void) {
     }
     
     // Create message queue for decoupling receiver and forwarder
-    g_message_queue = xQueueCreate(MESSAGE_QUEUE_LENGTH, MESSAGE_QUEUE_ITEM_SIZE);
-    if (g_message_queue == NULL) {
-        ESP_LOGE(TAG, "Failed to create message queue");
-        // Continue without queue - will use direct forwarding
-    } else {
-        ESP_LOGI(TAG, "Message queue created");
-    }
     
     ESP_LOGI(TAG, "All subsystems initialized");
     ESP_LOGI(TAG, "Waiting for messages...");
@@ -383,15 +294,6 @@ void app_main(void) {
     );
     
     // Forwarder task (medium priority)
-    xTaskCreatePinnedToCore(
-        forwarder_task,       // Task function
-        "forwarder_task",     // Name
-        4096,                  // Stack size (bytes)
-        NULL,                  // Parameters
-        3,                     // Priority
-        NULL,                  // Task handle
-        0                     // Core 0 (PRO CPU)
-    );
     
     // Statistics task (low priority)
     xTaskCreatePinnedToCore(

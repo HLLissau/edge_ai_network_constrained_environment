@@ -6,13 +6,13 @@
  * 
  * This firmware runs on the ESP32S3 Sense edge device.
  * It generates/senses data, performs AI inference (future), and transmits
- * JSON messages via LoRa (RFM96W 433MHz) to the receiver.
+ * binary result and raw-image packets via LoRa (RFM96W 433MHz) to the receiver.
  * 
  * PoC Mode: Generates test messages for pipeline validation.
  * 
  * Message Types:
- * - results: {"timestamp": "ISO8601", "result": {"Name": "string", "accuracy": float}}
- * - rawData: {"timestamp": "ISO8601", "bitstring": "string", "sizeOfBitstring": int}
+ * - result: inference label and confidence
+ * - raw image: binary image fragments
  */
 
 #include <stdbool.h>
@@ -29,7 +29,7 @@
 // Include our modules
 #include "config.h"
 #include "lora_handler.h"
-#include "message.h"
+#include "message_protocol.h"
 #include "inference_wrapper.h"
 
 // ============================================================================
@@ -46,6 +46,7 @@ static const char* TAG = TAG_MAIN;
 static uint32_t g_messages_sent = 0;
 static uint32_t g_messages_failed = 0;
 static uint32_t g_last_activity_time = 0;
+static uint16_t g_message_id = 0;
 static lora_handler_t g_lora = {0};
 
 static const lora_rfm96w_config_t g_lora_config = {
@@ -129,16 +130,21 @@ static void print_statistics(void) {
 // MAIN TASK
 // ============================================================================
 
-static void build_full_payload_test_message(char message[LORA_MAX_PAYLOAD_SIZE + 1]) {
-    static const char prefix[] = "{\"test\":\"";
-    static const char suffix[] = "\"}";
-    const size_t prefix_length = sizeof(prefix) - 1;
-    const size_t suffix_length = sizeof(suffix) - 1;
+static bool build_full_payload_test_packet(uint8_t packet[MESSAGE_MAX_PACKET_SIZE], size_t *packet_length) {
+    uint8_t image_data[MESSAGE_MAX_PAYLOAD_SIZE];
+    memset(image_data, 'A', sizeof(image_data));
+    return message_encode_raw_image_fragment(packet, MESSAGE_MAX_PACKET_SIZE, ++g_message_id, 0, 1,
+                                             image_data, sizeof(image_data), packet_length);
+}
 
-    memcpy(message, prefix, prefix_length);
-    memset(message + prefix_length, 'A', LORA_MAX_PAYLOAD_SIZE - prefix_length - suffix_length);
-    memcpy(message + LORA_MAX_PAYLOAD_SIZE - suffix_length, suffix, suffix_length);
-    message[LORA_MAX_PAYLOAD_SIZE] = '\0';
+static uint16_t accuracy_to_per_mille(float accuracy) {
+    if (accuracy <= 0.0f) {
+        return 0;
+    }
+    if (accuracy >= 1.0f) {
+        return 1000;
+    }
+    return (uint16_t)(accuracy * 1000.0f + 0.5f);
 }
 
 /**
@@ -155,8 +161,12 @@ static void edge_task(void* pvParameters) {
     ESP_LOGI(TAG, "Edge device task started");
 
 #if LORA_FULL_PAYLOAD_TEST_ENABLED
-    char full_payload_test_message[LORA_MAX_PAYLOAD_SIZE + 1];
-    build_full_payload_test_message(full_payload_test_message);
+    uint8_t full_payload_test_packet[MESSAGE_MAX_PACKET_SIZE];
+    size_t full_payload_test_packet_length = 0;
+    if (!build_full_payload_test_packet(full_payload_test_packet, &full_payload_test_packet_length)) {
+        ESP_LOGE(TAG, "Failed to build raw-image test packet");
+        return;
+    }
 #else
     // Initialize inference wrapper
     if (!inference_wrapper_init()) {
@@ -167,57 +177,35 @@ static void edge_task(void* pvParameters) {
     
     while (1) {
 #if LORA_FULL_PAYLOAD_TEST_ENABLED
-        char* json = full_payload_test_message;
+        const uint8_t *packet = full_payload_test_packet;
+        size_t packet_length = full_payload_test_packet_length;
 #else
         // Run AI inference
         inference_result_t inference_result = {0};
         bool inference_success = inference_wrapper_run(&inference_result);
-        
-        char* json = NULL;
-        
-        if (inference_success && inference_result.class_name != NULL) {
-            // Create a results message from inference output
-            results_message_t msg = {
-                .timestamp = message_get_timestamp(),
-                .name = inference_result.class_name,
-                .accuracy = inference_result.accuracy
-            };
-            json = message_generate_results(&msg);
-        } else {
-            // Fallback: generate a test message if inference failed
-            ESP_LOGW(TAG, "Inference failed, using fallback message");
-            results_message_t msg = {
-                .timestamp = message_get_timestamp(),
-                .name = "InferenceError",
-                .accuracy = 0.0f
-            };
-            json = message_generate_results(&msg);
+        const char *label = inference_success && inference_result.class_name != NULL ?
+                            inference_result.class_name : "InferenceError";
+        float accuracy = inference_success ? inference_result.accuracy : 0.0f;
+        uint8_t result_packet[MESSAGE_MAX_PACKET_SIZE];
+        size_t packet_length = 0;
+        if (!message_encode_result(result_packet, sizeof(result_packet), ++g_message_id, label,
+                                   accuracy_to_per_mille(accuracy), &packet_length)) {
+            ESP_LOGE(TAG, "Failed to encode result packet");
+            g_messages_failed++;
+            vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
+            continue;
         }
+        const uint8_t *packet = result_packet;
 #endif
         
-        if (json) {
-            size_t json_len = strlen(json);
-            ESP_LOGI(TAG, "Sending %u-byte LoRa message", json_len);
-            if (json_len <= LORA_MAX_PAYLOAD_SIZE) {
-                if (lora_transmit(&g_lora, json) == (int)json_len) {
-                    g_messages_sent++;
-                    g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
-                    led_blink(1, 50);
-                } else {
-                    g_messages_failed++;
-                    ESP_LOGE(TAG, "LoRa transmit failed - check lora_handler logs for details");
-                }
-            } else {
-                g_messages_failed++;
-                ESP_LOGE(TAG, "Message too large: %u bytes (maximum %u)",
-                         json_len, LORA_MAX_PAYLOAD_SIZE);
-            }
-#if !LORA_FULL_PAYLOAD_TEST_ENABLED
-            message_free(json);
-#endif
+        ESP_LOGI(TAG, "Sending %u-byte LoRa packet", packet_length);
+        if (lora_transmit(&g_lora, packet, packet_length) == (int)packet_length) {
+            g_messages_sent++;
+            g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+            led_blink(1, 50);
         } else {
             g_messages_failed++;
-            ESP_LOGE(TAG, "Failed to generate message");
+            ESP_LOGE(TAG, "LoRa transmit failed");
         }
         
         // Delay between messages (configurable via TEST_MESSAGE_INTERVAL_MS in config.h)

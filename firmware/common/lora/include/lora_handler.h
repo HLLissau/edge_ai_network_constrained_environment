@@ -19,5 +19,5 @@ bool lora_init(lora_handler_t *handler, const lora_rfm96w_config_t *config);
 void lora_deinit(lora_handler_t *handler);
 bool lora_ready(const lora_handler_t *handler);
 bool lora_available(lora_handler_t *handler);
-int lora_transmit(lora_handler_t *handler, const char *message);
-int lora_receive(lora_handler_t *handler, char *buffer, size_t buffer_size);
+int lora_transmit(lora_handler_t *handler, const uint8_t *data, size_t length);
+int lora_receive(lora_handler_t *handler, uint8_t *buffer, size_t buffer_size);
