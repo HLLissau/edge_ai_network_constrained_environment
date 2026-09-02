@@ -2,7 +2,7 @@
 PostgreSQL Storage Module
 
 Handles all database operations for the Edge AI LoRa system.
-Stores results, rawData, processed data, and error logs.
+Stores inference results, raw images, processed data, and error logs.
 """
 
 import psycopg2
@@ -10,9 +10,17 @@ import psycopg2.extras
 import json
 import logging
 from typing import Dict, Any, Optional
-from datetime import datetime
 
 logger = logging.getLogger(__name__)
+
+
+def _safe_error_details(original: Any) -> str:
+    """Render an original record as text for error logging, without dumping raw image bytes."""
+    if isinstance(original, dict):
+        safe = {k: (f"<{len(v)} bytes>" if k == "body" and isinstance(v, (bytes, bytearray)) else v)
+                for k, v in original.items()}
+        return json.dumps(safe)
+    return str(original)
 
 
 class PostgreSQLStorage:
@@ -66,14 +74,26 @@ class PostgreSQLStorage:
         """Create required tables if they don't exist."""
         try:
             with self.connection.cursor() as cursor:
-                # Messages table for both results and rawData
+                # Inference result records (protocol type "LR")
                 cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS messages (
+                    CREATE TABLE IF NOT EXISTS inference_results (
                         id SERIAL PRIMARY KEY,
-                        message_type VARCHAR(20) NOT NULL,
-                        timestamp TIMESTAMP NOT NULL,
-                        edge_timestamp VARCHAR(255) NOT NULL,
-                        data JSONB NOT NULL,
+                        message_id INTEGER NOT NULL,
+                        label VARCHAR(255) NOT NULL,
+                        confidence INTEGER NOT NULL,
+                        received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+
+                # Complete raw image records (protocol type "LU"), stored as PNG
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS raw_images (
+                        id SERIAL PRIMARY KEY,
+                        message_id INTEGER NOT NULL,
+                        width INTEGER NOT NULL,
+                        height INTEGER NOT NULL,
+                        pixel_format SMALLINT NOT NULL,
+                        image_data BYTEA NOT NULL,
                         processed_data JSONB,
                         received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
@@ -83,17 +103,15 @@ class PostgreSQLStorage:
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS error_log (
                         id SERIAL PRIMARY KEY,
-                        original_message TEXT,
                         error_type VARCHAR(255) NOT NULL,
                         error_details TEXT,
-                        edge_timestamp VARCHAR(255),
                         received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
                 
                 # Indexes for faster queries
-                cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_type ON messages(message_type)")
-                cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(received_at)")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_results_message_id ON inference_results(message_id)")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_images_message_id ON raw_images(message_id)")
                 cursor.execute("CREATE INDEX IF NOT EXISTS idx_errors_type ON error_log(error_type)")
                 
                 self.connection.commit()
@@ -102,89 +120,75 @@ class PostgreSQLStorage:
             logger.error(f"Database initialization failed: {e}")
             self.connection.rollback()
     
-    def store_results(self, message: Dict[str, Any]) -> bool:
+    def store_result(self, message: Dict[str, Any]) -> bool:
         """
-        Store a results message in the database.
+        Store an inference result record in the database.
         
         Args:
-            message: results message dict
+            message: parsed result record (message_id, label, confidence)
             
         Returns:
             True if stored successfully
         """
         try:
             with self.connection.cursor() as cursor:
-                # Parse edge timestamp
-                edge_ts = message.get("timestamp", "")
-                try:
-                    # Try to parse as ISO format or keep as string
-                    ts = datetime.fromisoformat(edge_ts) if edge_ts else datetime.now()
-                except ValueError:
-                    ts = datetime.now()
-                
                 cursor.execute("""
-                    INSERT INTO messages 
-                    (message_type, timestamp, edge_timestamp, data, processed_data)
-                    VALUES (%s, %s, %s, %s, %s)
+                    INSERT INTO inference_results 
+                    (message_id, label, confidence)
+                    VALUES (%s, %s, %s)
                 """, (
-                    "results",
-                    ts,
-                    edge_ts,
-                    json.dumps(message),
-                    None
+                    message.get("message_id"),
+                    message.get("label"),
+                    message.get("confidence"),
                 ))
                 self.connection.commit()
-                logger.info(f"Stored results message: {edge_ts}")
+                logger.info(f"Stored result message_id={message.get('message_id')}")
                 return True
         except psycopg2.Error as e:
-            logger.error(f"Failed to store results: {e}")
+            logger.error(f"Failed to store result: {e}")
             self.connection.rollback()
             return False
     
-    def store_rawdata(self, message: Dict[str, Any], processed: Dict[str, Any]) -> bool:
+    def store_image(self, message: Dict[str, Any], processed: Dict[str, Any]) -> bool:
         """
-        Store a rawData message and its processed output.
+        Store a complete raw image record and its processed output.
         
         Args:
-            message: original rawData message
-            processed: processed data from processor
+            message: original image record (message_id, width, height, pixel_format, body)
+            processed: processed data from processor, including PNG-encoded "png_bytes"
             
         Returns:
             True if stored successfully
         """
         try:
             with self.connection.cursor() as cursor:
-                edge_ts = message.get("timestamp", "")
-                try:
-                    ts = datetime.fromisoformat(edge_ts) if edge_ts else datetime.now()
-                except ValueError:
-                    ts = datetime.now()
-                
+                image_data = processed.get("png_bytes", message.get("body", b""))
                 cursor.execute("""
-                    INSERT INTO messages 
-                    (message_type, timestamp, edge_timestamp, data, processed_data)
-                    VALUES (%s, %s, %s, %s, %s)
+                    INSERT INTO raw_images 
+                    (message_id, width, height, pixel_format, image_data, processed_data)
+                    VALUES (%s, %s, %s, %s, %s, %s)
                 """, (
-                    "rawData",
-                    ts,
-                    edge_ts,
-                    json.dumps(message),
-                    json.dumps(processed)
+                    message.get("message_id"),
+                    message.get("width"),
+                    message.get("height"),
+                    message.get("pixel_format"),
+                    psycopg2.Binary(image_data),
+                    json.dumps({k: v for k, v in processed.items() if k != "png_bytes"}),
                 ))
                 self.connection.commit()
-                logger.info(f"Stored rawData message: {edge_ts}")
+                logger.info(f"Stored image message_id={message.get('message_id')}")
                 return True
         except psycopg2.Error as e:
-            logger.error(f"Failed to store rawData: {e}")
+            logger.error(f"Failed to store image: {e}")
             self.connection.rollback()
             return False
     
     def log_error(self, message: Any, error_type: str) -> bool:
         """
-        Log an error with the original message.
+        Log an error with the original record.
         
         Args:
-            message: Original message (string or dict)
+            message: Original record (dict or string)
             error_type: Type/description of error
             
         Returns:
@@ -192,25 +196,18 @@ class PostgreSQLStorage:
         """
         try:
             with self.connection.cursor() as cursor:
-                # Handle both string and dict messages
-                if isinstance(message, dict):
-                    original_msg = json.dumps(message)
-                    edge_ts = message.get("timestamp", "")
-                else:
-                    original_msg = str(message)
-                    edge_ts = None
+                error_details = _safe_error_details(message)
                 
                 cursor.execute("""
                     INSERT INTO error_log 
-                    (original_message, error_type, edge_timestamp)
-                    VALUES (%s, %s, %s)
+                    (error_type, error_details)
+                    VALUES (%s, %s)
                 """, (
-                    original_msg,
                     error_type,
-                    edge_ts
+                    error_details,
                 ))
                 self.connection.commit()
-                logger.warning(f"Logged error: {error_type} - {original_msg[:50]}...")
+                logger.warning(f"Logged error: {error_type} - {error_details[:50]}...")
                 return True
         except psycopg2.Error as e:
             logger.error(f"Failed to log error: {e}")
@@ -218,10 +215,13 @@ class PostgreSQLStorage:
             return False
     
     def get_message_count(self) -> int:
-        """Get total number of stored messages."""
+        """Get total number of stored results and images."""
         try:
             with self.connection.cursor() as cursor:
-                cursor.execute("SELECT COUNT(*) FROM messages")
+                cursor.execute("""
+                    SELECT (SELECT COUNT(*) FROM inference_results) +
+                           (SELECT COUNT(*) FROM raw_images)
+                """)
                 return cursor.fetchone()[0]
         except psycopg2.Error as e:
             logger.error(f"Failed to get message count: {e}")
@@ -243,22 +243,29 @@ _storage: Optional[PostgreSQLStorage] = None
 
 
 def get_storage() -> PostgreSQLStorage:
-    """Get or create the global storage instance."""
+    """Get or create the global storage instance, configured from DB_* environment variables."""
     global _storage
     if _storage is None:
-        _storage = PostgreSQLStorage()
+        import os
+        _storage = PostgreSQLStorage(
+            host=os.getenv("DB_HOST", "localhost"),
+            port=int(os.getenv("DB_PORT", "5432")),
+            dbname=os.getenv("DB_NAME", "edge_db"),
+            user=os.getenv("DB_USER", "edge_user"),
+            password=os.getenv("DB_PASSWORD", "edge_password"),
+        )
         _storage.connect()
     return _storage
 
 
-def store_results(message: Dict[str, Any]) -> bool:
-    """Convenience function to store results."""
-    return get_storage().store_results(message)
+def store_result(message: Dict[str, Any]) -> bool:
+    """Convenience function to store an inference result."""
+    return get_storage().store_result(message)
 
 
-def store_rawdata(message: Dict[str, Any], processed: Dict[str, Any]) -> bool:
-    """Convenience function to store rawData."""
-    return get_storage().store_rawdata(message, processed)
+def store_image(message: Dict[str, Any], processed: Dict[str, Any]) -> bool:
+    """Convenience function to store a raw image."""
+    return get_storage().store_image(message, processed)
 
 
 def log_error(message: Any, error_type: str) -> bool:

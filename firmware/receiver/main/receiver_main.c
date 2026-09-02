@@ -17,6 +17,8 @@
  */
 
 #include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
 #include <stdint.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -25,11 +27,10 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "driver/gpio.h"
-#include "driver/uart.h"
 
 // Include our modules
 #include "config.h"
-#include "uart_handler.h"
+#include "usb_cdc_handler.h"
 #include "lora_handler.h"
 #include "message_protocol.h"
 #include "statistics.h"
@@ -45,7 +46,16 @@ static const char* TAG = TAG_MAIN;
 // ============================================================================
 
 static uint8_t message_buffer[MESSAGE_MAX_PACKET_SIZE];
-static uint16_t g_active_image_id = 0;
+
+typedef struct {
+    uint8_t *data;
+    uint16_t message_id;
+    uint16_t fragment_count;
+    uint16_t next_fragment_index;
+    size_t length;
+} image_transfer_t;
+
+static image_transfer_t g_image_transfer = {0};
 
 // Statistics are now handled by the statistics module
 // Legacy variables kept for backward compatibility if needed
@@ -115,6 +125,128 @@ static void led_blink(int count, int duration_ms) {}
  * @param packet_length Number of bytes in packet
  * @return true if successful
  */
+static void reset_image_transfer(void)
+{
+    free(g_image_transfer.data);
+    memset(&g_image_transfer, 0, sizeof(g_image_transfer));
+}
+
+static bool send_fragment_ack(const message_packet_t *message)
+{
+    uint8_t ack_packet[MESSAGE_HEADER_SIZE];
+    size_t ack_length = 0;
+    return message_encode_ack(ack_packet, sizeof(ack_packet), message->message_id, message->fragment_index,
+                              message->fragment_count, &ack_length) &&
+           lora_transmit(&g_lora, ack_packet, ack_length) == (int)ack_length;
+}
+
+static bool forward_result_packet(const uint8_t *packet, size_t packet_length, const message_packet_t *message)
+{
+    if (!usb_cdc_send_bytes(packet, packet_length)) {
+        statistics_message_failed();
+        statistics_uart_failure();
+        ESP_LOGE(TAG, "Failed to forward inference result");
+        return false;
+    }
+
+    statistics_message_forwarded();
+    statistics_uart_success();
+    g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+    ESP_LOGI(TAG, "Forwarded inference result %u (%u bytes)", message->message_id,
+             message->payload_length);
+    led_blink(1, 50);
+    return true;
+}
+
+static bool receive_image_fragment(const message_packet_t *message)
+{
+    if (message->fragment_index == 0 &&
+        (g_image_transfer.data == NULL || message->message_id != g_image_transfer.message_id)) {
+        reset_image_transfer();
+        if (message->fragment_count != MESSAGE_RAW_IMAGE_FRAGMENT_COUNT) {
+            ESP_LOGW(TAG, "Rejected raw image %u with unexpected fragment count %u", message->message_id,
+                     message->fragment_count);
+            statistics_message_failed();
+            statistics_validation_error();
+            return false;
+        }
+
+        g_image_transfer.data = malloc(MESSAGE_RAW_IMAGE_SIZE);
+        if (g_image_transfer.data == NULL) {
+            ESP_LOGE(TAG, "Failed to allocate %u-byte image buffer", MESSAGE_RAW_IMAGE_SIZE);
+            statistics_message_failed();
+            return false;
+        }
+        g_image_transfer.message_id = message->message_id;
+        g_image_transfer.fragment_count = message->fragment_count;
+        ESP_LOGI(TAG, "Receiving raw image %u in %u fragments", message->message_id,
+                 message->fragment_count);
+    }
+
+    if (g_image_transfer.data != NULL && message->message_id == g_image_transfer.message_id &&
+        message->fragment_count == g_image_transfer.fragment_count && message->fragment_index + 1 ==
+        g_image_transfer.next_fragment_index) {
+        if (!send_fragment_ack(message)) {
+            ESP_LOGW(TAG, "Failed to acknowledge duplicate image fragment %u/%u", message->fragment_index + 1,
+                     message->fragment_count);
+        }
+        return true;
+    }
+
+    if (g_image_transfer.data == NULL || message->message_id != g_image_transfer.message_id ||
+        message->fragment_count != g_image_transfer.fragment_count ||
+        message->fragment_index != g_image_transfer.next_fragment_index ||
+        g_image_transfer.length + message->payload_length > MESSAGE_RAW_IMAGE_SIZE) {
+        ESP_LOGW(TAG, "Rejected out-of-sequence raw image fragment %u/%u", message->fragment_index + 1,
+                 message->fragment_count);
+        statistics_message_failed();
+        statistics_validation_error();
+        reset_image_transfer();
+        return false;
+    }
+
+    memcpy(g_image_transfer.data + g_image_transfer.length, message->payload, message->payload_length);
+    g_image_transfer.length += message->payload_length;
+    g_image_transfer.next_fragment_index++;
+
+    if (!send_fragment_ack(message)) {
+        ESP_LOGW(TAG, "Failed to acknowledge image %u fragment %u/%u", message->message_id,
+                 message->fragment_index + 1, message->fragment_count);
+    }
+
+    if (message->fragment_index == 0 || (message->fragment_index + 1) % 25 == 0 ||
+        message->fragment_index + 1 == message->fragment_count) {
+        ESP_LOGI(TAG, "Received image %u fragment %u/%u (%u bytes)", message->message_id,
+                 message->fragment_index + 1, message->fragment_count, message->payload_length);
+    }
+
+    if (g_image_transfer.next_fragment_index != g_image_transfer.fragment_count) {
+        return true;
+    }
+
+    uint8_t uart_header[MESSAGE_UART_IMAGE_HEADER_SIZE];
+    bool forwarded = g_image_transfer.length == MESSAGE_RAW_IMAGE_SIZE &&
+                     message_encode_uart_image_header(uart_header, g_image_transfer.message_id,
+                                                      g_image_transfer.length) &&
+                     usb_cdc_send_bytes(uart_header, sizeof(uart_header)) &&
+                     usb_cdc_send_bytes(g_image_transfer.data, g_image_transfer.length);
+    if (forwarded) {
+        usb_cdc_flush();
+        statistics_message_forwarded();
+        statistics_uart_success();
+        g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+        ESP_LOGI(TAG, "Forwarded raw image %u (%u bytes) over UART", g_image_transfer.message_id,
+                 g_image_transfer.length);
+        led_blink(1, 50);
+    } else {
+        statistics_message_failed();
+        statistics_uart_failure();
+        ESP_LOGE(TAG, "Failed to forward raw image %u over UART", g_image_transfer.message_id);
+    }
+    reset_image_transfer();
+    return forwarded;
+}
+
 static bool forward_packet(const uint8_t* packet, size_t packet_length) {
     message_packet_t message;
     if (!message_decode(packet, packet_length, &message)) {
@@ -124,38 +256,11 @@ static bool forward_packet(const uint8_t* packet, size_t packet_length) {
         return false;
     }
 
-    bool success = uart_send_bytes(&g_uart_laptop, packet, packet_length);
-    if (success) {
-        statistics_message_forwarded();
-        statistics_uart_success();
-        g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
-        if (message.type == MESSAGE_TYPE_RESULT) {
-            ESP_LOGI(TAG, "Forwarded inference result %u (%u bytes)", message.message_id,
-                     message.payload_length);
-        } else if (message.fragment_index == 0 || message.message_id != g_active_image_id) {
-            g_active_image_id = message.message_id;
-            ESP_LOGI(TAG, "Receiving raw image %u in %u fragments", message.message_id,
-                     message.fragment_count);
-        }
-
-        if (message.type == MESSAGE_TYPE_RAW_IMAGE &&
-            (message.fragment_index == 0 || (message.fragment_index + 1) % 25 == 0 ||
-             message.fragment_index + 1 == message.fragment_count)) {
-            ESP_LOGI(TAG, "Forwarded image %u fragment %u/%u (%u bytes)", message.message_id,
-                     message.fragment_index + 1, message.fragment_count, message.payload_length);
-        }
-        if (message.type == MESSAGE_TYPE_RAW_IMAGE && message.fragment_index + 1 == message.fragment_count) {
-            ESP_LOGI(TAG, "Forwarded raw image %u", message.message_id);
-            g_active_image_id = 0;
-        }
-        led_blink(1, 50);
-        return true;
-    } else {
-        statistics_message_failed();
-        statistics_uart_failure();
-        ESP_LOGE(TAG, "Failed to forward message");
-        return false;
+    if (message.type == MESSAGE_TYPE_RESULT) {
+        return forward_result_packet(packet, packet_length, &message);
     }
+
+    return receive_image_fragment(&message);
 }
 
 // ============================================================================
@@ -271,10 +376,11 @@ void app_main(void) {
     // Initialize statistics module
     statistics_init();
     
-    // Initialize UART (Receiver -> Laptop)
-    // For ESP32S3, we use USB CDC which is on UART0
-    if (!uart_init(&g_uart_laptop, UART_NUM, UART_TXD, UART_RXD, SERIAL_BAUD_RATE)) {
-        ESP_LOGE(TAG, "Failed to initialize UART");
+    // Initialize USB CDC (Receiver -> Laptop): interface 0 = console, interface 1 = binary protocol data.
+    // Replaces the previous UART0 link, whose GPIO43/44 pins are not wired to this
+    // board's native USB port, so application writes never reached the laptop.
+    if (!usb_cdc_init()) {
+        ESP_LOGE(TAG, "Failed to initialize USB CDC");
         while (1) {
             led_blink(3, 200);
             vTaskDelay(pdMS_TO_TICKS(1000));

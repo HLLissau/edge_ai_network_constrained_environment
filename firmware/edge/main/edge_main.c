@@ -155,6 +155,27 @@ static bool send_packet(const uint8_t *packet, size_t packet_length)
     return true;
 }
 
+static bool wait_for_fragment_ack(uint16_t image_id, uint16_t fragment_index, uint16_t fragment_count)
+{
+    uint8_t received_packet[MESSAGE_MAX_PACKET_SIZE];
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
+
+    while (xTaskGetTickCount() < deadline) {
+        if (lora_available(&g_lora)) {
+            int received_length = lora_receive(&g_lora, received_packet, sizeof(received_packet));
+            message_packet_t message;
+            if (received_length > 0 && message_decode(received_packet, (size_t)received_length, &message) &&
+                message.type == MESSAGE_TYPE_ACK && message.message_id == image_id &&
+                message.fragment_index == fragment_index && message.fragment_count == fragment_count) {
+                return true;
+            }
+        }
+        vTaskDelay(2);
+    }
+
+    return false;
+}
+
 static bool send_raw_image(const uint8_t *image_data, size_t image_size)
 {
     const uint16_t fragment_count = (uint16_t)((image_size + MESSAGE_MAX_PAYLOAD_SIZE - 1) /
@@ -175,9 +196,24 @@ static bool send_raw_image(const uint8_t *image_data, size_t image_size)
         }
         if (!message_encode_raw_image_fragment(packet, sizeof(packet), image_id, fragment_index,
                                                fragment_count, image_data + offset, payload_length,
-                                               &packet_length) ||
-            !send_packet(packet, packet_length)) {
-            ESP_LOGE(TAG, "Failed to send image %u fragment %u/%u", image_id, fragment_index + 1,
+                                               &packet_length)) {
+            ESP_LOGE(TAG, "Failed to encode image %u fragment %u/%u", image_id, fragment_index + 1,
+                     fragment_count);
+            return false;
+        }
+
+        bool acknowledged = false;
+        for (uint8_t attempt = 0; attempt < MAX_RETRY_ATTEMPTS; ++attempt) {
+            if (send_packet(packet, packet_length) &&
+                wait_for_fragment_ack(image_id, fragment_index, fragment_count)) {
+                acknowledged = true;
+                break;
+            }
+            ESP_LOGW(TAG, "Retrying image %u fragment %u/%u (%u/%u)", image_id, fragment_index + 1,
+                     fragment_count, attempt + 1, MAX_RETRY_ATTEMPTS);
+        }
+        if (!acknowledged) {
+            ESP_LOGE(TAG, "Failed to deliver image %u fragment %u/%u", image_id, fragment_index + 1,
                      fragment_count);
             return false;
         }

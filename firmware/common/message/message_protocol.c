@@ -17,11 +17,20 @@ static uint16_t read_u16(const uint8_t *buffer)
     return ((uint16_t)buffer[0] << 8) | buffer[1];
 }
 
+static void write_u32(uint8_t *buffer, uint32_t value)
+{
+    buffer[0] = (uint8_t)(value >> 24);
+    buffer[1] = (uint8_t)(value >> 16);
+    buffer[2] = (uint8_t)(value >> 8);
+    buffer[3] = (uint8_t)value;
+}
+
 static bool encode_packet(uint8_t *packet, size_t packet_size, message_type_t type,
                           uint16_t message_id, uint16_t fragment_index, uint16_t fragment_count,
                           const uint8_t *payload, size_t payload_length, size_t *encoded_length)
 {
-    if (packet == NULL || payload == NULL || encoded_length == NULL || payload_length > MESSAGE_MAX_PAYLOAD_SIZE ||
+    if (packet == NULL || (payload == NULL && payload_length != 0) || encoded_length == NULL ||
+        payload_length > MESSAGE_MAX_PAYLOAD_SIZE ||
         packet_size < MESSAGE_HEADER_SIZE + payload_length || fragment_count == 0 || fragment_index >= fragment_count) {
         return false;
     }
@@ -34,7 +43,9 @@ static bool encode_packet(uint8_t *packet, size_t packet_size, message_type_t ty
     write_u16(&packet[6], fragment_index);
     write_u16(&packet[8], fragment_count);
     packet[10] = (uint8_t)payload_length;
-    memcpy(&packet[MESSAGE_HEADER_SIZE], payload, payload_length);
+    if (payload_length != 0) {
+        memcpy(&packet[MESSAGE_HEADER_SIZE], payload, payload_length);
+    }
     *encoded_length = MESSAGE_HEADER_SIZE + payload_length;
     return true;
 }
@@ -69,11 +80,19 @@ bool message_encode_raw_image_fragment(uint8_t *packet, size_t packet_size, uint
                          fragment_count, image_data, image_data_length, encoded_length);
 }
 
+bool message_encode_ack(uint8_t *packet, size_t packet_size, uint16_t message_id,
+                        uint16_t fragment_index, uint16_t fragment_count, size_t *encoded_length)
+{
+    return encode_packet(packet, packet_size, MESSAGE_TYPE_ACK, message_id, fragment_index,
+                         fragment_count, NULL, 0, encoded_length);
+}
+
 bool message_decode(const uint8_t *packet, size_t packet_length, message_packet_t *message)
 {
     if (packet == NULL || message == NULL || packet_length < MESSAGE_HEADER_SIZE ||
         packet[0] != MESSAGE_MAGIC_0 || packet[1] != MESSAGE_MAGIC_1 || packet[2] != MESSAGE_VERSION ||
-        (packet[3] != MESSAGE_TYPE_RESULT && packet[3] != MESSAGE_TYPE_RAW_IMAGE) ||
+        (packet[3] != MESSAGE_TYPE_RESULT && packet[3] != MESSAGE_TYPE_RAW_IMAGE &&
+         packet[3] != MESSAGE_TYPE_ACK) ||
         packet[10] != packet_length - MESSAGE_HEADER_SIZE) {
         return false;
     }
@@ -90,5 +109,25 @@ bool message_decode(const uint8_t *packet, size_t packet_length, message_packet_
     message->fragment_count = fragment_count;
     message->payload = &packet[MESSAGE_HEADER_SIZE];
     message->payload_length = packet[10];
+    return true;
+}
+
+bool message_encode_uart_image_header(uint8_t header[MESSAGE_UART_IMAGE_HEADER_SIZE], uint16_t message_id,
+                                      size_t image_size)
+{
+    if (header == NULL || image_size > UINT32_MAX) {
+        return false;
+    }
+
+    header[0] = 0x4C;
+    header[1] = 0x55;
+    header[2] = MESSAGE_VERSION;
+    header[3] = MESSAGE_TYPE_RAW_IMAGE;
+    write_u16(&header[4], message_id);
+    write_u16(&header[6], MESSAGE_RAW_IMAGE_WIDTH);
+    write_u16(&header[8], MESSAGE_RAW_IMAGE_HEIGHT);
+    header[10] = MESSAGE_PIXEL_FORMAT_RGB565;
+    header[11] = 0;
+    write_u32(&header[12], (uint32_t)image_size);
     return true;
 }

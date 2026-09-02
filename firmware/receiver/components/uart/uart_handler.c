@@ -142,22 +142,20 @@ bool uart_send_bytes(uart_handler_t* handler, const uint8_t* data, size_t length
         return false;
     }
 
-    int bytes_written = uart_write_bytes(handler->uart_num, data, length);
-    
-    if (bytes_written == length) {
-        handler->messages_sent++;
-        _uart_log(DEBUG_LEVEL_VERBOSE, "Sent %d bytes", bytes_written);
-        return true;
-    } else if (bytes_written > 0) {
-        // Partial write - this can happen with flow control
-        handler->messages_sent++;
-        _uart_log(DEBUG_LEVEL_WARNING, "Partial write: %d/%d bytes", bytes_written, length);
-        return true;
-    } else {
-        handler->send_errors++;
-        _uart_log(DEBUG_LEVEL_ERROR, "Failed to write to UART");
-        return false;
+    size_t bytes_sent = 0;
+    while (bytes_sent < length) {
+        int bytes_written = uart_write_bytes(handler->uart_num, data + bytes_sent, length - bytes_sent);
+        if (bytes_written <= 0) {
+            handler->send_errors++;
+            _uart_log(DEBUG_LEVEL_ERROR, "Failed to write to UART");
+            return false;
+        }
+        bytes_sent += (size_t)bytes_written;
     }
+
+    handler->messages_sent++;
+    _uart_log(DEBUG_LEVEL_VERBOSE, "Sent %u bytes", bytes_sent);
+    return true;
 }
 
 bool uart_send(uart_handler_t* handler, const char* message) {

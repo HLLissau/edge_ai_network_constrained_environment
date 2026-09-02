@@ -19,6 +19,11 @@ services:
     restart: unless-stopped
 
   app:
+    # Requires a Linux /dev/ttyUSBx device node (device passthrough), so this
+    # only runs on Linux hosts or WSL2 with usbipd-win. On native Windows, run
+    # src/receiver.py directly on the host against a COM port instead, and
+    # only use `docker compose up postgres` for the database.
+    profiles: ["app"]
     build:
       context: .
       dockerfile: Dockerfile

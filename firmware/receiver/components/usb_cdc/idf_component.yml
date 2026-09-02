@@ -1,0 +1,7 @@
+# Managed component dependency: provides the TinyUSB stack and CDC-ACM helpers
+# (tinyusb_driver_install, tinyusb_cdcacm_init, tinyusb_console_init, etc.).
+# Pinned to the v2.x API surface this component's code targets; if a newer
+# major version is resolved and the build fails again, check the new headers
+# under managed_components/espressif__esp_tinyusb/include and update accordingly.
+dependencies:
+  espressif/esp_tinyusb: "^2.0.0"
