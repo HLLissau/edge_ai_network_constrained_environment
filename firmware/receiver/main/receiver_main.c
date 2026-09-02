@@ -57,6 +57,26 @@ static QueueHandle_t g_message_queue = NULL;
 // Statistics are now handled by the statistics module
 // Legacy variables kept for backward compatibility if needed
 static uint32_t g_last_activity_time = 0;
+static lora_handler_t g_lora = {0};
+
+static const lora_rfm96w_config_t g_lora_config = {
+    .spi_host = LORA_SPI_HOST,
+    .sck_pin = LORA_SCK_PIN,
+    .miso_pin = LORA_MISO_PIN,
+    .mosi_pin = LORA_MOSI_PIN,
+    .cs_pin = LORA_CS_PIN,
+    .rst_pin = LORA_RST_PIN,
+    .irq_pin = LORA_IRQ_PIN,
+    .clock_speed_hz = LORA_SPI_CLOCK_SPEED,
+    .frequency_mhz = LORA_FREQUENCY,
+    .bandwidth_khz = LORA_BANDWIDTH,
+    .spreading_factor = LORA_SPREADING_FACTOR,
+    .coding_rate = LORA_CODING_RATE,
+    .tx_power = LORA_TX_POWER,
+    .sync_word = LORA_SYNC_WORD,
+    .preamble_length = LORA_PREAMBLE_LENGTH,
+    .verify_version = false,
+};
 
 // ============================================================================
 // LED FEEDBACK
@@ -326,7 +346,7 @@ void app_main(void) {
     }
     
     // Initialize LoRa handler
-    if (!lora_init(&g_lora)) {
+    if (!lora_init(&g_lora, &g_lora_config)) {
         ESP_LOGE(TAG, "Failed to initialize LoRa handler");
         // Not fatal in PoC mode
     }
