@@ -129,6 +129,18 @@ static void print_statistics(void) {
 // MAIN TASK
 // ============================================================================
 
+static void build_full_payload_test_message(char message[LORA_MAX_PAYLOAD_SIZE + 1]) {
+    static const char prefix[] = "{\"test\":\"";
+    static const char suffix[] = "\"}";
+    const size_t prefix_length = sizeof(prefix) - 1;
+    const size_t suffix_length = sizeof(suffix) - 1;
+
+    memcpy(message, prefix, prefix_length);
+    memset(message + prefix_length, 'A', LORA_MAX_PAYLOAD_SIZE - prefix_length - suffix_length);
+    memcpy(message + LORA_MAX_PAYLOAD_SIZE - suffix_length, suffix, suffix_length);
+    message[LORA_MAX_PAYLOAD_SIZE] = '\0';
+}
+
 /**
  * @brief Main edge device task.
  * 
@@ -139,16 +151,24 @@ static void print_statistics(void) {
  */
 static void edge_task(void* pvParameters) {
     (void)pvParameters;
-    
+
     ESP_LOGI(TAG, "Edge device task started");
-    
+
+#if LORA_FULL_PAYLOAD_TEST_ENABLED
+    char full_payload_test_message[LORA_MAX_PAYLOAD_SIZE + 1];
+    build_full_payload_test_message(full_payload_test_message);
+#else
     // Initialize inference wrapper
     if (!inference_wrapper_init()) {
         ESP_LOGE(TAG, "Failed to initialize inference wrapper");
         // Continue without inference - will use fallback
     }
+#endif
     
     while (1) {
+#if LORA_FULL_PAYLOAD_TEST_ENABLED
+        char* json = full_payload_test_message;
+#else
         // Run AI inference
         inference_result_t inference_result = {0};
         bool inference_success = inference_wrapper_run(&inference_result);
@@ -173,10 +193,11 @@ static void edge_task(void* pvParameters) {
             };
             json = message_generate_results(&msg);
         }
+#endif
         
         if (json) {
             size_t json_len = strlen(json);
-            ESP_LOGI(TAG, "Sending inference result over LoRa: %s", json);
+            ESP_LOGI(TAG, "Sending %u-byte LoRa message", json_len);
             if (json_len <= LORA_MAX_PAYLOAD_SIZE) {
                 if (lora_transmit(&g_lora, json) == (int)json_len) {
                     g_messages_sent++;
@@ -191,7 +212,9 @@ static void edge_task(void* pvParameters) {
                 ESP_LOGE(TAG, "Message too large: %u bytes (maximum %u)",
                          json_len, LORA_MAX_PAYLOAD_SIZE);
             }
+#if !LORA_FULL_PAYLOAD_TEST_ENABLED
             message_free(json);
+#endif
         } else {
             g_messages_failed++;
             ESP_LOGE(TAG, "Failed to generate message");

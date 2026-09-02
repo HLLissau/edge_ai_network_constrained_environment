@@ -35,6 +35,7 @@
 
 #define RFM96W_IRQ_RX_DONE 0x40
 #define RFM96W_IRQ_TX_DONE 0x08
+#define RFM96W_TX_TIMEOUT_MS 12000
 
 static uint8_t read_register(lora_rfm96w_t *radio, uint8_t reg)
 {
@@ -193,13 +194,13 @@ bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const char *message, size_t leng
     }
 
     set_mode(radio, RFM96W_MODE_TX);
-    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(5000);
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(RFM96W_TX_TIMEOUT_MS);
     while (!(read_register(radio, RFM96W_REG_IRQ_FLAGS) & RFM96W_IRQ_TX_DONE)) {
         if (xTaskGetTickCount() >= deadline) {
-            set_mode(radio, RFM96W_MODE_STDBY);
+            set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
             return false;
         }
-        vTaskDelay(pdMS_TO_TICKS(2));
+        vTaskDelay(2);
     }
     write_register(radio, RFM96W_REG_IRQ_FLAGS, RFM96W_IRQ_TX_DONE);
     set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
