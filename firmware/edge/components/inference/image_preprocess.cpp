@@ -151,19 +151,19 @@ void image_preprocess(const uint8_t *frame_buffer,
                       int8_t *input_tensor,
                       int8_t *input_tensor_id)
 {
-    rgb565_to_rgb888(frame_buffer, rgb_buffer, FRAME_W, FRAME_H);
+    rgb565_to_rgb888(frame_buffer, rgb_buffer, CAMERA_FRAME_WIDTH, CAMERA_FRAME_HEIGHT);
 
     // Step 1: crop
     center_crop_rgb888(rgb_buffer,
                        resized_buffer,
-                       FRAME_W,
-                       FRAME_H,
+                       CAMERA_FRAME_WIDTH,
+                       CAMERA_FRAME_HEIGHT,
                        IMAGE_WIDTH,
                        IMAGE_HEIGHT);
     center_crop_rgb888(rgb_buffer,
                        resized_id_buffer,
-                       FRAME_W,
-                       FRAME_H,
+                       CAMERA_FRAME_WIDTH,
+                       CAMERA_FRAME_HEIGHT,
                        IMAGE_WIDTH2,
                        IMAGE_HEIGHT2);
 

@@ -219,7 +219,7 @@ bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length)
         return false;
     }
     uint8_t received_length = read_register(radio, RFM96W_REG_RX_NB_BYTES);
-    if (received_length == 0 || received_length >= *length) {
+    if (received_length == 0 || received_length > *length) {
         write_register(radio, RFM96W_REG_IRQ_FLAGS, read_register(radio, RFM96W_REG_IRQ_FLAGS));
         set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
         return false;

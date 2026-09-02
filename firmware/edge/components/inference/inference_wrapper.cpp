@@ -20,11 +20,9 @@ static const char* TAG = "InferenceWrapper";
 // Class names for the model
 // Since NUM_CLASSES is 1 for the first model, we'll use a simple name
 // For models2 with NUM_CLASSES2=4, we'd have multiple classes
-#define FRAME_SIZE (FRAME_W * FRAME_H * 2)
 #define IMAGE_SIZE (IMAGE_WIDTH * IMAGE_HEIGHT)
 #define IMAGE_SIZE2 (IMAGE_WIDTH2 * IMAGE_HEIGHT2)
 
-static uint8_t *s_frame_buffer;
 static uint8_t *s_rgb_buffer;
 static uint8_t *s_resized_buffer;
 static uint8_t *s_resized_id_buffer;
@@ -47,19 +45,18 @@ extern "C" bool inference_wrapper_init(void) {
 
     ESP_LOGI(TAG, "Initializing inference engine...");
     
-    if (!camera_init() || !inference_init() || !face_id_init()) {
+    if (!inference_init() || !face_id_init()) {
         ESP_LOGE(TAG, "Failed to initialize inference engine");
         return false;
     }
 
-    s_frame_buffer = static_cast<uint8_t *>(heap_caps_malloc(FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    s_rgb_buffer = static_cast<uint8_t *>(heap_caps_malloc(FRAME_W * FRAME_H * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    s_rgb_buffer = static_cast<uint8_t *>(heap_caps_malloc(CAMERA_FRAME_WIDTH * CAMERA_FRAME_HEIGHT * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     s_resized_buffer = static_cast<uint8_t *>(heap_caps_malloc(IMAGE_SIZE * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     s_resized_id_buffer = static_cast<uint8_t *>(heap_caps_malloc(IMAGE_SIZE2 * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     s_input_tensor = static_cast<int8_t *>(heap_caps_malloc(IMAGE_SIZE * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     s_input_tensor_id = static_cast<int8_t *>(heap_caps_malloc(IMAGE_SIZE2 * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
 
-    if (!s_frame_buffer || !s_rgb_buffer || !s_resized_buffer ||
+    if (!s_rgb_buffer || !s_resized_buffer ||
         !s_resized_id_buffer || !s_input_tensor || !s_input_tensor_id) {
         ESP_LOGE(TAG, "Failed to allocate inference buffers");
         return false;
@@ -70,24 +67,18 @@ extern "C" bool inference_wrapper_init(void) {
     return true;
 }
 
-extern "C" bool inference_wrapper_run(inference_result_t* result) {
+extern "C" bool inference_wrapper_run(const uint8_t *frame_buffer, inference_result_t* result) {
     if (!s_initialized) {
         ESP_LOGE(TAG, "Inference engine not initialized. Call inference_wrapper_init() first.");
         return false;
     }
 
-    if (!result) {
-        ESP_LOGE(TAG, "Result pointer is NULL");
+    if (!frame_buffer || !result) {
+        ESP_LOGE(TAG, "Frame buffer or result pointer is NULL");
         return false;
     }
 
-    if (!camera_capture_frame(s_frame_buffer)) {
-        result->class_name = s_error_name;
-        result->accuracy = 0.0f;
-        return false;
-    }
-
-    image_preprocess(s_frame_buffer, s_rgb_buffer, s_resized_buffer,
+    image_preprocess(frame_buffer, s_rgb_buffer, s_resized_buffer,
                      s_resized_id_buffer, s_input_tensor, s_input_tensor_id);
     inference_set_input(s_input_tensor);
 

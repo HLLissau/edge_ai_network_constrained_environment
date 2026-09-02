@@ -60,7 +60,6 @@ typedef enum {
 
 #define MAX_BITSTRING_SIZE 1024
 #define LORA_MAX_PAYLOAD_SIZE 255
-#define LORA_FULL_PAYLOAD_TEST_ENABLED 1
 
 // Test message interval (milliseconds) - for PoC mode
 #define TEST_MESSAGE_INTERVAL_MS 60000

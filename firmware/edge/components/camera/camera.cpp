@@ -1,4 +1,6 @@
 // ESP includes
+#include <cstring>
+
 #include "esp_camera.h"
 #include "esp_log.h"
 
@@ -75,7 +77,7 @@ bool camera_init(void)
         return false;
     }
 
-    ESP_LOGI(TAG, "Camera initialized: %dx%d RGB565.", FRAME_W, FRAME_H);
+    ESP_LOGI(TAG, "Camera initialized: %dx%d RGB565.", CAMERA_FRAME_WIDTH, CAMERA_FRAME_HEIGHT);
 
     return true;
 }
@@ -96,7 +98,7 @@ bool camera_capture_frame(uint8_t *image_buffer)
     }
 
     // Verify frame size and format
-    if (fb->width != FRAME_W || fb->height != FRAME_H || fb->format != PIXFORMAT_RGB565)
+    if (fb->width != CAMERA_FRAME_WIDTH || fb->height != CAMERA_FRAME_HEIGHT || fb->format != PIXFORMAT_RGB565)
     {
         ESP_LOGE(TAG, "Unexpected frame format: %dx%d, format %d.", fb->width, fb->height, fb->format);
         esp_camera_fb_return(fb);
@@ -104,15 +106,15 @@ bool camera_capture_frame(uint8_t *image_buffer)
     }
 
     // Verify buffer size
-    if (fb->len < FRAME_W * FRAME_H * FRAME_C)
+    if (fb->len < CAMERA_FRAME_SIZE)
     {
-        ESP_LOGE(TAG, "Frame buffer too small: %d bytes, expected at least %d bytes.", fb->len, FRAME_W * FRAME_H * FRAME_C);
+        ESP_LOGE(TAG, "Frame buffer too small: %d bytes, expected at least %d bytes.", fb->len, CAMERA_FRAME_SIZE);
         esp_camera_fb_return(fb);
         return false;
     }
 
     // Convert the frame buffer to a model input tensor
-    memcpy(image_buffer, fb->buf, FRAME_W * FRAME_H * FRAME_C);
+    memcpy(image_buffer, fb->buf, CAMERA_FRAME_SIZE);
 
     // Return the frame buffer to the driver
     esp_camera_fb_return(fb);

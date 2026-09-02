@@ -22,12 +22,14 @@
 #include "freertos/task.h"
 #include "esp_system.h"
 #include "esp_chip_info.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "driver/gpio.h"
 
 // Include our modules
 #include "config.h"
+#include "camera.h"
 #include "lora_handler.h"
 #include "message_protocol.h"
 #include "inference_wrapper.h"
@@ -48,6 +50,7 @@ static uint32_t g_messages_failed = 0;
 static uint32_t g_last_activity_time = 0;
 static uint16_t g_message_id = 0;
 static lora_handler_t g_lora = {0};
+static uint8_t *g_frame_buffer = NULL;
 
 static const lora_rfm96w_config_t g_lora_config = {
     .spi_host = LORA_SPI_HOST,
@@ -130,13 +133,6 @@ static void print_statistics(void) {
 // MAIN TASK
 // ============================================================================
 
-static bool build_full_payload_test_packet(uint8_t packet[MESSAGE_MAX_PACKET_SIZE], size_t *packet_length) {
-    uint8_t image_data[MESSAGE_MAX_PAYLOAD_SIZE];
-    memset(image_data, 'A', sizeof(image_data));
-    return message_encode_raw_image_fragment(packet, MESSAGE_MAX_PACKET_SIZE, ++g_message_id, 0, 1,
-                                             image_data, sizeof(image_data), packet_length);
-}
-
 static uint16_t accuracy_to_per_mille(float accuracy) {
     if (accuracy <= 0.0f) {
         return 0;
@@ -145,6 +141,50 @@ static uint16_t accuracy_to_per_mille(float accuracy) {
         return 1000;
     }
     return (uint16_t)(accuracy * 1000.0f + 0.5f);
+}
+
+static bool send_packet(const uint8_t *packet, size_t packet_length)
+{
+    if (lora_transmit(&g_lora, packet, packet_length) != (int)packet_length) {
+        g_messages_failed++;
+        return false;
+    }
+
+    g_messages_sent++;
+    g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+    return true;
+}
+
+static bool send_raw_image(const uint8_t *image_data, size_t image_size)
+{
+    const uint16_t fragment_count = (uint16_t)((image_size + MESSAGE_MAX_PAYLOAD_SIZE - 1) /
+                                               MESSAGE_MAX_PAYLOAD_SIZE);
+    const uint16_t image_id = ++g_message_id;
+
+    ESP_LOGI(TAG, "Sending raw image %u in %u fragments", image_id, fragment_count);
+    for (uint16_t fragment_index = 0; fragment_index < fragment_count; ++fragment_index) {
+        const size_t offset = fragment_index * MESSAGE_MAX_PAYLOAD_SIZE;
+        const size_t remaining = image_size - offset;
+        const size_t payload_length = remaining < MESSAGE_MAX_PAYLOAD_SIZE ? remaining : MESSAGE_MAX_PAYLOAD_SIZE;
+        uint8_t packet[MESSAGE_MAX_PACKET_SIZE];
+        size_t packet_length = 0;
+
+        if (fragment_index == 0 || (fragment_index + 1) % 25 == 0 || fragment_index + 1 == fragment_count) {
+            ESP_LOGI(TAG, "Sending image %u fragment %u/%u (%u bytes)", image_id, fragment_index + 1,
+                     fragment_count, payload_length);
+        }
+        if (!message_encode_raw_image_fragment(packet, sizeof(packet), image_id, fragment_index,
+                                               fragment_count, image_data + offset, payload_length,
+                                               &packet_length) ||
+            !send_packet(packet, packet_length)) {
+            ESP_LOGE(TAG, "Failed to send image %u fragment %u/%u", image_id, fragment_index + 1,
+                     fragment_count);
+            return false;
+        }
+    }
+
+    ESP_LOGI(TAG, "Sent raw image %u in %u fragments", image_id, fragment_count);
+    return true;
 }
 
 /**
@@ -160,29 +200,31 @@ static void edge_task(void* pvParameters) {
 
     ESP_LOGI(TAG, "Edge device task started");
 
-#if LORA_FULL_PAYLOAD_TEST_ENABLED
-    uint8_t full_payload_test_packet[MESSAGE_MAX_PACKET_SIZE];
-    size_t full_payload_test_packet_length = 0;
-    if (!build_full_payload_test_packet(full_payload_test_packet, &full_payload_test_packet_length)) {
-        ESP_LOGE(TAG, "Failed to build raw-image test packet");
+    if (!camera_init()) {
+        ESP_LOGE(TAG, "Failed to initialize camera");
         return;
     }
-#else
-    // Initialize inference wrapper
     if (!inference_wrapper_init()) {
         ESP_LOGE(TAG, "Failed to initialize inference wrapper");
-        // Continue without inference - will use fallback
+        return;
     }
-#endif
-    
+
+    g_frame_buffer = heap_caps_malloc(CAMERA_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (g_frame_buffer == NULL) {
+        ESP_LOGE(TAG, "Failed to allocate camera frame buffer");
+        return;
+    }
+
     while (1) {
-#if LORA_FULL_PAYLOAD_TEST_ENABLED
-        const uint8_t *packet = full_payload_test_packet;
-        size_t packet_length = full_payload_test_packet_length;
-#else
-        // Run AI inference
+        if (!camera_capture_frame(g_frame_buffer)) {
+            ESP_LOGE(TAG, "Failed to capture camera frame");
+            g_messages_failed++;
+            vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
+            continue;
+        }
+
         inference_result_t inference_result = {0};
-        bool inference_success = inference_wrapper_run(&inference_result);
+        bool inference_success = inference_wrapper_run(g_frame_buffer, &inference_result);
         const char *label = inference_success && inference_result.class_name != NULL ?
                             inference_result.class_name : "InferenceError";
         float accuracy = inference_success ? inference_result.accuracy : 0.0f;
@@ -196,19 +238,17 @@ static void edge_task(void* pvParameters) {
             continue;
         }
         const uint8_t *packet = result_packet;
-#endif
-        
-        ESP_LOGI(TAG, "Sending %u-byte LoRa packet", packet_length);
-        if (lora_transmit(&g_lora, packet, packet_length) == (int)packet_length) {
-            g_messages_sent++;
-            g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+        ESP_LOGI(TAG, "Sending inference result");
+        if (send_packet(packet, packet_length)) {
             led_blink(1, 50);
         } else {
-            g_messages_failed++;
             ESP_LOGE(TAG, "LoRa transmit failed");
         }
+
+        if (!send_raw_image(g_frame_buffer, CAMERA_FRAME_SIZE)) {
+            ESP_LOGE(TAG, "Raw image transmission failed");
+        }
         
-        // Delay between messages (configurable via TEST_MESSAGE_INTERVAL_MS in config.h)
         vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
     }
 }

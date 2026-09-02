@@ -48,7 +48,7 @@ bool inference_wrapper_init(void);
  * @param result Pointer to store the inference result (class name and accuracy)
  * @return true if inference was successful, false otherwise.
  */
-bool inference_wrapper_run(inference_result_t* result);
+bool inference_wrapper_run(const uint8_t* frame_buffer, inference_result_t* result);
 
 /**
  * @brief Deinitialize the inference engine.

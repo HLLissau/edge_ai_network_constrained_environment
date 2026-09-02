@@ -45,6 +45,7 @@ static const char* TAG = TAG_MAIN;
 // ============================================================================
 
 static uint8_t message_buffer[MESSAGE_MAX_PACKET_SIZE];
+static uint16_t g_active_image_id = 0;
 
 // Statistics are now handled by the statistics module
 // Legacy variables kept for backward compatibility if needed
@@ -128,8 +129,25 @@ static bool forward_packet(const uint8_t* packet, size_t packet_length) {
         statistics_message_forwarded();
         statistics_uart_success();
         g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
-        ESP_LOGI(TAG, "Forwarded type %u message %u fragment %u/%u (%u bytes)", message.type,
-                 message.message_id, message.fragment_index + 1, message.fragment_count, message.payload_length);
+        if (message.type == MESSAGE_TYPE_RESULT) {
+            ESP_LOGI(TAG, "Forwarded inference result %u (%u bytes)", message.message_id,
+                     message.payload_length);
+        } else if (message.fragment_index == 0 || message.message_id != g_active_image_id) {
+            g_active_image_id = message.message_id;
+            ESP_LOGI(TAG, "Receiving raw image %u in %u fragments", message.message_id,
+                     message.fragment_count);
+        }
+
+        if (message.type == MESSAGE_TYPE_RAW_IMAGE &&
+            (message.fragment_index == 0 || (message.fragment_index + 1) % 25 == 0 ||
+             message.fragment_index + 1 == message.fragment_count)) {
+            ESP_LOGI(TAG, "Forwarded image %u fragment %u/%u (%u bytes)", message.message_id,
+                     message.fragment_index + 1, message.fragment_count, message.payload_length);
+        }
+        if (message.type == MESSAGE_TYPE_RAW_IMAGE && message.fragment_index + 1 == message.fragment_count) {
+            ESP_LOGI(TAG, "Forwarded raw image %u", message.message_id);
+            g_active_image_id = 0;
+        }
         led_blink(1, 50);
         return true;
     } else {
