@@ -17,9 +17,6 @@
 #pragma once
 
 #include "sdkconfig.h"
-#include "driver/gpio.h"
-#include "driver/uart.h"
-#include "driver/spi_master.h"
 
 // Note: This header uses GPIO_NUM_* and UART_NUM_* types.
 // Components that include this header should also include:
@@ -71,6 +68,12 @@
 #define MAX_MESSAGE_SIZE CONFIG_MAX_MESSAGE_SIZE
 #endif
 
+#ifndef CONFIG_MAX_BITSTRING_SIZE
+#define MAX_BITSTRING_SIZE 1024
+#else
+#define MAX_BITSTRING_SIZE CONFIG_MAX_BITSTRING_SIZE
+#endif
+
 // Debug
 #ifndef CONFIG_DEBUG_ENABLED
 #define DEBUG_ENABLED 1
@@ -106,24 +109,32 @@
 // ============================================================================
 // LoRa PIN CONFIGURATION
 // ============================================================================
-// IMPORTANT: On ESP32-S3, avoid strapping pins (GPIO 0-8, 15-17 have restrictions)
-// GPIO 9 is a PSRAM data pin and CANNOT be used as GPIO!
-// Using same pin scheme as working edge device for compatibility
 
-#define LORA_SCK_PIN         7   // SPI Clock
-#define LORA_MISO_PIN        6   // Master In Slave Out
-#define LORA_MOSI_PIN        5   // Master Out Slave In
-#define LORA_CS_PIN          4   // Chip Select
-#define LORA_RST_PIN         3   // Reset - AVOID GPIO_NUM_9!
-#define LORA_IRQ_PIN         1   // Interrupt (DIO0)
+#define LORA_CS_PIN          GPIO_NUM_8
+#define LORA_SCK_PIN         GPIO_NUM_11
+#define LORA_MISO_PIN        GPIO_NUM_12
+#define LORA_MOSI_PIN        GPIO_NUM_13
+#define LORA_RST_PIN         GPIO_NUM_9
+#define LORA_IRQ_PIN         GPIO_NUM_10
 
-#include "lora_config.h"
+// ============================================================================
+// LoRa PARAMETERS
+// ============================================================================
+
+#define LORA_FREQUENCY       433.0f
+#define LORA_SPREADING_FACTOR 12
+#define LORA_BANDWIDTH       125.0f
+#define LORA_CODING_RATE     5
+#define LORA_TX_POWER        20
+#define LORA_SYNC_WORD       0x12
+#define LORA_PREAMBLE_LENGTH 8
 
 // ============================================================================
 // SPI CONFIGURATION
 // ============================================================================
 
 #define LORA_SPI_HOST        SPI2_HOST
+#define LORA_SPI_CLOCK_SPEED SPI_MASTER_FREQ_10M
 
 // ============================================================================
 // MESSAGE TYPE IDENTIFIERS
@@ -132,7 +143,7 @@
 typedef enum {
     MSG_TYPE_UNKNOWN = 0,
     MSG_TYPE_RESULTS = 1,
-    MSG_TYPE_IMAGE = 2
+    MSG_TYPE_RAWDATA = 2
 } message_type_t;
 
 // ============================================================================

@@ -29,11 +29,6 @@ static TfLiteTensor *output = nullptr;
 // --------------------------------------------------
 bool face_id_init()
 {
-    if (interpreter)
-    {
-        return true;
-    }
-
     tensor_arena = (uint8_t *)heap_caps_aligned_alloc(
         16,
         FACE_ID_TENSOR_ARENA_SIZE,
@@ -49,8 +44,6 @@ bool face_id_init()
     if (model->version() != TFLITE_SCHEMA_VERSION)
     {
         ESP_LOGE(TAG_FACE_ID, "Model schema mismatch!");
-        free(tensor_arena);
-        tensor_arena = nullptr;
         return false;
     }
 
@@ -78,28 +71,11 @@ bool face_id_init()
     if (interpreter->AllocateTensors() != kTfLiteOk)
     {
         ESP_LOGE(TAG_FACE_ID, "Tensor allocation failed!");
-        interpreter = nullptr;
-        free(tensor_arena);
-        tensor_arena = nullptr;
         return false;
     }
 
     input = interpreter->input(0);
     output = interpreter->output(0);
-
-    if (!input || !output || input->type != kTfLiteInt8 ||
-        output->type != kTfLiteInt8 ||
-        input->bytes != IMAGE_WIDTH2 * IMAGE_HEIGHT2 * IMAGE_CHANNELS2 ||
-        output->bytes / sizeof(int8_t) != NUM_CLASSES2)
-    {
-        ESP_LOGE(TAG_FACE_ID, "Unexpected face ID tensor configuration");
-        interpreter = nullptr;
-        input = nullptr;
-        output = nullptr;
-        free(tensor_arena);
-        tensor_arena = nullptr;
-        return false;
-    }
 
     ESP_LOGI(TAG_FACE_ID, "Face ID model initialized");
     ESP_LOGI(TAG_FACE_ID, "Input type: %d scale=%f zp=%d",
@@ -113,29 +89,16 @@ bool face_id_init()
 // --------------------------------------------------
 // INPUT (direct int8)
 // --------------------------------------------------
-bool face_id_set_input(const int8_t *data)
+void face_id_set_input(const int8_t *data)
 {
-    if (!input || !data || input->type != kTfLiteInt8)
-    {
-        return false;
-    }
-
     memcpy(input->data.int8, data, input->bytes);
-    return true;
 }
 
 // --------------------------------------------------
 // INFERENCE (full output)
 // --------------------------------------------------
-bool face_id_predict(float *prediction, size_t prediction_count)
+bool face_id_predict(float *prediction)
 {
-    if (!interpreter || !output || !prediction ||
-        output->type != kTfLiteInt8 ||
-        prediction_count < output->bytes / sizeof(int8_t))
-    {
-        return false;
-    }
-
     if (interpreter->Invoke() != kTfLiteOk)
     {
         ESP_LOGE(TAG_FACE_ID, "Invoke failed");
@@ -160,6 +123,37 @@ bool face_id_predict(float *prediction, size_t prediction_count)
 
     return true;
 }
+void evaluate_face_id(float *face_id_score, char *id_msg)
+{
+    int best_class = 0;
+    float best_score = face_id_score[0];
+
+    for (int i = 1; i < NUM_CLASSES2; i++)
+    {
+        if (face_id_score[i] > best_score)
+        {
+            best_score = face_id_score[i];
+            best_class = i;
+        }
+    }
+
+    switch (best_class)
+    {
+    case 0:
+        snprintf(id_msg, 128, "Face ID: Harald (confidence: %.2f)", best_score);
+        break;
+    case 1:
+        snprintf(id_msg, 128, "Face ID: Lucas (confidence: %.2f)", best_score);
+        break;
+    case 2:
+        snprintf(id_msg, 128, "Face ID: Søren (confidence: %.2f)", best_score);
+        break;
+    default:
+        snprintf(id_msg, 128, "Face ID: Unknown (confidence: %.2f)", best_score);
+        break;
+    }
+}
+
 const char *face_id_class_name(int class_index)
 {
     switch (class_index)
@@ -173,26 +167,4 @@ const char *face_id_class_name(int class_index)
     default:
         return "Unknown";
     }
-}
-
-bool face_id_get_input_quantization(float *scale, int *zero_point)
-{
-    if (!input || !scale || !zero_point || input->params.scale <= 0.0f)
-    {
-        return false;
-    }
-
-    *scale = input->params.scale;
-    *zero_point = input->params.zero_point;
-    return true;
-}
-
-void face_id_deinit(void)
-{
-    interpreter = nullptr;
-    input = nullptr;
-    output = nullptr;
-    model = nullptr;
-    free(tensor_arena);
-    tensor_arena = nullptr;
 }

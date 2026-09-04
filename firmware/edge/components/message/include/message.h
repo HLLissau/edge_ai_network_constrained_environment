@@ -12,7 +12,6 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "config.h"
-#include "message_protocol.h"
 
 // Forward declaration for cJSON
 #ifndef CJSON_H
@@ -34,17 +33,14 @@ typedef struct {
 } results_message_t;
 
 /**
- * @brief Image message structure.
- * Encodes a raw camera frame as a JSON string using a hex representation of the bytes.
+ * @brief Raw data message structure.
+ * Matches: {"timestamp": "string", "bitstring": "string", "sizeOfBitstring": int}
  */
 typedef struct {
     const char* timestamp;
-    uint32_t width;
-    uint32_t height;
-    const char* encoding;
-    const uint8_t* data;
-    size_t data_len;
-} image_message_t;
+    const char* bitstring;
+    int sizeOfBitstring;
+} rawdata_message_t;
 
 // ============================================================================
 // MESSAGE TYPE ENUM
@@ -56,13 +52,8 @@ typedef struct {
 typedef enum {
     MSG_TYPE_UNKNOWN = 0,
     MSG_TYPE_RESULTS = 1,
-    MSG_TYPE_IMAGE = 2
+    MSG_TYPE_RAWDATA = 2
 } message_type_t;
-
-/**
- * @brief A single LoRa fragment packet ready for transmit.
- */
-typedef message_protocol_fragment_t message_fragment_t;
 
 // ============================================================================
 // FUNCTION PROTOTYPES
@@ -77,12 +68,12 @@ typedef message_protocol_fragment_t message_fragment_t;
 char* message_generate_results(const results_message_t* msg);
 
 /**
- * @brief Generate an image message JSON string from raw camera bytes.
- *
- * @param msg Image message structure
+ * @brief Generate a rawData message JSON string.
+ * 
+ * @param msg Raw data message structure
  * @return Pointer to allocated JSON string (caller must free)
  */
-char* message_generate_image(const image_message_t* msg);
+char* message_generate_rawdata(const rawdata_message_t* msg);
 
 /**
  * @brief Get current ISO 8601 timestamp string.
@@ -104,12 +95,12 @@ const char* message_get_timestamp(void);
 bool message_validate_results(const char* json);
 
 /**
- * @brief Validate an image message JSON string.
- *
+ * @brief Validate a rawData message JSON string.
+ * 
  * @param json JSON string to validate
  * @return true if valid
  */
-bool message_validate_image(const char* json);
+bool message_validate_rawdata(const char* json);
 
 /**
  * @brief Determine message type from JSON string.

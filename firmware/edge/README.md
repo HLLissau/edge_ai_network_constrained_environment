@@ -1,92 +1,320 @@
-# Edge Device Firmware
+# Edge Device Firmware - ESP-IDF
 
-Firmware for the Seeed Studio XIAO ESP32S3 Sense with an RFM96W 433 MHz LoRa module.
+**ESP32S3 Sense Edge Device Firmware for AI Inference and LoRa Transmission**
 
-The device captures camera frames, runs face detection and identification with TensorFlow Lite Micro, serializes the result as JSON, and transmits it over LoRa.
+## Overview
 
-## Runtime
+This firmware runs on the **Seed Studio Xiao ESP32S3 Sense** edge device. It performs AI inference (future implementation) on sensor data (camera, microphone) and transmits JSON messages via LoRa (RFM96W 433 MHz) to the receiver device.
 
-`main/edge_main.c` is the only application entry point. It starts:
+## Project Structure
 
-- An inference task that captures frames, runs both models, creates JSON, and transmits results.
-- A statistics task that reports inference and LoRa activity.
+```
+firmware/edge/
+├── CMakeLists.txt              # Root CMake configuration
+├── sdkconfig.defaults          # Default Kconfig configuration
+├── main/
+│   ├── CMakeLists.txt          # Main component CMake
+│   └── edge_main.c            # Main application entry (app_main)
+└── components/                 # Reusable components
+    ├── config/                 # Configuration headers
+    │   ├── CMakeLists.txt
+    │   └── include/config.h
+    ├── ai_inference/           # Camera, detection, and face identification
+    ├── lora/                   # LoRa handler
+    │   ├── CMakeLists.txt
+    │   ├── include/lora_handler.h
+    │   └── lora_handler.c
+    └── message/                # Message generation/validation
+        ├── CMakeLists.txt
+        ├── include/message.h
+        └── message.c
+```
 
-The main components are:
+## Features
 
-- `components/ai_inference`: camera, preprocessing, models, and inference wrapper.
-- `components/message`: JSON serialization and validation.
-- `components/lora`: direct RFM96W register driver.
-- `components/config`: board pins and application settings.
+- **ESP-IDF Native**: Uses ESP-IDF APIs (FreeRTOS, esp_log, SPI)
+- **FreeRTOS Multitasking**: Separate tasks for edge processing and statistics
+- **Modular Architecture**: Clean separation of concerns
+- **Statistics**: Tracks messages sent/failed, success rate
+- **LED Feedback**: Visual status indication (GPIO 2)
 
-## Message Format
+## Message Types
 
-Detected face:
-
+### Results Message
 ```json
-{"timestamp":"2026-08-27T12:00:00Z","result":{"Name":"Soren","accuracy":0.98}}
+{"timestamp": "2026-08-21T12:34:56Z", "result": {"Name": "InferenceClassName", "accuracy": 0.95}}
 ```
 
-No detected face:
-
+### Raw Data Message
 ```json
-{"timestamp":"2026-08-27T12:00:00Z","result":{"Name":"No-face","accuracy":0.57}}
+{"timestamp": "2026-08-21T12:34:56Z", "bitstring": "01010101", "sizeOfBitstring": 8}
 ```
 
-The timestamp is formatted as UTC. The device clock must be synchronized externally; without an RTC or time synchronization, timestamps will start near 1970.
+## Prerequisites
 
-## Hardware
+### Software Requirements
 
-| Signal | GPIO |
-| --- | ---: |
-| LoRa CS | 4 |
-| LoRa RST | 3 |
-| LoRa IRQ | 1 |
-| LoRa SCK | 7 |
-| LoRa MISO | 6 |
-| LoRa MOSI | 5 |
-| Status LED | 2 |
+- **ESP-IDF v5.0+** - [Getting Started Guide](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/get-started/index.html)
+- **Python 3.8+** - For IDF build system
+- **CMake 3.20+** - Build system
+- **Git** - Version control
+- **cJSON** - Lightweight JSON parser (included in ESP-IDF examples)
 
-LoRa settings must match the receiver:
+### Hardware Requirements
 
-- Frequency: 433.0 MHz
-- Bandwidth: 125 kHz
-- Spreading factor: 12
-- Coding rate: 4/5
-- Sync word: `0x12`
-- TX power: 20 dBm
-- Preamble: 8 symbols
+- **Seed Studio Xiao ESP32S3 Sense**
+- **USB Cable** - For UART-over-USB debugging
+- **RFM96W 433 MHz Module** (for final implementation)
+- **Camera Module** (for future AI inference)
+- **Microphone Module** (for future AI inference)
 
-## Docker Workflow
+## Setup & Installation
 
-Docker provides the pinned ESP-IDF `v6.1-rc1` toolchain. The source tree is mounted into the container and build output is stored in a Docker-managed volume.
+### 1. Install ESP-IDF
 
-Requirements: Docker Desktop or Docker Engine with Compose v2.
+Follow the [official ESP-IDF installation guide](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/get-started/index.html).
 
-Build:
-
-```powershell
-.\docker.ps1 build
-```
-
-Flash and monitor from Linux, macOS, or WSL2:
+### 2. Clone Your Project
 
 ```bash
-IDF_DEVICE=/dev/ttyACM0 docker compose --profile hardware run --rm flash
-IDF_DEVICE=/dev/ttyACM0 docker compose --profile hardware run --rm monitor
+cd ~/esp
+cd DTU/Masters/firmware/edge
 ```
 
-On Windows, Docker Desktop cannot directly use a `COM` port inside a Linux container. Attach the board to WSL2 with `usbipd-win`, open a WSL2 terminal, and run the commands above using the resulting `/dev/ttyACM0` or `/dev/ttyUSB0` path. Running `docker.ps1 flash -Device /dev/ttyACM0` from native PowerShell will not work because that device path does not exist on the Windows host.
-
-## Host Build
-
-The local ESP-IDF workflow remains available when ESP-IDF `v6.1-rc1` is installed and activated:
+### 3. Set Target Chip
 
 ```bash
-idf.py build
-idf.py --port COM3 flash
-idf.py --port COM3 monitor
+idf.py set-target esp32s3
 ```
 
 ## Configuration
 
-Board and application settings are in [components/config/include/config.h](components/config/include/config.h). ESP-IDF hardware settings are in `sdkconfig` and `sdkconfig.defaults`.
+### Via menuconfig
+
+Run the configuration menu:
+```bash
+idf.py menuconfig
+```
+
+### Pin Assignments (config.h)
+
+| Component | Pin | ESP-IDF Define |
+|-----------|-----|----------------|
+| LoRa CS | 4 | LORA_CS_PIN |
+| LoRa RST | 3 | LORA_RST_PIN |
+| LoRa IRQ | 1 | LORA_IRQ_PIN |
+| LoRa SCK | 7 | LORA_SCK_PIN |
+| LoRa MISO | 6 | LORA_MISO_PIN |
+| LoRa MOSI | 5 | LORA_MOSI_PIN |
+| LED | 2 | LED_PIN |
+
+### LoRa Settings (config.h)
+
+| Parameter | Value |
+|-----------|-------|
+| Frequency | 433.0 MHz |
+| Bandwidth | 125.0 kHz |
+| Spreading Factor | 12 |
+| Coding Rate | 8 |
+| Sync Word | 0x12 |
+| TX Power | 20 dBm |
+| Preamble Length | 8 |
+
+## Build & Flash
+
+### Build
+
+```bash
+idf.py build
+```
+
+### Flash to ESP32S3
+
+```bash
+# List available ports
+idf.py --port COM3 monitor
+
+# Flash (replace with your port)
+idf.py --port COM3 flash
+```
+
+### Monitor Serial Output
+
+```bash
+idf.py --port COM3 monitor
+```
+
+Press `Ctrl+]` to exit monitor.
+
+## PoC Testing (Test Mode)
+
+### What Happens in Test Mode
+
+When in PoC mode (default):
+
+1. The edge device **generates test messages** instead of sensing real data
+2. Alternates between `results` and `rawData` message types
+3. Outputs messages via UART for debugging
+4. Allows validation of **Edge Device** firmware
+
+### Expected Output
+
+```
+I (1234) MAIN: ========================================
+I (1234) MAIN: EDGE DEVICE FIRMWARE - DTU EMBEDDED AI
+I (1234) MAIN: ESP-IDF Version: v5.0.0
+I (1234) MAIN: ========================================
+I (1234) MAIN: 
+I (1234) MAIN: Chip: esp32s3, Cores: 2, Revision: 0
+I (1234) MAIN: 
+I (1245) MAIN: All subsystems initialized
+I (1245) MAIN: Starting message transmission...
+I (1250) MAIN: Edge device task started
+I (1250) MAIN: Statistics task started
+I (1255) MAIN: {"timestamp":"2026-08-21T12:34:56Z","result":{"Name":"EdgeInference_0","accuracy":0.85}}
+I (2255) MAIN: {"timestamp":"2026-08-21T12:34:58Z","bitstring":"01010101010101010101","sizeOfBitstring":20}
+```
+
+### Verification Steps
+
+1. **Flash firmware** to ESP32S3 Sense
+2. **Monitor serial** with `idf.py --port COM3 monitor`
+3. **Verify JSON output**: Test messages should appear in serial monitor
+4. **Connect to receiver**: For full pipeline test, connect receiver ESP32S3 and verify messages are received
+
+## Transition to Production
+
+To switch from PoC test mode to real LoRa transmission:
+
+### 1. Implement Real LoRa Transmission
+
+Replace `lora_handler.c` with RadioLib implementation:
+
+```c
+#include "RadioLib.h"
+
+RFM96W lora = new Module(LORA_CS_PIN, LORA_IRQ_PIN, LORA_RST_PIN);
+
+bool lora_init(lora_handler_t* handler) {
+    // Initialize SPI
+    spi_bus_config_t buscfg = {
+        .miso_io_num = LORA_MISO_PIN,
+        .mosi_io_num = LORA_MOSI_PIN,
+        .sclk_io_num = LORA_SCK_PIN,
+        .quadwp_io_num = -1,
+        .quadhd_io_num = -1,
+        .max_transfer_sz = 32,
+    };
+    
+    spi_device_interface_config_t devcfg = {
+        .clock_speed_hz = 10 * 1000 * 1000, // 10 MHz
+        .mode = 0,
+        .spics_io_num = LORA_CS_PIN,
+        .queue_size = 1,
+    };
+    
+    spi_device_handle_t spi;
+    spi_bus_initialize(LORA_SPI_HOST, &buscfg, SPI_DMA_CH_AUTO);
+    spi_bus_add_device(LORA_SPI_HOST, &devcfg, &spi);
+    
+    // Initialize RFM96W
+    int16_t state = lora.begin(LORA_FREQUENCY, 
+                               LORA_BANDWIDTH, 
+                               LORA_SPREADING_FACTOR,
+                               LORA_CODING_RATE,
+                               LORA_SYNC_WORD,
+                               LORA_TX_POWER,
+                               0);
+    
+    if (state != RADIOLIB_ERR_NONE) {
+        ESP_LOGE(TAG_LORA, "Failed to initialize LoRa: %d", state);
+        return false;
+    }
+    
+    handler->initialized = true;
+    return true;
+}
+
+int lora_transmit(lora_handler_t* handler, const char* message) {
+    int16_t state = lora.transmit(message);
+    
+    if (state == RADIOLIB_ERR_NONE) {
+        handler->messages_sent++;
+        return strlen(message);
+    }
+    
+    handler->send_errors++;
+    return 0;
+}
+```
+
+### 2. Add RadioLib to Project
+
+Add to `CMakeLists.txt`:
+```cmake
+# Add RadioLib component (if using)
+set(EXTRA_COMPONENT_DIRS ${EXTRA_COMPONENT_DIRS} $ENV{IDF_PATH}/examples/common_components/radio)
+```
+
+## Debugging
+
+### Log Levels
+
+Set in `sdkconfig` or `sdkconfig.defaults`:
+```ini
+CONFIG_LOG_DEFAULT_LEVEL=3   # 0=None, 1=Error, 2=Warning, 3=Info, 4=Debug, 5=Verbose
+```
+
+### Debug Output via UART
+
+Debug messages appear on UART0 (USB CDC) at 115200 baud. Use `idf.py monitor` to view.
+
+### Common Issues
+
+1. **UART not working**
+   - Verify baud rate matches (115200)
+   - Check COM port selection
+   - Verify USB cable connection
+   - On ESP32S3, USB CDC uses GPIO 43 (TX) and 44 (RX) by default
+
+2. **Build errors**
+   - Run `idf.py fullclean` and rebuild
+   - Check ESP-IDF version compatibility
+   - Ensure all required components are included
+
+## Dependencies
+
+### ESP-IDF Components Used
+
+- `driver` - UART, GPIO, SPI drivers
+- `freertos` - FreeRTOS kernel
+- `esp_common` - Common ESP32 utilities
+- `log` - ESP logging system
+- `newlib` - C standard library
+
+### External Libraries
+
+- **cJSON** - JSON parsing (included in ESP-IDF examples)
+- **RadioLib** - For LoRa (add when implementing real LoRa transmission)
+
+## Memory Usage
+
+| Component | Stack Size | Priority |
+|-----------|------------|----------|
+| edge_task | 8192 bytes | 5 |
+| stats_task | 4096 bytes | 1 |
+
+Total RAM usage: ~12KB + heap
+
+## Future Enhancements
+
+1. **AI Inference** - Implement actual AI model on ESP32S3
+2. **Sensor Integration** - Camera and microphone data capture
+3. **Real LoRa Transmission** - Replace PoC mode with actual RFM96W transmission
+4. **Deep Sleep** - Power saving between transmissions
+5. **Error Recovery** - Automatic retry on failed transmissions
+6. **Message Queuing** - Buffer messages if LoRa busy
+
+## License
+
+This firmware is part of a DTU Masters Thesis project in Embedded AI for Network-Constrained Devices.

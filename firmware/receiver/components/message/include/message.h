@@ -12,7 +12,6 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "config.h"
-#include "message_protocol.h"
 
 // Forward declaration for cJSON
 #ifndef CJSON_H
@@ -34,22 +33,14 @@ typedef struct {
 } results_message_t;
 
 /**
- * @brief Image message structure.
- * Encodes a raw camera frame as a JSON string using a hex representation of the bytes.
+ * @brief Raw data message structure.
+ * Matches: {"timestamp": "string", "bitstring": "string", "sizeOfBitstring": int}
  */
 typedef struct {
     const char* timestamp;
-    uint32_t width;
-    uint32_t height;
-    const char* encoding;
-    const uint8_t* data;
-    size_t data_len;
-} image_message_t;
-
-/**
- * @brief A single LoRa fragment packet received from the edge device.
- */
-typedef message_protocol_fragment_t message_fragment_t;
+    const char* bitstring;
+    int sizeOfBitstring;
+} rawdata_message_t;
 
 // ============================================================================
 // MESSAGE VALIDATION RESULT
@@ -94,6 +85,26 @@ char* message_generate_results(const results_message_t* msg);
 bool message_generate_results_to_buffer(const results_message_t* msg,
                                           char* buffer, size_t buffer_size);
 
+/**
+ * @brief Generate a rawData message JSON string.
+ * 
+ * @param msg Raw data message structure
+ * @return Pointer to allocated JSON string (caller must free with message_free)
+ */
+char* message_generate_rawdata(const rawdata_message_t* msg);
+
+/**
+ * @brief Generate a rawData message JSON string into a buffer.
+ * 
+ * Buffer-based version for embedded systems to avoid heap allocation.
+ * 
+ * @param msg Raw data message structure
+ * @param buffer Output buffer
+ * @param buffer_size Size of output buffer
+ * @return true if successful, false on error or buffer too small
+ */
+bool message_generate_rawdata_to_buffer(const rawdata_message_t* msg,
+                                          char* buffer, size_t buffer_size);
 
 /**
  * @brief Generate a test results message with auto-generated timestamp.
@@ -105,6 +116,14 @@ bool message_generate_results_to_buffer(const results_message_t* msg,
 char* message_generate_test_results(const char* name, float accuracy);
 
 /**
+ * @brief Generate a test rawData message with auto-generated timestamp.
+ * 
+ * @param bitstring The bitstring data
+ * @return Pointer to allocated JSON string (caller must free with message_free)
+ */
+char* message_generate_test_rawdata(const char* bitstring);
+
+/**
  * @brief Generate a test results message into a buffer.
  * 
  * @param name Inference name
@@ -114,6 +133,17 @@ char* message_generate_test_results(const char* name, float accuracy);
  * @return true if successful
  */
 bool message_generate_test_results_to_buffer(const char* name, float accuracy,
+                                               char* buffer, size_t buffer_size);
+
+/**
+ * @brief Generate a test rawData message into a buffer.
+ * 
+ * @param bitstring The bitstring data
+ * @param buffer Output buffer
+ * @param buffer_size Size of output buffer
+ * @return true if successful
+ */
+bool message_generate_test_rawdata_to_buffer(const char* bitstring,
                                                char* buffer, size_t buffer_size);
 
 // ============================================================================
@@ -140,12 +170,12 @@ const char* message_get_timestamp(void);
 bool message_validate_results(const char* json);
 
 /**
- * @brief Validate an image message JSON string.
- *
+ * @brief Validate a rawData message JSON string.
+ * 
  * @param json JSON string to validate
  * @return true if valid
  */
-bool message_validate_image(const char* json);
+bool message_validate_rawdata(const char* json);
 
 /**
  * @brief Validate and detect message type in a single JSON parse.
@@ -180,7 +210,16 @@ message_type_t message_get_type(const char* json);
  * @return true if valid
  */
 bool message_validate_results_structure(const cJSON* root);
-bool message_validate_image_structure(const cJSON* root);
+
+/**
+ * @brief Validate rawdata message structure (internal helper).
+ * 
+ * This is used by message_validate_and_detect to validate structure after parsing.
+ * 
+ * @param root Parsed cJSON root object
+ * @return true if valid
+ */
+bool message_validate_rawdata_structure(const cJSON* root);
 
 // ============================================================================
 // UTILITY FUNCTIONS
@@ -210,4 +249,3 @@ char* message_strdup(const char* str);
  * @return Number of characters copied (excluding null terminator)
  */
 size_t message_strlcpy(char* dst, const char* src, size_t dst_size);
-
