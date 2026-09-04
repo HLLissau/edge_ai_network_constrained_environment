@@ -1,0 +1,272 @@
+#include "lora_rfm96w.h"
+
+#include <string.h>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#define RFM96W_REG_FIFO 0x00
+#define RFM96W_REG_OP_MODE 0x01
+#define RFM96W_REG_FRF_MSB 0x06
+#define RFM96W_REG_FRF_MID 0x07
+#define RFM96W_REG_FRF_LSB 0x08
+#define RFM96W_REG_PA_CONFIG 0x09
+#define RFM96W_REG_FIFO_ADDR_PTR 0x0D
+#define RFM96W_REG_FIFO_TX_BASE_ADDR 0x0E
+#define RFM96W_REG_FIFO_RX_CURRENT_ADDR 0x10
+#define RFM96W_REG_IRQ_FLAGS 0x12
+#define RFM96W_REG_RX_NB_BYTES 0x13
+#define RFM96W_REG_RSSI_VALUE 0x1B
+#define RFM96W_REG_MODULATION_CONFIG1 0x1D
+#define RFM96W_REG_MODULATION_CONFIG2 0x1E
+#define RFM96W_REG_PREAMBLE_MSB 0x20
+#define RFM96W_REG_PREAMBLE_LSB 0x21
+#define RFM96W_REG_PAYLOAD_LENGTH 0x22
+#define RFM96W_REG_MAX_PAYLOAD_LENGTH 0x23
+#define RFM96W_REG_SYNC_WORD 0x39
+#define RFM96W_REG_DIO_MAPPING1 0x40
+#define RFM96W_REG_VERSION 0x42
+
+#define RFM96W_MODE_SLEEP 0x00
+#define RFM96W_MODE_STDBY 0x01
+#define RFM96W_MODE_TX 0x03
+#define RFM96W_MODE_RX_CONTINUOUS 0x05
+#define RFM96W_MODE_LONG_RANGE 0x80
+
+#define RFM96W_IRQ_RX_DONE 0x40
+#define RFM96W_IRQ_TX_DONE 0x08
+#define RFM96W_TX_TIMEOUT_MS 12000
+
+static uint8_t read_register(lora_rfm96w_t *radio, uint8_t reg)
+{
+    uint8_t tx_buffer[2] = {reg & 0x7F, 0};
+    uint8_t rx_buffer[2] = {0};
+    spi_transaction_t transaction = {
+        .length = 16,
+        .tx_buffer = tx_buffer,
+        .rx_buffer = rx_buffer,
+    };
+
+    return spi_device_polling_transmit(radio->spi_handle, &transaction) == ESP_OK ? rx_buffer[1] : 0;
+}
+
+static bool write_register(lora_rfm96w_t *radio, uint8_t reg, uint8_t value)
+{
+    uint8_t tx_buffer[2] = {reg | 0x80, value};
+    spi_transaction_t transaction = {
+        .length = 16,
+        .tx_buffer = tx_buffer,
+    };
+
+    return spi_device_polling_transmit(radio->spi_handle, &transaction) == ESP_OK;
+}
+
+static void set_mode(lora_rfm96w_t *radio, uint8_t mode)
+{
+    write_register(radio, RFM96W_REG_OP_MODE, mode | RFM96W_MODE_LONG_RANGE);
+    vTaskDelay(pdMS_TO_TICKS(1));
+}
+
+static void configure_radio(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
+{
+    uint32_t frequency = (uint32_t)((config->frequency_mhz * 1000000.0f) / 61.03515625f);
+    write_register(radio, RFM96W_REG_FRF_MSB, (frequency >> 16) & 0xFF);
+    write_register(radio, RFM96W_REG_FRF_MID, (frequency >> 8) & 0xFF);
+    write_register(radio, RFM96W_REG_FRF_LSB, frequency & 0xFF);
+
+    uint8_t modulation_config_2 = read_register(radio, RFM96W_REG_MODULATION_CONFIG2);
+    modulation_config_2 = (modulation_config_2 & 0x0F) | ((config->spreading_factor << 4) & 0xF0);
+    write_register(radio, RFM96W_REG_MODULATION_CONFIG2, modulation_config_2);
+    write_register(radio, 0x26, config->spreading_factor > 6 ? 0x0C : 0x04);
+
+    uint8_t bandwidth = config->bandwidth_khz <= 7.8f ? 0 : config->bandwidth_khz <= 10.4f ? 1 :
+                        config->bandwidth_khz <= 15.6f ? 2 : config->bandwidth_khz <= 20.8f ? 3 :
+                        config->bandwidth_khz <= 31.25f ? 4 : config->bandwidth_khz <= 41.7f ? 5 :
+                        config->bandwidth_khz <= 62.5f ? 6 : config->bandwidth_khz <= 125.0f ? 7 :
+                        config->bandwidth_khz <= 250.0f ? 8 : 9;
+    static const float bandwidth_table[] = {7.8f, 10.4f, 15.6f, 20.8f, 31.25f, 41.7f, 62.5f, 125.0f, 250.0f, 500.0f};
+    radio->bandwidth_khz = bandwidth_table[bandwidth];
+    radio->spreading_factor = config->spreading_factor;
+    radio->coding_rate = config->coding_rate;
+    radio->preamble_length = config->preamble_length;
+    uint8_t modulation_config_1 = read_register(radio, RFM96W_REG_MODULATION_CONFIG1);
+    modulation_config_1 = (modulation_config_1 & 0x0F) | (bandwidth << 4);
+    write_register(radio, RFM96W_REG_MODULATION_CONFIG1, modulation_config_1);
+    modulation_config_1 = (modulation_config_1 & 0xF1) | (((config->coding_rate - 4) << 1) & 0x0E);
+    write_register(radio, RFM96W_REG_MODULATION_CONFIG1, modulation_config_1);
+
+    // RFO path with MaxPower=7 gives Pout == OutputPower for 0..15 dBm;
+    // PA_BOOST gives Pout = OutputPower + 2 for 2..17 dBm.
+    int8_t power = config->tx_power;
+    uint8_t pa_config;
+    if (power > 15) {
+        pa_config = 0x80 | ((power > 17 ? 17 : power) - 2);
+    } else {
+        pa_config = 0x70 | (power < 0 ? 0 : power);
+    }
+    write_register(radio, RFM96W_REG_PA_CONFIG, pa_config);
+    write_register(radio, RFM96W_REG_SYNC_WORD, config->sync_word);
+    write_register(radio, RFM96W_REG_PREAMBLE_MSB, (config->preamble_length >> 8) & 0xFF);
+    write_register(radio, RFM96W_REG_PREAMBLE_LSB, config->preamble_length & 0xFF);
+    write_register(radio, RFM96W_REG_MAX_PAYLOAD_LENGTH, 0xFF);
+    write_register(radio, RFM96W_REG_DIO_MAPPING1, 0x00);
+}
+
+bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
+{
+    if (radio == NULL || config == NULL) {
+        return false;
+    }
+
+    memset(radio, 0, sizeof(*radio));
+    radio->spi_host = config->spi_host;
+    radio->rst_pin = config->rst_pin;
+    gpio_reset_pin(config->rst_pin);
+    gpio_set_direction(config->rst_pin, GPIO_MODE_OUTPUT);
+    gpio_set_level(config->rst_pin, 1);
+    gpio_reset_pin(config->irq_pin);
+    gpio_set_direction(config->irq_pin, GPIO_MODE_INPUT);
+
+    spi_bus_config_t bus_config = {
+        .miso_io_num = config->miso_pin,
+        .mosi_io_num = config->mosi_pin,
+        .sclk_io_num = config->sck_pin,
+        .quadwp_io_num = -1,
+        .quadhd_io_num = -1,
+        .max_transfer_sz = 256,
+    };
+    spi_device_interface_config_t device_config = {
+        .clock_speed_hz = config->clock_speed_hz,
+        .mode = 0,
+        .spics_io_num = config->cs_pin,
+        .queue_size = 1,
+    };
+    if (spi_bus_initialize(config->spi_host, &bus_config, SPI_DMA_CH_AUTO) != ESP_OK) {
+        return false;
+    }
+    radio->bus_initialized = true;
+    if (spi_bus_add_device(config->spi_host, &device_config, &radio->spi_handle) != ESP_OK) {
+        lora_rfm96w_deinit(radio);
+        return false;
+    }
+
+    gpio_set_level(config->rst_pin, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(config->rst_pin, 1);
+    vTaskDelay(pdMS_TO_TICKS(200));
+    if (config->verify_version && read_register(radio, RFM96W_REG_VERSION) != 0x12) {
+        lora_rfm96w_deinit(radio);
+        return false;
+    }
+
+    set_mode(radio, RFM96W_MODE_SLEEP);
+    configure_radio(radio, config);
+    set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
+    return true;
+}
+
+void lora_rfm96w_deinit(lora_rfm96w_t *radio)
+{
+    if (radio == NULL) {
+        return;
+    }
+    if (radio->spi_handle != NULL) {
+        spi_bus_remove_device(radio->spi_handle);
+        radio->spi_handle = NULL;
+    }
+    if (radio->bus_initialized) {
+        spi_bus_free(radio->spi_host);
+        radio->bus_initialized = false;
+    }
+}
+
+bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const uint8_t *data, size_t length)
+{
+    if (radio == NULL || radio->spi_handle == NULL || data == NULL || length == 0 || length > 255 ||
+        read_register(radio, RFM96W_REG_VERSION) != 0x12) {
+        return false;
+    }
+
+    set_mode(radio, RFM96W_MODE_STDBY);
+    write_register(radio, RFM96W_REG_IRQ_FLAGS, 0xFF);
+    write_register(radio, RFM96W_REG_FIFO_TX_BASE_ADDR, 0x00);
+    write_register(radio, RFM96W_REG_FIFO_ADDR_PTR, 0x00);
+    uint8_t tx_buffer[256] = {RFM96W_REG_FIFO | 0x80};
+    memcpy(&tx_buffer[1], data, length);
+    spi_transaction_t transaction = {.length = (length + 1) * 8, .tx_buffer = tx_buffer};
+    if (spi_device_polling_transmit(radio->spi_handle, &transaction) != ESP_OK ||
+        !write_register(radio, RFM96W_REG_PAYLOAD_LENGTH, length)) {
+        return false;
+    }
+
+    set_mode(radio, RFM96W_MODE_TX);
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(RFM96W_TX_TIMEOUT_MS);
+    while (!(read_register(radio, RFM96W_REG_IRQ_FLAGS) & RFM96W_IRQ_TX_DONE)) {
+        if (xTaskGetTickCount() >= deadline) {
+            set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
+            return false;
+        }
+        vTaskDelay(2);
+    }
+    write_register(radio, RFM96W_REG_IRQ_FLAGS, RFM96W_IRQ_TX_DONE);
+    set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
+    return true;
+}
+
+bool lora_rfm96w_packet_available(lora_rfm96w_t *radio)
+{
+    return radio != NULL && radio->spi_handle != NULL &&
+           (read_register(radio, RFM96W_REG_IRQ_FLAGS) & RFM96W_IRQ_RX_DONE) != 0;
+}
+
+// Semtech SX1276 airtime formula, explicit header, CRC off, LDRO as set in configure_radio().
+uint32_t lora_rfm96w_airtime_us(const lora_rfm96w_t *radio, size_t payload_length)
+{
+    if (radio == NULL || radio->spreading_factor == 0 || radio->bandwidth_khz <= 0.0f) {
+        return 0;
+    }
+
+    const int sf = radio->spreading_factor;
+    const int de = sf > 6 ? 1 : 0;
+    const float symbol_us = (float)(1u << sf) * 1000.0f / radio->bandwidth_khz;
+
+    int numerator = 8 * (int)payload_length - 4 * sf + 28;
+    int denominator = 4 * (sf - 2 * de);
+    int payload_symbols = 8;
+    if (numerator > 0) {
+        payload_symbols += ((numerator + denominator - 1) / denominator) * radio->coding_rate;
+    }
+
+    return (uint32_t)(((float)radio->preamble_length + 4.25f + (float)payload_symbols) * symbol_us);
+}
+
+bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length)
+{
+    if (radio == NULL || radio->spi_handle == NULL || buffer == NULL || length == NULL) {
+        return false;
+    }
+    uint8_t received_length = read_register(radio, RFM96W_REG_RX_NB_BYTES);
+    if (received_length == 0 || received_length > *length) {
+        write_register(radio, RFM96W_REG_IRQ_FLAGS, read_register(radio, RFM96W_REG_IRQ_FLAGS));
+        set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
+        return false;
+    }
+    write_register(radio, RFM96W_REG_FIFO_ADDR_PTR, read_register(radio, RFM96W_REG_FIFO_RX_CURRENT_ADDR));
+    uint8_t tx_buffer[1] = {RFM96W_REG_FIFO};
+    uint8_t rx_buffer[256] = {0};
+    spi_transaction_t transaction = {
+        .length = (received_length + 1) * 8,
+        .tx_buffer = tx_buffer,
+        .rx_buffer = rx_buffer,
+    };
+    if (spi_device_polling_transmit(radio->spi_handle, &transaction) != ESP_OK) {
+        write_register(radio, RFM96W_REG_IRQ_FLAGS, read_register(radio, RFM96W_REG_IRQ_FLAGS));
+        set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
+        return false;
+    }
+    memcpy(buffer, &rx_buffer[1], received_length);
+    *length = received_length;
+    write_register(radio, RFM96W_REG_IRQ_FLAGS, read_register(radio, RFM96W_REG_IRQ_FLAGS));
+    set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
+    return true;
+}

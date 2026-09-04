@@ -5,37 +5,34 @@
  * DTU Masters Thesis Project: Embedded AI Edge Device with LoRa Communication
  * 
  * This firmware runs on the ESP32S3 receiver device.
- * It receives JSON messages from the edge device via LoRa (RFM96W 433MHz)
+ * It receives binary messages from the edge device via LoRa (RFM96W 433MHz)
  * and forwards them to the laptop via UART-over-USB.
  * 
  * PoC Mode: When TEST_MODE is enabled, this firmware generates test messages
  * instead of receiving from LoRa, allowing pipeline validation.
  * 
  * Message Types:
- * - results: {"timestamp": "ISO8601", "result": {"Name": "string", "accuracy": float}}
- * - rawData: {"timestamp": "ISO8601", "bitstring": "string", "sizeOfBitstring": int}
+ * - result: inference label and confidence
+ * - raw image: binary image fragments
  */
 
-#include <stdio.h>
 #include <stdbool.h>
-#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "freertos/semphr.h"
-#include "freertos/queue.h"
 #include "esp_system.h"
 #include "esp_chip_info.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "driver/gpio.h"
-#include "driver/uart.h"
 
 // Include our modules
 #include "config.h"
-#include "uart_handler.h"
+#include "usb_cdc_handler.h"
 #include "lora_handler.h"
-#include "message.h"
+#include "message_protocol.h"
 #include "statistics.h"
 
 // ============================================================================
@@ -48,15 +45,42 @@ static const char* TAG = TAG_MAIN;
 // GLOBAL VARIABLES
 // ============================================================================
 
-// Message buffer
-static char message_buffer[MAX_MESSAGE_SIZE + 1]; // +1 for null terminator
+static uint8_t message_buffer[MESSAGE_MAX_PACKET_SIZE];
 
-// Message queue for decoupling receiver and forwarder tasks
-static QueueHandle_t g_message_queue = NULL;
+typedef struct {
+    uint8_t *data;
+    uint16_t message_id;
+    uint16_t fragment_count;
+    uint16_t next_fragment_index;
+    size_t length;
+} image_transfer_t;
+
+static image_transfer_t g_image_transfer = {0};
 
 // Statistics are now handled by the statistics module
 // Legacy variables kept for backward compatibility if needed
 static uint32_t g_last_activity_time = 0;
+static lora_handler_t g_lora = {0};
+
+static const lora_rfm96w_config_t g_lora_config = {
+    .spi_host = LORA_SPI_HOST,
+    .sck_pin = LORA_SCK_PIN,
+    .miso_pin = LORA_MISO_PIN,
+    .mosi_pin = LORA_MOSI_PIN,
+    .cs_pin = LORA_CS_PIN,
+    .rst_pin = LORA_RST_PIN,
+    .irq_pin = LORA_IRQ_PIN,
+    .clock_speed_hz = LORA_SPI_CLOCK_SPEED,
+    .frequency_mhz = LORA_FREQUENCY,
+    .bandwidth_khz = LORA_BANDWIDTH,
+    .spreading_factor = LORA_SPREADING_FACTOR,
+    .coding_rate = LORA_CODING_RATE,
+    .tx_power = LORA_TX_POWER,
+    .sync_word = LORA_SYNC_WORD,
+    .preamble_length = LORA_PREAMBLE_LENGTH,
+    .duty_cycle_percent = LORA_DUTY_CYCLE_PERCENT,
+    .verify_version = false,
+};
 
 // ============================================================================
 // LED FEEDBACK
@@ -96,48 +120,148 @@ static void led_blink(int count, int duration_ms) {}
 // ============================================================================
 
 /**
- * @brief Forward a message from LoRa to UART.
- * 
- * Uses single-parse validation with message_validate_and_detect() for efficiency.
- * Updates statistics module automatically.
- * 
- * @param message The message to forward
+ * @brief Forward one validated binary LoRa packet to UART.
+ *
+ * @param packet The complete LoRa packet
+ * @param packet_length Number of bytes in packet
  * @return true if successful
  */
-static bool forward_message(const char* message) {
-    if (!message || strlen(message) == 0) {
-        ESP_LOGW(TAG, "Empty message");
+static void reset_image_transfer(void)
+{
+    free(g_image_transfer.data);
+    memset(&g_image_transfer, 0, sizeof(g_image_transfer));
+}
+
+static bool send_fragment_ack(const message_packet_t *message)
+{
+    uint8_t ack_packet[MESSAGE_HEADER_SIZE];
+    size_t ack_length = 0;
+    return message_encode_ack(ack_packet, sizeof(ack_packet), message->message_id, message->fragment_index,
+                              message->fragment_count, &ack_length) &&
+           lora_transmit(&g_lora, ack_packet, ack_length) == (int)ack_length;
+}
+
+static bool forward_result_packet(const uint8_t *packet, size_t packet_length, const message_packet_t *message)
+{
+    if (!usb_cdc_send_bytes(packet, packet_length)) {
         statistics_message_failed();
+        statistics_uart_failure();
+        ESP_LOGE(TAG, "Failed to forward inference result");
         return false;
     }
-    
-    // Validate and detect message type in a single JSON parse
-    message_validation_result_t validation = message_validate_and_detect(message);
-    
-    if (!validation.is_json_valid) {
-        ESP_LOGW(TAG, "Invalid JSON, forwarding anyway");
-        statistics_json_parse_error();
-    } else if (!validation.is_valid) {
-        ESP_LOGW(TAG, "Invalid message structure, forwarding anyway");
-        statistics_validation_error();
+
+    statistics_message_forwarded();
+    statistics_uart_success();
+    g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+    ESP_LOGI(TAG, "Forwarded inference result %u (%u bytes)", message->message_id,
+             message->payload_length);
+    led_blink(1, 50);
+    return true;
+}
+
+static bool receive_image_fragment(const message_packet_t *message)
+{
+    if (message->fragment_index == 0 &&
+        (g_image_transfer.data == NULL || message->message_id != g_image_transfer.message_id)) {
+        reset_image_transfer();
+        if (message->fragment_count != MESSAGE_RAW_IMAGE_FRAGMENT_COUNT) {
+            ESP_LOGW(TAG, "Rejected raw image %u with unexpected fragment count %u", message->message_id,
+                     message->fragment_count);
+            statistics_message_failed();
+            statistics_validation_error();
+            return false;
+        }
+
+        g_image_transfer.data = malloc(MESSAGE_RAW_IMAGE_SIZE);
+        if (g_image_transfer.data == NULL) {
+            ESP_LOGE(TAG, "Failed to allocate %u-byte image buffer", MESSAGE_RAW_IMAGE_SIZE);
+            statistics_message_failed();
+            return false;
+        }
+        g_image_transfer.message_id = message->message_id;
+        g_image_transfer.fragment_count = message->fragment_count;
+        ESP_LOGI(TAG, "Receiving raw image %u in %u fragments", message->message_id,
+                 message->fragment_count);
     }
-    
-    // Send message to UART with newline
-    bool success = uart_send_ln(&g_uart_laptop, message);
-    
-    if (success) {
+
+    if (g_image_transfer.data != NULL && message->message_id == g_image_transfer.message_id &&
+        message->fragment_count == g_image_transfer.fragment_count && message->fragment_index + 1 ==
+        g_image_transfer.next_fragment_index) {
+        if (!send_fragment_ack(message)) {
+            ESP_LOGW(TAG, "Failed to acknowledge duplicate image fragment %u/%u", message->fragment_index + 1,
+                     message->fragment_count);
+        }
+        return true;
+    }
+
+    if (g_image_transfer.data == NULL || message->message_id != g_image_transfer.message_id ||
+        message->fragment_count != g_image_transfer.fragment_count ||
+        message->fragment_index != g_image_transfer.next_fragment_index ||
+        g_image_transfer.length + message->payload_length > MESSAGE_RAW_IMAGE_SIZE) {
+        ESP_LOGW(TAG, "Rejected out-of-sequence raw image fragment %u/%u", message->fragment_index + 1,
+                 message->fragment_count);
+        statistics_message_failed();
+        statistics_validation_error();
+        reset_image_transfer();
+        return false;
+    }
+
+    memcpy(g_image_transfer.data + g_image_transfer.length, message->payload, message->payload_length);
+    g_image_transfer.length += message->payload_length;
+    g_image_transfer.next_fragment_index++;
+
+    if (!send_fragment_ack(message)) {
+        ESP_LOGW(TAG, "Failed to acknowledge image %u fragment %u/%u", message->message_id,
+                 message->fragment_index + 1, message->fragment_count);
+    }
+
+    if (message->fragment_index == 0 || (message->fragment_index + 1) % 25 == 0 ||
+        message->fragment_index + 1 == message->fragment_count) {
+        ESP_LOGI(TAG, "Received image %u fragment %u/%u (%u bytes)", message->message_id,
+                 message->fragment_index + 1, message->fragment_count, message->payload_length);
+    }
+
+    if (g_image_transfer.next_fragment_index != g_image_transfer.fragment_count) {
+        return true;
+    }
+
+    uint8_t uart_header[MESSAGE_UART_IMAGE_HEADER_SIZE];
+    bool forwarded = g_image_transfer.length == MESSAGE_RAW_IMAGE_SIZE &&
+                     message_encode_uart_image_header(uart_header, g_image_transfer.message_id,
+                                                      g_image_transfer.length) &&
+                     usb_cdc_send_bytes(uart_header, sizeof(uart_header)) &&
+                     usb_cdc_send_bytes(g_image_transfer.data, g_image_transfer.length);
+    if (forwarded) {
+        usb_cdc_flush();
         statistics_message_forwarded();
         statistics_uart_success();
-        g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000); // ms
-        ESP_LOGI(TAG, "Forwarded message: %s", message);
+        g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+        ESP_LOGI(TAG, "Forwarded raw image %u (%u bytes) over UART", g_image_transfer.message_id,
+                 g_image_transfer.length);
         led_blink(1, 50);
-        return true;
     } else {
         statistics_message_failed();
         statistics_uart_failure();
-        ESP_LOGE(TAG, "Failed to forward message");
+        ESP_LOGE(TAG, "Failed to forward raw image %u over UART", g_image_transfer.message_id);
+    }
+    reset_image_transfer();
+    return forwarded;
+}
+
+static bool forward_packet(const uint8_t* packet, size_t packet_length) {
+    message_packet_t message;
+    if (!message_decode(packet, packet_length, &message)) {
+        ESP_LOGW(TAG, "Invalid LoRa packet");
+        statistics_message_failed();
+        statistics_validation_error();
         return false;
     }
+
+    if (message.type == MESSAGE_TYPE_RESULT) {
+        return forward_result_packet(packet, packet_length, &message);
+    }
+
+    return receive_image_fragment(&message);
 }
 
 // ============================================================================
@@ -160,8 +284,7 @@ static void print_statistics(void) {
 /**
  * @brief Main receiver task.
  * 
- * Receives messages from LoRa (or generates test messages in PoC mode)
- * and sends them to the forwarder task via message queue.
+ * Receives binary messages from LoRa and forwards them to UART.
  * 
  * @param pvParameters Task parameters (unused)
  */
@@ -173,30 +296,11 @@ static void receiver_task(void* pvParameters) {
     while (1) {
         // Check if LoRa has a message
         if (lora_available(&g_lora)) {
-            int received_len = lora_receive(&g_lora, message_buffer, MAX_MESSAGE_SIZE);
+            int received_len = lora_receive(&g_lora, message_buffer, sizeof(message_buffer));
             
             if (received_len > 0) {
-                message_buffer[received_len] = '\0';
-                
-                // Update statistics
                 statistics_lora_success();
-                
-                // Try to send to queue if available, otherwise forward directly
-                if (g_message_queue) {
-                    char* msg_copy = message_strdup(message_buffer);
-                    if (msg_copy) {
-                        if (xQueueSend(g_message_queue, &msg_copy, pdMS_TO_TICKS(100)) != pdTRUE) {
-                            // Queue full, forward directly
-                            forward_message(msg_copy);
-                        }
-                    } else {
-                        // Allocation failed, forward directly
-                        forward_message(message_buffer);
-                    }
-                } else {
-                    // No queue, forward directly
-                    forward_message(message_buffer);
-                }
+                forward_packet(message_buffer, (size_t)received_len);
             } else {
                 statistics_lora_failure();
             }
@@ -208,69 +312,27 @@ static void receiver_task(void* pvParameters) {
 }
 
 // ============================================================================
-// FORWARDER TASK
-// ============================================================================
-
-/**
- * @brief Forwarder task.
- * 
- * Receives messages from the queue and forwards them to UART.
- * This decouples receiving from forwarding for better modularity.
- * 
- * @param pvParameters Task parameters (unused)
- */
-static void forwarder_task(void* pvParameters) {
-    (void)pvParameters;
-    
-    ESP_LOGI(TAG, "Forwarder task started");
-    
-    while (1) {
-        if (g_message_queue) {
-            char* message = NULL;
-            
-            // Wait for message from queue
-            if (xQueueReceive(g_message_queue, &message, portMAX_DELAY) == pdTRUE) {
-                forward_message(message);
-                message_free(message);
-            }
-        } else {
-            // No queue available, sleep to avoid CPU usage
-            vTaskDelay(pdMS_TO_TICKS(100));
-        }
-    }
-}
-
-// ============================================================================
 // STATISTICS TASK
 // ============================================================================
 
-/**
- * @brief Statistics reporting task.
- * 
- * Periodically prints statistics and performs heartbeat LED blink.
- * 
- * @param pvParameters Task parameters (unused)
- */
 static void stats_task(void* pvParameters) {
     (void)pvParameters;
-    
+
     ESP_LOGI(TAG, "Statistics task started");
-    
+
     TickType_t last_stats_time = xTaskGetTickCount();
     TickType_t last_heartbeat_time = xTaskGetTickCount();
-    
+
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(100));
-        
+
         TickType_t current_time = xTaskGetTickCount();
-        
-        // Print statistics every STATISTICS_INTERVAL_SEC seconds
+
         if (pdTICKS_TO_MS(current_time - last_stats_time) >= (STATISTICS_INTERVAL_SEC * 1000)) {
             print_statistics();
             last_stats_time = current_time;
         }
-        
-        // Heartbeat LED every 5 seconds (if no activity)
+
         uint32_t current_time_ms = (uint32_t)(esp_timer_get_time() / 1000);
         if (current_time_ms - g_last_activity_time >= 5000 &&
             pdTICKS_TO_MS(current_time - last_heartbeat_time) >= 5000) {
@@ -315,10 +377,11 @@ void app_main(void) {
     // Initialize statistics module
     statistics_init();
     
-    // Initialize UART (Receiver -> Laptop)
-    // For ESP32S3, we use USB CDC which is on UART0
-    if (!uart_init(&g_uart_laptop, UART_NUM, UART_TXD, UART_RXD, SERIAL_BAUD_RATE)) {
-        ESP_LOGE(TAG, "Failed to initialize UART");
+    // Initialize USB CDC (Receiver -> Laptop): interface 0 = console, interface 1 = binary protocol data.
+    // Replaces the previous UART0 link, whose GPIO43/44 pins are not wired to this
+    // board's native USB port, so application writes never reached the laptop.
+    if (!usb_cdc_init()) {
+        ESP_LOGE(TAG, "Failed to initialize USB CDC");
         while (1) {
             led_blink(3, 200);
             vTaskDelay(pdMS_TO_TICKS(1000));
@@ -326,19 +389,12 @@ void app_main(void) {
     }
     
     // Initialize LoRa handler
-    if (!lora_init(&g_lora)) {
+    if (!lora_init(&g_lora, &g_lora_config)) {
         ESP_LOGE(TAG, "Failed to initialize LoRa handler");
         // Not fatal in PoC mode
     }
     
     // Create message queue for decoupling receiver and forwarder
-    g_message_queue = xQueueCreate(MESSAGE_QUEUE_LENGTH, MESSAGE_QUEUE_ITEM_SIZE);
-    if (g_message_queue == NULL) {
-        ESP_LOGE(TAG, "Failed to create message queue");
-        // Continue without queue - will use direct forwarding
-    } else {
-        ESP_LOGI(TAG, "Message queue created");
-    }
     
     ESP_LOGI(TAG, "All subsystems initialized");
     ESP_LOGI(TAG, "Waiting for messages...");
@@ -363,15 +419,6 @@ void app_main(void) {
     );
     
     // Forwarder task (medium priority)
-    xTaskCreatePinnedToCore(
-        forwarder_task,       // Task function
-        "forwarder_task",     // Name
-        4096,                  // Stack size (bytes)
-        NULL,                  // Parameters
-        3,                     // Priority
-        NULL,                  // Task handle
-        0                     // Core 0 (PRO CPU)
-    );
     
     // Statistics task (low priority)
     xTaskCreatePinnedToCore(

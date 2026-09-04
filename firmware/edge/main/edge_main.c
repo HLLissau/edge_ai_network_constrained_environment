@@ -6,30 +6,33 @@
  * 
  * This firmware runs on the ESP32S3 Sense edge device.
  * It generates/senses data, performs AI inference (future), and transmits
- * JSON messages via LoRa (RFM96W 433MHz) to the receiver.
+ * binary result and raw-image packets via LoRa (RFM96W 433MHz) to the receiver.
  * 
  * PoC Mode: Generates test messages for pipeline validation.
  * 
  * Message Types:
- * - results: {"timestamp": "ISO8601", "result": {"Name": "string", "accuracy": float}}
- * - rawData: {"timestamp": "ISO8601", "bitstring": "string", "sizeOfBitstring": int}
+ * - result: inference label and confidence
+ * - raw image: binary image fragments
  */
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <inttypes.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_system.h"
 #include "esp_chip_info.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "driver/gpio.h"
 
 // Include our modules
 #include "config.h"
+#include "camera.h"
 #include "lora_handler.h"
-#include "message.h"
+#include "message_protocol.h"
 #include "inference_wrapper.h"
 
 // ============================================================================
@@ -46,6 +49,29 @@ static const char* TAG = TAG_MAIN;
 static uint32_t g_messages_sent = 0;
 static uint32_t g_messages_failed = 0;
 static uint32_t g_last_activity_time = 0;
+static uint16_t g_message_id = 0;
+static lora_handler_t g_lora = {0};
+static uint8_t *g_frame_buffer = NULL;
+
+static const lora_rfm96w_config_t g_lora_config = {
+    .spi_host = LORA_SPI_HOST,
+    .sck_pin = LORA_SCK_PIN,
+    .miso_pin = LORA_MISO_PIN,
+    .mosi_pin = LORA_MOSI_PIN,
+    .cs_pin = LORA_CS_PIN,
+    .rst_pin = LORA_RST_PIN,
+    .irq_pin = LORA_IRQ_PIN,
+    .clock_speed_hz = 1000000,
+    .frequency_mhz = LORA_FREQUENCY,
+    .bandwidth_khz = LORA_BANDWIDTH,
+    .spreading_factor = LORA_SPREADING_FACTOR,
+    .coding_rate = LORA_CODING_RATE,
+    .tx_power = LORA_TX_POWER,
+    .sync_word = LORA_SYNC_WORD,
+    .preamble_length = LORA_PREAMBLE_LENGTH,
+    .duty_cycle_percent = LORA_DUTY_CYCLE_PERCENT,
+    .verify_version = true,
+};
 
 // ============================================================================
 // LED FEEDBACK
@@ -109,6 +135,102 @@ static void print_statistics(void) {
 // MAIN TASK
 // ============================================================================
 
+static uint16_t accuracy_to_per_mille(float accuracy) {
+    if (accuracy <= 0.0f) {
+        return 0;
+    }
+    if (accuracy >= 1.0f) {
+        return 1000;
+    }
+    return (uint16_t)(accuracy * 1000.0f + 0.5f);
+}
+
+static bool send_packet(const uint8_t *packet, size_t packet_length)
+{
+    uint32_t duty_cycle_wait_ms = lora_duty_cycle_wait_ms(&g_lora);
+    if (duty_cycle_wait_ms > 0) {
+        ESP_LOGD(TAG, "Duty cycle: waiting %" PRIu32 " ms before TX", duty_cycle_wait_ms);
+        vTaskDelay(pdMS_TO_TICKS(duty_cycle_wait_ms));
+    }
+
+    if (lora_transmit(&g_lora, packet, packet_length) != (int)packet_length) {
+        g_messages_failed++;
+        return false;
+    }
+
+    g_messages_sent++;
+    g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+    return true;
+}
+
+static bool wait_for_fragment_ack(uint16_t image_id, uint16_t fragment_index, uint16_t fragment_count)
+{
+    uint8_t received_packet[MESSAGE_MAX_PACKET_SIZE];
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
+
+    while (xTaskGetTickCount() < deadline) {
+        if (lora_available(&g_lora)) {
+            int received_length = lora_receive(&g_lora, received_packet, sizeof(received_packet));
+            message_packet_t message;
+            if (received_length > 0 && message_decode(received_packet, (size_t)received_length, &message) &&
+                message.type == MESSAGE_TYPE_ACK && message.message_id == image_id &&
+                message.fragment_index == fragment_index && message.fragment_count == fragment_count) {
+                return true;
+            }
+        }
+        vTaskDelay(2);
+    }
+
+    return false;
+}
+
+static bool send_raw_image(const uint8_t *image_data, size_t image_size)
+{
+    const uint16_t fragment_count = (uint16_t)((image_size + MESSAGE_MAX_PAYLOAD_SIZE - 1) /
+                                               MESSAGE_MAX_PAYLOAD_SIZE);
+    const uint16_t image_id = ++g_message_id;
+
+    ESP_LOGI(TAG, "Sending raw image %u in %u fragments", image_id, fragment_count);
+    for (uint16_t fragment_index = 0; fragment_index < fragment_count; ++fragment_index) {
+        const size_t offset = fragment_index * MESSAGE_MAX_PAYLOAD_SIZE;
+        const size_t remaining = image_size - offset;
+        const size_t payload_length = remaining < MESSAGE_MAX_PAYLOAD_SIZE ? remaining : MESSAGE_MAX_PAYLOAD_SIZE;
+        uint8_t packet[MESSAGE_MAX_PACKET_SIZE];
+        size_t packet_length = 0;
+
+        if (fragment_index == 0 || (fragment_index + 1) % 25 == 0 || fragment_index + 1 == fragment_count) {
+            ESP_LOGI(TAG, "Sending image %u fragment %u/%u (%u bytes)", image_id, fragment_index + 1,
+                     fragment_count, payload_length);
+        }
+        if (!message_encode_raw_image_fragment(packet, sizeof(packet), image_id, fragment_index,
+                                               fragment_count, image_data + offset, payload_length,
+                                               &packet_length)) {
+            ESP_LOGE(TAG, "Failed to encode image %u fragment %u/%u", image_id, fragment_index + 1,
+                     fragment_count);
+            return false;
+        }
+
+        bool acknowledged = false;
+        for (uint8_t attempt = 0; attempt < MAX_RETRY_ATTEMPTS; ++attempt) {
+            if (send_packet(packet, packet_length) &&
+                wait_for_fragment_ack(image_id, fragment_index, fragment_count)) {
+                acknowledged = true;
+                break;
+            }
+            ESP_LOGW(TAG, "Retrying image %u fragment %u/%u (%u/%u)", image_id, fragment_index + 1,
+                     fragment_count, attempt + 1, MAX_RETRY_ATTEMPTS);
+        }
+        if (!acknowledged) {
+            ESP_LOGE(TAG, "Failed to deliver image %u fragment %u/%u", image_id, fragment_index + 1,
+                     fragment_count);
+            return false;
+        }
+    }
+
+    ESP_LOGI(TAG, "Sent raw image %u in %u fragments", image_id, fragment_count);
+    return true;
+}
+
 /**
  * @brief Main edge device task.
  * 
@@ -119,65 +241,58 @@ static void print_statistics(void) {
  */
 static void edge_task(void* pvParameters) {
     (void)pvParameters;
-    
+
     ESP_LOGI(TAG, "Edge device task started");
-    
-    // Initialize inference wrapper
+
+    if (!camera_init()) {
+        ESP_LOGE(TAG, "Failed to initialize camera");
+        return;
+    }
     if (!inference_wrapper_init()) {
         ESP_LOGE(TAG, "Failed to initialize inference wrapper");
-        // Continue without inference - will use fallback
+        return;
     }
-    
+
+    g_frame_buffer = heap_caps_malloc(CAMERA_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (g_frame_buffer == NULL) {
+        ESP_LOGE(TAG, "Failed to allocate camera frame buffer");
+        return;
+    }
+
     while (1) {
-        // Run AI inference
-        inference_result_t inference_result = {0};
-        bool inference_success = inference_wrapper_run(&inference_result);
-        
-        char* json = NULL;
-        
-        if (inference_success && inference_result.class_name != NULL) {
-            // Create a results message from inference output
-            results_message_t msg = {
-                .timestamp = message_get_timestamp(),
-                .name = inference_result.class_name,
-                .accuracy = inference_result.accuracy
-            };
-            json = message_generate_results(&msg);
-        } else {
-            // Fallback: generate a test message if inference failed
-            ESP_LOGW(TAG, "Inference failed, using fallback message");
-            results_message_t msg = {
-                .timestamp = message_get_timestamp(),
-                .name = "InferenceError",
-                .accuracy = 0.0f
-            };
-            json = message_generate_results(&msg);
-        }
-        
-        if (json) {
-            size_t json_len = strlen(json);
-            ESP_LOGI(TAG, "Sending inference result over LoRa: %s", json);
-            if (json_len <= LORA_MAX_PAYLOAD_SIZE) {
-                if (lora_transmit(&g_lora, json) == (int)json_len) {
-                    g_messages_sent++;
-                    g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
-                    led_blink(1, 50);
-                } else {
-                    g_messages_failed++;
-                    ESP_LOGE(TAG, "LoRa transmit failed - check lora_handler logs for details");
-                }
-            } else {
-                g_messages_failed++;
-                ESP_LOGE(TAG, "Message too large: %u bytes (maximum %u)",
-                         json_len, LORA_MAX_PAYLOAD_SIZE);
-            }
-            message_free(json);
-        } else {
+        if (!camera_capture_frame(g_frame_buffer)) {
+            ESP_LOGE(TAG, "Failed to capture camera frame");
             g_messages_failed++;
-            ESP_LOGE(TAG, "Failed to generate message");
+            vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
+            continue;
+        }
+
+        inference_result_t inference_result = {0};
+        bool inference_success = inference_wrapper_run(g_frame_buffer, &inference_result);
+        const char *label = inference_success && inference_result.class_name != NULL ?
+                            inference_result.class_name : "InferenceError";
+        float accuracy = inference_success ? inference_result.accuracy : 0.0f;
+        uint8_t result_packet[MESSAGE_MAX_PACKET_SIZE];
+        size_t packet_length = 0;
+        if (!message_encode_result(result_packet, sizeof(result_packet), ++g_message_id, label,
+                                   accuracy_to_per_mille(accuracy), &packet_length)) {
+            ESP_LOGE(TAG, "Failed to encode result packet");
+            g_messages_failed++;
+            vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
+            continue;
+        }
+        const uint8_t *packet = result_packet;
+        ESP_LOGI(TAG, "Sending inference result");
+        if (send_packet(packet, packet_length)) {
+            led_blink(1, 50);
+        } else {
+            ESP_LOGE(TAG, "LoRa transmit failed");
+        }
+
+        if (!send_raw_image(g_frame_buffer, CAMERA_FRAME_SIZE)) {
+            ESP_LOGE(TAG, "Raw image transmission failed");
         }
         
-        // Delay between messages (configurable via TEST_MESSAGE_INTERVAL_MS in config.h)
         vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
     }
 }
@@ -209,7 +324,6 @@ static void stats_task(void* pvParameters) {
         // Print statistics every 10 seconds
         if (pdTICKS_TO_MS(current_time - last_stats_time) >= 10000) {
             print_statistics();
-            lora_print_stats(&g_lora);
             last_stats_time = current_time;
         }
         
@@ -254,7 +368,7 @@ void app_main(void) {
     led_init();
     
     // Initialize LoRa handler
-    if (!lora_init(&g_lora)) {
+    if (!lora_init(&g_lora, &g_lora_config)) {
         ESP_LOGE(TAG, "Failed to initialize LoRa handler");
         while (1) {
             led_blink(3, 200);

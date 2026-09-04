@@ -133,30 +133,33 @@ void uart_deinit(uart_handler_t* handler) {
     _uart_log(DEBUG_LEVEL_INFO, "Deinitialized UART%u", handler->uart_num);
 }
 
+bool uart_send_bytes(uart_handler_t* handler, const uint8_t* data, size_t length) {
+    if (!handler || !handler->initialized || !data || length == 0) {
+        if (handler) {
+            handler->send_errors++;
+        }
+        _uart_log(DEBUG_LEVEL_ERROR, "Invalid handler or data");
+        return false;
+    }
+
+    size_t bytes_sent = 0;
+    while (bytes_sent < length) {
+        int bytes_written = uart_write_bytes(handler->uart_num, data + bytes_sent, length - bytes_sent);
+        if (bytes_written <= 0) {
+            handler->send_errors++;
+            _uart_log(DEBUG_LEVEL_ERROR, "Failed to write to UART");
+            return false;
+        }
+        bytes_sent += (size_t)bytes_written;
+    }
+
+    handler->messages_sent++;
+    _uart_log(DEBUG_LEVEL_VERBOSE, "Sent %u bytes", bytes_sent);
+    return true;
+}
+
 bool uart_send(uart_handler_t* handler, const char* message) {
-    if (!handler || !handler->initialized || !message) {
-        handler->send_errors++;
-        _uart_log(DEBUG_LEVEL_ERROR, "Invalid handler or message");
-        return false;
-    }
-    
-    size_t length = strlen(message);
-    int bytes_written = uart_write_bytes(handler->uart_num, message, length);
-    
-    if (bytes_written == length) {
-        handler->messages_sent++;
-        _uart_log(DEBUG_LEVEL_VERBOSE, "Sent %d bytes", bytes_written);
-        return true;
-    } else if (bytes_written > 0) {
-        // Partial write - this can happen with flow control
-        handler->messages_sent++;
-        _uart_log(DEBUG_LEVEL_WARNING, "Partial write: %d/%d bytes", bytes_written, length);
-        return true;
-    } else {
-        handler->send_errors++;
-        _uart_log(DEBUG_LEVEL_ERROR, "Failed to write to UART");
-        return false;
-    }
+    return message != NULL && uart_send_bytes(handler, (const uint8_t*)message, strlen(message));
 }
 
 bool uart_send_ln(uart_handler_t* handler, const char* message) {

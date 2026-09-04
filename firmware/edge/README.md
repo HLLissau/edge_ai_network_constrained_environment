@@ -112,12 +112,12 @@ idf.py menuconfig
 
 | Parameter | Value |
 |-----------|-------|
-| Frequency | 433.0 MHz |
+| Frequency | 434.0 MHz |
 | Bandwidth | 125.0 kHz |
 | Spreading Factor | 12 |
 | Coding Rate | 8 |
 | Sync Word | 0x12 |
-| TX Power | 20 dBm |
+| TX Power | 10 dBm (EU/DK 433 MHz SRD limit: 10 mW e.r.p., <=10% duty cycle) |
 | Preamble Length | 8 |
 
 ## Build & Flash

@@ -53,6 +53,8 @@ bool uart_init(uart_handler_t* handler, uart_port_t uart_num,
  */
 void uart_deinit(uart_handler_t* handler);
 
+bool uart_send_bytes(uart_handler_t* handler, const uint8_t* data, size_t length);
+
 /**
  * @brief Send a message over UART.
  * 

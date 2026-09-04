@@ -70,6 +70,9 @@ build/
 *.map
 *.sym
 
+# ESP-IDF component manager (fetched automatically from idf_component.yml)
+managed_components/
+
 # PlatformIO
 .pio/
 .pioenvs/

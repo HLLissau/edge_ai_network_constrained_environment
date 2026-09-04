@@ -118,16 +118,20 @@
 #define LORA_IRQ_PIN         GPIO_NUM_10
 
 // ============================================================================
-// LoRa PARAMETERS
+// LoRa PARAMETERS (EU/DK 433 MHz SRD band)
 // ============================================================================
+// ERC REC 70-03 / EU 2017/1483: 433.050-434.790 MHz, max 10 mW e.r.p.,
+// duty cycle <= 10%. Modulation bandwidth must stay <= 250 kHz, otherwise the
+// limit drops to 1 mW e.r.p.
 
-#define LORA_FREQUENCY       433.0f
-#define LORA_SPREADING_FACTOR 12
+#define LORA_FREQUENCY       434.0f
+#define LORA_SPREADING_FACTOR 7
 #define LORA_BANDWIDTH       125.0f
 #define LORA_CODING_RATE     5
-#define LORA_TX_POWER        20
+#define LORA_TX_POWER        10      // dBm conducted; subtract antenna gain to stay <= 10 mW e.r.p.
 #define LORA_SYNC_WORD       0x12
 #define LORA_PREAMBLE_LENGTH 8
+#define LORA_DUTY_CYCLE_PERCENT 10
 
 // ============================================================================
 // SPI CONFIGURATION
@@ -135,16 +139,6 @@
 
 #define LORA_SPI_HOST        SPI2_HOST
 #define LORA_SPI_CLOCK_SPEED SPI_MASTER_FREQ_10M
-
-// ============================================================================
-// MESSAGE TYPE IDENTIFIERS
-// ============================================================================
-
-typedef enum {
-    MSG_TYPE_UNKNOWN = 0,
-    MSG_TYPE_RESULTS = 1,
-    MSG_TYPE_RAWDATA = 2
-} message_type_t;
 
 // ============================================================================
 // ERROR CODES

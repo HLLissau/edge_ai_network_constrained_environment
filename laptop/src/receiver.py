@@ -1,14 +1,22 @@
 """
 UART Receiver Module
 
-Receives JSON messages from ESP32S3 receiver via UART-over-USB,
-validates them, and forwards to processing and storage.
+Receives binary records from the ESP32S3 LoRa receiver over UART-over-USB,
+validates them against the protocol defined in AGENTS.md, and forwards
+them to processing and storage.
+
+The stream is binary (not JSON, not line-delimited). Two record types are
+supported, identified by a 2-byte magic:
+  - b"LR": inference result record (forwarded immediately per LoRa packet)
+  - b"LU": complete raw image record (emitted once fully reassembled)
+All multi-byte integer fields are unsigned big-endian.
 """
 
 import sys
 import os
+import re
+import struct
 import serial
-import json
 import logging
 from typing import Dict, Any, Optional
 
@@ -19,203 +27,268 @@ if __name__ == "__main__" and __package__ is None:
 
 from . import processor, storage
 
-# Configure logging
 logger = logging.getLogger(__name__)
 
-# Message schemas for validation
-RESULTS_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "timestamp": {"type": "string"},
-        "result": {
-            "type": "object",
-            "properties": {
-                "Name": {"type": "string"},
-                "accuracy": {"type": "number"}
-            },
-            "required": ["Name", "accuracy"]
-        }
-    },
-    "required": ["timestamp", "result"]
-}
+# Protocol constants (see AGENTS.md)
+MAGIC_RESULT = b"LR"
+MAGIC_IMAGE = b"LU"
+PROTOCOL_VERSION = 1
+TYPE_RESULT = 1
+TYPE_IMAGE = 2
 
-RAWDATA_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "timestamp": {"type": "string"},
-        "bitstring": {"type": "string"},
-        "sizeOfBitstring": {"type": "integer", "maximum": 1024}
-    },
-    "required": ["timestamp", "bitstring", "sizeOfBitstring"]
-}
+# Bytes remaining in each header after the 2-byte magic
+RESULT_HEADER_REST_SIZE = 9   # version, type, msg id, frag idx, frag count, payload len
+IMAGE_HEADER_REST_SIZE = 14   # version, type, msg id, width, height, pixel fmt, reserved, body len
+
+EXPECTED_IMAGE_WIDTH = 320
+EXPECTED_IMAGE_HEIGHT = 240
+EXPECTED_PIXEL_FORMAT = 1
+EXPECTED_IMAGE_BODY_LENGTH = EXPECTED_IMAGE_WIDTH * EXPECTED_IMAGE_HEIGHT * 2
+
+MAX_CONFIDENCE = 1000
+
+# At 115200 baud a full image record takes ~13.3s; keep timeout comfortably above that.
+DEFAULT_READ_TIMEOUT = 20.0
+
+# Flush buffered non-protocol bytes as a log line at this size even without a newline.
+NOISE_LINE_MAX_LENGTH = 500
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
 class UARTReceiver:
-    """Handles UART communication with ESP32S3 receiver."""
-    
-    def __init__(self, port: str = '/dev/ttyUSB0', baudrate: int = 115200):
+    """Handles UART communication with the ESP32S3 receiver."""
+
+    def __init__(self, port: str = '/dev/ttyUSB0', baudrate: int = 115200,
+                 timeout: float = DEFAULT_READ_TIMEOUT):
         """
         Initialize UART receiver.
-        
+
         Args:
             port: Serial port device path
             baudrate: Baud rate for UART communication
+            timeout: Read timeout in seconds
         """
         self.port = port
         self.baudrate = baudrate
+        self.timeout = timeout
         self.serial_conn = None
         logger.info(f"UARTReceiver initialized for port {port} at {baudrate} baud")
-    
+
     def connect(self) -> bool:
         """Establish serial connection. Returns True if successful."""
         try:
             self.serial_conn = serial.Serial(
                 port=self.port,
                 baudrate=self.baudrate,
-                timeout=1
+                timeout=self.timeout
             )
             logger.info(f"Connected to {self.port}")
             return True
         except serial.SerialException as e:
             logger.error(f"Failed to connect to {self.port}: {e}")
             return False
-    
+
     def disconnect(self):
         """Close serial connection."""
         if self.serial_conn and self.serial_conn.is_open:
             self.serial_conn.close()
             logger.info("Serial connection closed")
-    
-    def receive_message(self) -> Optional[str]:
+
+    def _read_exact(self, size: int, context: str = "") -> Optional[bytes]:
         """
-        Receive a single JSON message from UART.
-        Filters out non-JSON lines (debug logs, ANSI color codes).
-        Returns raw message string or None if no data.
+        Read exactly `size` bytes from the serial connection.
+        Returns None if the port is idle (no data) or the read was incomplete.
+        """
+        if size == 0:
+            return b""
+        data = self.serial_conn.read(size)
+        if len(data) == 0:
+            return None
+        if len(data) != size:
+            logger.error(f"Incomplete serial read{(' for ' + context) if context else ''}: "
+                         f"expected {size} bytes, got {len(data)}")
+            return None
+        logger.debug(f"RX {context or 'bytes'} ({len(data)}B): {data[:64]!r}{'...' if len(data) > 64 else ''}")
+        return data
+
+    def _find_magic(self) -> Optional[bytes]:
+        """
+        Scan the stream byte-by-byte for a valid record magic (b"LR" or b"LU").
+
+        The ESP32S3 receiver shares its UART with esp_log console output, so
+        arbitrary human-readable log text can appear between records; those
+        bytes are buffered and logged as whole lines (at DEBUG) rather than
+        treated as framing errors.
+        """
+        prev_byte = b""
+        noise = bytearray()
+        while True:
+            byte = self.serial_conn.read(1)
+            if len(byte) == 0:
+                self._flush_noise(noise)
+                return None  # no more data available right now
+
+            if prev_byte == b"L" and byte in (b"R", b"U"):
+                self._flush_noise(noise)
+                return prev_byte + byte
+
+            if byte == b"L":
+                prev_byte = byte
+                continue
+
+            noise.extend(prev_byte)
+            noise.extend(byte)
+            prev_byte = b""
+
+            if byte == b"\n" or len(noise) >= NOISE_LINE_MAX_LENGTH:
+                self._flush_noise(noise)
+
+    @staticmethod
+    def _flush_noise(noise: bytearray) -> None:
+        """Log buffered non-protocol bytes as one readable, ANSI-stripped line."""
+        if not noise:
+            return
+        text = _ANSI_ESCAPE_RE.sub("", noise.decode("utf-8", errors="replace")).strip("\r\n")
+        if text:
+            logger.debug(f"RX (non-protocol): {text}")
+        noise.clear()
+
+    def receive_message(self) -> Optional[Dict[str, Any]]:
+        """
+        Read and parse a single record from the UART stream.
+        Returns a parsed record dict, or None if no record is available or it was invalid.
         """
         if not self.serial_conn or not self.serial_conn.is_open:
             logger.warning("Serial connection not open")
             return None
-        
+
         try:
-            # Read line (assuming JSON messages are line-delimited)
-            line = self.serial_conn.readline().decode('utf-8').strip()
-            if not line:
+            magic = self._find_magic()
+            if magic is None:
                 return None
-            
-            # Filter out ANSI color codes from ESP32 logs
-            # Remove common ANSI escape sequences
-            clean_line = line
-            for ansi_code in ['\x1b[0;32m', '\x1b[0m', '\x1b[33m', '\x1b[31m', '\x1b[36m', '\x1b[0;31m']:
-                clean_line = clean_line.replace(ansi_code, '')
-            
-            # Filter out ESP32 debug log lines that aren't JSON
-            # ESP32 logs look like: "I (1234) MAIN: Forwarded message: {json}"
-            # Extract the JSON part if present
-            if 'Forwarded message: ' in clean_line:
-                clean_line = clean_line.split('Forwarded message: ')[-1]
-            
-            # Only return lines that look like JSON (start with '{')
-            if clean_line.startswith('{'):
-                logger.debug(f"Received JSON message: {clean_line}")
-                return clean_line
+
+            if magic == MAGIC_RESULT:
+                return self._read_result_record()
             else:
-                # Log non-JSON lines at debug level (they're ESP32 system logs)
-                logger.debug(f"Filtered non-JSON line: {clean_line[:100]}")
-                return None
-            
-            return None
+                return self._read_image_record()
         except Exception as e:
             logger.error(f"Error reading from serial: {e}")
             return None
-    
+
+    def _read_result_record(self) -> Optional[Dict[str, Any]]:
+        """Parse an inference result record (magic already consumed)."""
+        rest = self._read_exact(RESULT_HEADER_REST_SIZE, "result header")
+        if rest is None:
+            return None
+
+        version, rtype, message_id, frag_idx, frag_count, payload_len = struct.unpack(">BBHHHB", rest)
+
+        if version != PROTOCOL_VERSION:
+            logger.error(f"Unsupported protocol version in result record: {version}")
+            return None
+        if rtype != TYPE_RESULT:
+            logger.error(f"Unexpected type in result record: {rtype}")
+            return None
+
+        payload = self._read_exact(payload_len, "result payload")
+        if payload is None:
+            return None
+        if len(payload) < 1:
+            logger.error("Result payload missing label length byte")
+            return None
+
+        label_len = payload[0]
+        if len(payload) != 1 + label_len + 2:
+            logger.error(f"Result payload length mismatch: declared {payload_len}, "
+                         f"label_len={label_len}")
+            return None
+
+        try:
+            label = payload[1:1 + label_len].decode("utf-8")
+        except UnicodeDecodeError as e:
+            logger.error(f"Invalid UTF-8 label in result record: {e}")
+            return None
+
+        confidence = struct.unpack(">H", payload[1 + label_len:1 + label_len + 2])[0]
+        if confidence > MAX_CONFIDENCE:
+            logger.error(f"Confidence out of range: {confidence}")
+            return None
+
+        return {
+            "record_type": "result",
+            "message_id": message_id,
+            "fragment_index": frag_idx,
+            "fragment_count": frag_count,
+            "label": label,
+            "confidence": confidence,
+        }
+
+    def _read_image_record(self) -> Optional[Dict[str, Any]]:
+        """Parse a complete raw image record (magic already consumed)."""
+        rest = self._read_exact(IMAGE_HEADER_REST_SIZE, "image header")
+        if rest is None:
+            return None
+
+        version, itype, message_id, width, height, pixel_format, _reserved, body_length = \
+            struct.unpack(">BBHHHBBI", rest)
+
+        if version != PROTOCOL_VERSION:
+            logger.error(f"Unsupported protocol version in image record: {version}")
+            return None
+        if itype != TYPE_IMAGE:
+            logger.error(f"Unexpected type in image record: {itype}")
+            return None
+        if width != EXPECTED_IMAGE_WIDTH or height != EXPECTED_IMAGE_HEIGHT:
+            logger.error(f"Unexpected image dimensions: {width}x{height}")
+            return None
+        if pixel_format != EXPECTED_PIXEL_FORMAT:
+            logger.error(f"Unsupported pixel format: {pixel_format}")
+            return None
+        if body_length != EXPECTED_IMAGE_BODY_LENGTH:
+            logger.error(f"Unexpected image body length: {body_length}")
+            return None
+
+        body = self._read_exact(body_length, "image body")
+        if body is None:
+            return None
+
+        return {
+            "record_type": "image",
+            "message_id": message_id,
+            "width": width,
+            "height": height,
+            "pixel_format": pixel_format,
+            "body": body,
+        }
+
     def process_incoming(self) -> bool:
         """
-        Main processing loop: receive, validate, process, store.
-        Returns True if message processed successfully.
+        Main processing loop: receive, process, store.
+        Returns True if a record was processed successfully.
         """
-        raw_msg = self.receive_message()
-        if not raw_msg:
+        record = self.receive_message()
+        if record is None:
             return False
-        
+
         try:
-            # Parse JSON
-            message = json.loads(raw_msg)
-            logger.debug(f"Parsed JSON: {message}")
-            
-            # Validate message type
-            if "result" in message:
-                # This is a results message
-                if self._validate_message(message, RESULTS_SCHEMA):
-                    storage.store_results(message)
-                    logger.info(f"Stored results message: {message}")
-                    return True
-                else:
-                    storage.log_error(message, "Invalid results schema")
-                    return False
-                    
-            elif "bitstring" in message:
-                # This is a rawData message
-                if self._validate_message(message, RAWDATA_SCHEMA):
-                    processed = processor.process_rawdata(message)
-                    storage.store_rawdata(message, processed)
-                    logger.info(f"Processed and stored rawData: {message}")
-                    return True
-                else:
-                    storage.log_error(message, "Invalid rawData schema")
-                    return False
+            if record["record_type"] == "result":
+                storage.store_result(record)
+                logger.info(f"Stored result message_id={record['message_id']} "
+                            f"label={record['label']} confidence={record['confidence']}")
+                return True
+
+            elif record["record_type"] == "image":
+                processed = processor.process_image(record)
+                storage.store_image(record, processed)
+                logger.info(f"Processed and stored image message_id={record['message_id']}")
+                return True
+
             else:
-                storage.log_error(message, "Unknown message type")
+                storage.log_error(record, "Unknown record type")
                 return False
-                
-        except json.JSONDecodeError as e:
-            storage.log_error(raw_msg, f"JSON decode error: {e}")
-            return False
+
         except Exception as e:
-            storage.log_error(raw_msg, f"Unexpected error: {e}")
-            return False
-    
-    def _validate_message(self, message: Dict[str, Any], schema: Dict[str, Any]) -> bool:
-        """
-        Validate message against JSON schema.
-        For PoC, we'll do basic validation; full schema validation can be added later.
-        """
-        # Simple validation for PoC
-        try:
-            # Check required fields based on schema
-            if schema.get("required"):
-                for field in schema["required"]:
-                    if field not in message:
-                        logger.warning(f"Missing required field: {field}")
-                        return False
-            
-            # Recursively validate nested objects
-            if "properties" in schema:
-                for field, field_schema in schema["properties"].items():
-                    if field in message:
-                        # Check nested required fields
-                        if isinstance(field_schema, dict) and field_schema.get("properties"):
-                            nested_obj = message.get(field, {})
-                            if isinstance(nested_obj, dict):
-                                if field_schema.get("required"):
-                                    for nested_field in field_schema["required"]:
-                                        if nested_field not in nested_obj:
-                                            logger.warning(f"Missing nested required field: {field}.{nested_field}")
-                                            return False
-            
-            # Additional type checks for rawData
-            if "bitstring" in message:
-                bitstring = message.get("bitstring", "")
-                size = message.get("sizeOfBitstring", 0)
-                if len(bitstring) > 1024:
-                    logger.warning(f"bitstring exceeds 1024 bits: {len(bitstring)}")
-                    return False
-                if len(bitstring) != size:
-                    logger.warning(f"bitstring size mismatch: {len(bitstring)} != {size}")
-                    return False
-            
-            return True
-        except Exception as e:
-            logger.error(f"Validation error: {e}")
+            storage.log_error(record, f"Unexpected error: {e}")
             return False
 
 
@@ -226,9 +299,9 @@ def main():
     
     load_dotenv()
     
-    # Configure logging
+    # Configure logging; set LOG_LEVEL=DEBUG to see resync/discard activity on the wire.
     logging.basicConfig(
-        level=logging.INFO,
+        level=getattr(logging, os.getenv('LOG_LEVEL', 'INFO').upper(), logging.INFO),
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
     )
     

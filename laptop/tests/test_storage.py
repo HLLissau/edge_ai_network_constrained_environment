@@ -8,14 +8,17 @@ For unit testing without a database, use mocked connections.
 import pytest
 import json
 from unittest.mock import patch, MagicMock, call
-from datetime import datetime
 from src.storage import (
-    PostgreSQLStorage, 
-    get_storage, 
-    store_results, 
-    store_rawdata, 
+    PostgreSQLStorage,
+    get_storage,
+    store_result,
+    store_image,
     log_error
 )
+
+WIDTH = 320
+HEIGHT = 240
+BODY_LENGTH = WIDTH * HEIGHT * 2
 
 
 @pytest.fixture
@@ -72,27 +75,26 @@ class TestPostgreSQLStorage:
         mock_storage.disconnect()
         mock_conn.close.assert_called_once()
     
-    def test_store_results_success(self, mock_storage, mock_cursor):
-        """Test storing results message."""
+    def test_store_result_success(self, mock_storage, mock_cursor):
+        """Test storing an inference result record."""
         mock_storage.connection.cursor.return_value.__enter__ = mock_cursor
         mock_storage.connection.cursor.return_value.__exit__ = MagicMock()
         mock_storage.connection.commit = MagicMock()
         
         message = {
-            "timestamp": "2024-01-01T12:00:00",
-            "result": {
-                "Name": "test_model",
-                "accuracy": 0.95
-            }
+            "record_type": "result",
+            "message_id": 1,
+            "label": "cat",
+            "confidence": 950,
         }
         
-        result = mock_storage.store_results(message)
+        result = mock_storage.store_result(message)
         
         assert result is True
         mock_storage.connection.commit.assert_called_once()
     
-    def test_store_results_failure(self):
-        """Test storing results with database error."""
+    def test_store_result_failure(self):
+        """Test storing a result with database error."""
         import psycopg2
         storage = PostgreSQLStorage()
         
@@ -106,34 +108,33 @@ class TestPostgreSQLStorage:
         mock_cursor.__exit__ = MagicMock()
         mock_conn.cursor.return_value = mock_cursor
         
-        message = {
-            "timestamp": "2024-01-01T12:00:00",
-            "result": {"Name": "test", "accuracy": 0.95}
-        }
+        message = {"message_id": 1, "label": "cat", "confidence": 950}
         
-        result = storage.store_results(message)
+        result = storage.store_result(message)
         assert result is False
     
-    def test_store_rawdata_success(self, mock_storage, mock_cursor):
-        """Test storing rawData message with processed data."""
+    def test_store_image_success(self, mock_storage, mock_cursor):
+        """Test storing an image record with processed data."""
         mock_storage.connection.cursor.return_value.__enter__ = mock_cursor
         mock_storage.connection.cursor.return_value.__exit__ = MagicMock()
         mock_storage.connection.commit = MagicMock()
         
         message = {
-            "timestamp": "2024-01-01T12:00:00",
-            "bitstring": "10101010",
-            "sizeOfBitstring": 8
+            "message_id": 1,
+            "width": WIDTH,
+            "height": HEIGHT,
+            "pixel_format": 1,
+            "body": bytes(BODY_LENGTH),
         }
-        processed = {"status": "processed", "original_size": 8}
+        processed = {"status": "processed", "body_length": BODY_LENGTH, "png_bytes": b"\x89PNG..."}
         
-        result = mock_storage.store_rawdata(message, processed)
+        result = mock_storage.store_image(message, processed)
         
         assert result is True
         mock_storage.connection.commit.assert_called_once()
     
-    def test_store_rawdata_failure(self):
-        """Test storing rawData with database error."""
+    def test_store_image_failure(self):
+        """Test storing an image with database error."""
         import psycopg2
         storage = PostgreSQLStorage()
         
@@ -148,22 +149,24 @@ class TestPostgreSQLStorage:
         mock_conn.cursor.return_value = mock_cursor
         
         message = {
-            "timestamp": "2024-01-01T12:00:00",
-            "bitstring": "1010",
-            "sizeOfBitstring": 4
+            "message_id": 1,
+            "width": WIDTH,
+            "height": HEIGHT,
+            "pixel_format": 1,
+            "body": bytes(10),
         }
         processed = {"status": "processed"}
         
-        result = storage.store_rawdata(message, processed)
+        result = storage.store_image(message, processed)
         assert result is False
     
     def test_log_error_with_dict(self, mock_storage, mock_cursor):
-        """Test logging error with dict message."""
+        """Test logging error with dict message, omitting raw image bytes."""
         mock_storage.connection.cursor.return_value.__enter__ = mock_cursor
         mock_storage.connection.cursor.return_value.__exit__ = MagicMock()
         mock_storage.connection.commit = MagicMock()
         
-        message = {"timestamp": "2024-01-01T12:00:00", "bitstring": "test"}
+        message = {"message_id": 1, "body": bytes(10)}
         
         result = mock_storage.log_error(message, "Test error")
         
@@ -176,7 +179,7 @@ class TestPostgreSQLStorage:
         mock_storage.connection.cursor.return_value.__exit__ = MagicMock()
         mock_storage.connection.commit = MagicMock()
         
-        result = mock_storage.log_error("invalid json", "JSON decode error")
+        result = mock_storage.log_error("malformed header", "Protocol error")
         
         assert result is True
         mock_storage.connection.commit.assert_called_once()
@@ -240,7 +243,7 @@ class TestDatabaseInitialization:
         storage.connection = mock_conn
         storage._initialize_database()
         
-        # Should create messages table, error_log table, and indexes
+        # Should create inference_results, raw_images, error_log tables, and indexes
         assert mock_cursor.__enter__().execute.call_count >= 3
         mock_conn.commit.assert_called_once()
     
@@ -283,31 +286,33 @@ class TestConvenienceFunctions:
         mock_storage_class.assert_called_once()
     
     @patch('src.storage.get_storage')
-    def test_store_results_convenience(self, mock_get_storage):
-        """Test store_results convenience function."""
+    def test_store_result_convenience(self, mock_get_storage):
+        """Test store_result convenience function."""
         mock_storage = MagicMock()
-        mock_storage.store_results.return_value = True
+        mock_storage.store_result.return_value = True
         mock_get_storage.return_value = mock_storage
         
-        message = {"timestamp": "test", "result": {"Name": "test", "accuracy": 0.9}}
-        result = store_results(message)
+        message = {"message_id": 1, "label": "cat", "confidence": 900}
+        result = store_result(message)
         
         assert result is True
-        mock_storage.store_results.assert_called_once_with(message)
+        mock_storage.store_result.assert_called_once_with(message)
     
     @patch('src.storage.get_storage')
-    def test_store_rawdata_convenience(self, mock_get_storage):
-        """Test store_rawdata convenience function."""
+    def test_store_image_convenience(self, mock_get_storage):
+        """Test store_image convenience function."""
         mock_storage = MagicMock()
-        mock_storage.store_rawdata.return_value = True
+        mock_storage.store_image.return_value = True
         mock_get_storage.return_value = mock_storage
         
-        message = {"timestamp": "test", "bitstring": "1010", "sizeOfBitstring": 4}
+        message = {"message_id": 1, "width": WIDTH, "height": HEIGHT,
+                   "pixel_format": 1, "body": bytes(BODY_LENGTH)}
         processed = {"status": "processed"}
-        result = store_rawdata(message, processed)
+        result = store_image(message, processed)
         
         assert result is True
-        mock_storage.store_rawdata.assert_called_once_with(message, processed)
+        mock_storage.store_image.assert_called_once_with(message, processed)
+
     
     @patch('src.storage.get_storage')
     def test_log_error_convenience(self, mock_get_storage):
