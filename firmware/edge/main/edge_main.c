@@ -17,6 +17,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <inttypes.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -68,6 +69,7 @@ static const lora_rfm96w_config_t g_lora_config = {
     .tx_power = LORA_TX_POWER,
     .sync_word = LORA_SYNC_WORD,
     .preamble_length = LORA_PREAMBLE_LENGTH,
+    .duty_cycle_percent = LORA_DUTY_CYCLE_PERCENT,
     .verify_version = true,
 };
 
@@ -145,6 +147,12 @@ static uint16_t accuracy_to_per_mille(float accuracy) {
 
 static bool send_packet(const uint8_t *packet, size_t packet_length)
 {
+    uint32_t duty_cycle_wait_ms = lora_duty_cycle_wait_ms(&g_lora);
+    if (duty_cycle_wait_ms > 0) {
+        ESP_LOGD(TAG, "Duty cycle: waiting %" PRIu32 " ms before TX", duty_cycle_wait_ms);
+        vTaskDelay(pdMS_TO_TICKS(duty_cycle_wait_ms));
+    }
+
     if (lora_transmit(&g_lora, packet, packet_length) != (int)packet_length) {
         g_messages_failed++;
         return false;

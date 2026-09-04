@@ -84,21 +84,27 @@ static void configure_radio(lora_rfm96w_t *radio, const lora_rfm96w_config_t *co
                         config->bandwidth_khz <= 31.25f ? 4 : config->bandwidth_khz <= 41.7f ? 5 :
                         config->bandwidth_khz <= 62.5f ? 6 : config->bandwidth_khz <= 125.0f ? 7 :
                         config->bandwidth_khz <= 250.0f ? 8 : 9;
+    static const float bandwidth_table[] = {7.8f, 10.4f, 15.6f, 20.8f, 31.25f, 41.7f, 62.5f, 125.0f, 250.0f, 500.0f};
+    radio->bandwidth_khz = bandwidth_table[bandwidth];
+    radio->spreading_factor = config->spreading_factor;
+    radio->coding_rate = config->coding_rate;
+    radio->preamble_length = config->preamble_length;
     uint8_t modulation_config_1 = read_register(radio, RFM96W_REG_MODULATION_CONFIG1);
     modulation_config_1 = (modulation_config_1 & 0x0F) | (bandwidth << 4);
     write_register(radio, RFM96W_REG_MODULATION_CONFIG1, modulation_config_1);
     modulation_config_1 = (modulation_config_1 & 0xF1) | (((config->coding_rate - 4) << 1) & 0x0E);
     write_register(radio, RFM96W_REG_MODULATION_CONFIG1, modulation_config_1);
 
-    uint8_t pa_config = read_register(radio, RFM96W_REG_PA_CONFIG);
+    // RFO path with MaxPower=7 gives Pout == OutputPower for 0..15 dBm;
+    // PA_BOOST gives Pout = OutputPower + 2 for 2..17 dBm.
     int8_t power = config->tx_power;
-    if (power > 17) {
-        pa_config |= 0x80;
-        power = 17;
+    uint8_t pa_config;
+    if (power > 15) {
+        pa_config = 0x80 | ((power > 17 ? 17 : power) - 2);
     } else {
-        pa_config &= 0x7F;
+        pa_config = 0x70 | (power < 0 ? 0 : power);
     }
-    write_register(radio, RFM96W_REG_PA_CONFIG, (pa_config & 0xF0) | (power & 0x0F));
+    write_register(radio, RFM96W_REG_PA_CONFIG, pa_config);
     write_register(radio, RFM96W_REG_SYNC_WORD, config->sync_word);
     write_register(radio, RFM96W_REG_PREAMBLE_MSB, (config->preamble_length >> 8) & 0xFF);
     write_register(radio, RFM96W_REG_PREAMBLE_LSB, config->preamble_length & 0xFF);
@@ -211,6 +217,27 @@ bool lora_rfm96w_packet_available(lora_rfm96w_t *radio)
 {
     return radio != NULL && radio->spi_handle != NULL &&
            (read_register(radio, RFM96W_REG_IRQ_FLAGS) & RFM96W_IRQ_RX_DONE) != 0;
+}
+
+// Semtech SX1276 airtime formula, explicit header, CRC off, LDRO as set in configure_radio().
+uint32_t lora_rfm96w_airtime_us(const lora_rfm96w_t *radio, size_t payload_length)
+{
+    if (radio == NULL || radio->spreading_factor == 0 || radio->bandwidth_khz <= 0.0f) {
+        return 0;
+    }
+
+    const int sf = radio->spreading_factor;
+    const int de = sf > 6 ? 1 : 0;
+    const float symbol_us = (float)(1u << sf) * 1000.0f / radio->bandwidth_khz;
+
+    int numerator = 8 * (int)payload_length - 4 * sf + 28;
+    int denominator = 4 * (sf - 2 * de);
+    int payload_symbols = 8;
+    if (numerator > 0) {
+        payload_symbols += ((numerator + denominator - 1) / denominator) * radio->coding_rate;
+    }
+
+    return (uint32_t)(((float)radio->preamble_length + 4.25f + (float)payload_symbols) * symbol_us);
 }
 
 bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length)

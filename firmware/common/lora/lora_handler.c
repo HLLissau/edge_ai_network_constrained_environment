@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "esp_timer.h"
+
 bool lora_init(lora_handler_t *handler, const lora_rfm96w_config_t *config)
 {
     if (handler == NULL || config == NULL) {
@@ -13,6 +15,7 @@ bool lora_init(lora_handler_t *handler, const lora_rfm96w_config_t *config)
         return false;
     }
 
+    handler->duty_cycle_percent = config->duty_cycle_percent;
     handler->initialized = true;
     return true;
 }
@@ -37,6 +40,16 @@ bool lora_available(lora_handler_t *handler)
     return lora_ready(handler) && lora_rfm96w_packet_available(&handler->radio);
 }
 
+uint32_t lora_duty_cycle_wait_ms(const lora_handler_t *handler)
+{
+    if (handler == NULL) {
+        return 0;
+    }
+
+    int64_t remaining_us = handler->next_tx_allowed_us - esp_timer_get_time();
+    return remaining_us > 0 ? (uint32_t)((remaining_us + 999) / 1000) : 0;
+}
+
 int lora_transmit(lora_handler_t *handler, const uint8_t *data, size_t length)
 {
     if (!lora_ready(handler) || data == NULL || length == 0) {
@@ -46,9 +59,22 @@ int lora_transmit(lora_handler_t *handler, const uint8_t *data, size_t length)
         return 0;
     }
 
+    if (lora_duty_cycle_wait_ms(handler) > 0) {
+        handler->duty_cycle_blocked++;
+        return 0;
+    }
+
     if (!lora_rfm96w_transmit(&handler->radio, data, length)) {
         handler->send_errors++;
         return 0;
+    }
+
+    handler->last_airtime_us = lora_rfm96w_airtime_us(&handler->radio, length);
+    if (handler->duty_cycle_percent > 0 && handler->duty_cycle_percent < 100) {
+        // Off time so that airtime / (airtime + off time) equals the duty cycle limit.
+        int64_t off_time_us = (int64_t)handler->last_airtime_us *
+                              (100 - handler->duty_cycle_percent) / handler->duty_cycle_percent;
+        handler->next_tx_allowed_us = esp_timer_get_time() + off_time_us;
     }
 
     handler->messages_sent++;

@@ -145,7 +145,7 @@ Seed Studio Xiao ESP32S3 Sense      RFM96W LoRa Module
 ## 📡 Antenna Setup
 
 ### Requirements
-- **Frequency**: 433 MHz (must match LoRa module frequency)
+- **Frequency**: 434 MHz (must match LoRa module frequency; EU/DK SRD band 433.050-434.790 MHz)
 - **Type**: Wire antenna, PCB antenna, or external antenna
 - **Impedance**: 50 Ω (standard for RFM96W)
 
@@ -164,7 +164,7 @@ Seed Studio Xiao ESP32S3 Sense      RFM96W LoRa Module
 | Rural (clear line of sight) | 2-5 km |
 | Rural (elevated, clear) | 10-15 km |
 
-*Range depends on TX power (20 dBm), spreading factor (12), bandwidth (125 kHz), antenna quality, and receiver sensitivity*
+*Range depends on TX power (10 dBm, EU/DK legal limit), spreading factor (12), bandwidth (125 kHz), antenna quality, and receiver sensitivity*
 
 ---
 
@@ -263,7 +263,7 @@ CONFIG_LORA_RST_PIN=3   # D2
 CONFIG_LORA_IRQ_PIN=1   # D0
 
 # LoRa Parameters (MUST MATCH RECEIVER)
-CONFIG_LORA_FREQUENCY=433.0
+CONFIG_LORA_FREQUENCY=434.0
 CONFIG_LORA_SPREADING_FACTOR=12
 CONFIG_LORA_BANDWIDTH=125.0
 CONFIG_LORA_CODING_RATE=5
@@ -281,7 +281,7 @@ CONFIG_TEST_MESSAGE_INTERVAL_MS=2000
 
 ### Critical: Matching Receiver Configuration
 For LoRa communication to work, the following **must match** between edge and receiver:
-- Frequency: 433.0 MHz
+- Frequency: 434.0 MHz
 - Sync Word: 0x12
 - Spreading Factor: 12
 - Bandwidth: 125.0 kHz

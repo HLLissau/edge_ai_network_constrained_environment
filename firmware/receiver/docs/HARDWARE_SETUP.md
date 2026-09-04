@@ -119,7 +119,7 @@ ESP32S3 Dev Board                      RFM96W LoRa Module
 ## 📡 Antenna Setup
 
 ### Requirements
-- **Frequency**: 433 MHz (must match LoRa module frequency)
+- **Frequency**: 434 MHz (must match LoRa module frequency; EU/DK SRD band 433.050-434.790 MHz)
 - **Type**: Wire antenna, PCB antenna, or external antenna
 - **Impedance**: 50 Ω (standard for RFM96W)
 
@@ -137,7 +137,7 @@ ESP32S3 Dev Board                      RFM96W LoRa Module
 | Rural (clear line of sight) | 2-5 km |
 | Rural (elevated, clear) | 10-15 km |
 
-*Range depends on TX power (20 dBm), spreading factor (12), bandwidth (125 kHz), and antenna quality*
+*Range depends on TX power (10 dBm, EU/DK legal limit), spreading factor (12), bandwidth (125 kHz), and antenna quality*
 
 ---
 
@@ -227,7 +227,7 @@ CONFIG_LORA_MOSI_PIN=13
 CONFIG_LORA_CS_PIN=8
 
 # LoRa Parameters
-CONFIG_LORA_FREQUENCY=433.0
+CONFIG_LORA_FREQUENCY=434.0
 CONFIG_LORA_SPREADING_FACTOR=12
 CONFIG_LORA_BANDWIDTH=125.0
 CONFIG_LORA_CODING_RATE=5

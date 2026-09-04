@@ -78,6 +78,7 @@ static const lora_rfm96w_config_t g_lora_config = {
     .tx_power = LORA_TX_POWER,
     .sync_word = LORA_SYNC_WORD,
     .preamble_length = LORA_PREAMBLE_LENGTH,
+    .duty_cycle_percent = LORA_DUTY_CYCLE_PERCENT,
     .verify_version = false,
 };
 

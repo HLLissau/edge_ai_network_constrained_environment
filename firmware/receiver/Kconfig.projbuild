@@ -64,9 +64,10 @@ menuconfig "Receiver Configuration"
 
     config LORA_FREQUENCY
         float "LoRa Frequency (MHz)"
-        default 433.0
+        default 434.0
         help
-            RFM96W frequency in MHz
+            RFM96W frequency in MHz. In Denmark/EU the licence-exempt SRD band
+            for this module is 433.050-434.790 MHz.
 
     config LORA_SPREADING_FACTOR
         int "LoRa Spreading Factor"
@@ -90,10 +91,11 @@ menuconfig "Receiver Configuration"
 
     config LORA_TX_POWER
         int "LoRa TX Power (dBm)"
-        default 20
-        range 2 20
+        default 10
+        range 2 10
         help
-            Transmission power in dBm
+            Transmission power in dBm. Capped at 10 dBm (10 mW e.r.p.), the
+            EU/DK limit for the 433 MHz SRD band.
 
     config LORA_SYNC_WORD
         hex "LoRa Sync Word"
