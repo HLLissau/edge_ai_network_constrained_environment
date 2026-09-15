@@ -1,4 +1,5 @@
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "models.h"
 #include <cmath>
 #include <cstring>
@@ -7,12 +8,12 @@
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
 
-// Tensor arena size, found by trial and error
-#define TENSOR_ARENA_SIZE (200 * 512)
+// The model's activation plan requires about 2.46 MB.
+#define TENSOR_ARENA_SIZE (3 * 1024 * 1024)
 // Static variables
 static const tflite::Model *model = nullptr;
 static tflite::MicroInterpreter *interpreter = nullptr;
-alignas(16) static uint8_t tensor_arena[TENSOR_ARENA_SIZE];
+static uint8_t *tensor_arena = nullptr;
 static TfLiteTensor *input = nullptr;
 static TfLiteTensor *output = nullptr;
 static const char *TAG_INF = "Inference";
@@ -24,6 +25,16 @@ static const char *TAG_INF = "Inference";
  */
 bool inference_init()
 {
+    tensor_arena = static_cast<uint8_t *>(heap_caps_aligned_alloc(
+        16, TENSOR_ARENA_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (tensor_arena == nullptr)
+    {
+        ESP_LOGE(TAG_INF, "Failed to allocate %u-byte tensor arena in PSRAM; largest free block: %u bytes",
+                 static_cast<unsigned>(TENSOR_ARENA_SIZE),
+                 static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+        return false;
+    }
+
     // Load TFlite model
     model = tflite::GetModel(MODEL_NAME);
     if (model->version() != TFLITE_SCHEMA_VERSION)
@@ -32,22 +43,25 @@ bool inference_init()
         return false;
     }
 
-    // Create an interpreter
-    static tflite::MicroMutableOpResolver<12> micro_op_resolver;
-    // Conv1D
+    // Create an interpreter. The ImageWoof CNN uses depthwise-separable convs,
+    // BatchNorm (ADD/MUL), ReLU activations, and global average pooling, so
+    // the resolver must include these builtin ops in addition to the final
+    // classifier layers.
+    static tflite::MicroMutableOpResolver<20> micro_op_resolver;
     micro_op_resolver.AddReshape();
     micro_op_resolver.AddConv2D();
-    // MaxPool1D
+    micro_op_resolver.AddDepthwiseConv2D();
     micro_op_resolver.AddMaxPool2D();
-    // Flatten
+    micro_op_resolver.AddMean();
+    micro_op_resolver.AddRelu();
     micro_op_resolver.AddShape();
     micro_op_resolver.AddExpandDims();
     micro_op_resolver.AddStridedSlice();
     micro_op_resolver.AddPack();
-    // Dense with sigmoid activation
+    micro_op_resolver.AddAdd();
+    micro_op_resolver.AddMul();
     micro_op_resolver.AddFullyConnected();
     micro_op_resolver.AddSoftmax();
-
     micro_op_resolver.AddLogistic();
     static tflite::MicroInterpreter static_interpreter(model, micro_op_resolver, tensor_arena, TENSOR_ARENA_SIZE);
     interpreter = &static_interpreter;

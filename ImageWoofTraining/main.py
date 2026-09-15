@@ -41,11 +41,35 @@ GEN_DIR = ensure_dir("gen")
 FIRMWARE_DIR = Path("../firmware/edge/components/inference")
 OUTPUT_EDGE_DIR = GEN_DIR / "reserved_edge"
 
+# Standard fast.ai ImageWoof synset -> breed name mapping.
+IMAGEWOOF_SYNSET_NAMES = {
+    "n02086240": "Shih-Tzu",
+    "n02087394": "Rhodesian Ridgeback",
+    "n02088364": "Beagle",
+    "n02089973": "English Foxhound",
+    "n02093754": "Border Terrier",
+    "n02096294": "Australian Terrier",
+    "n02099601": "Golden Retriever",
+    "n02105641": "Old English Sheepdog",
+    "n02111889": "Samoyed",
+    "n02115641": "Dingo",
+}
+
 
 def canonical_class_name(folder_name: str) -> str:
-    folder_name = re.sub(r"^n\d+[-_]*", "", folder_name)
-    folder_name = folder_name.replace("_", " ").replace("-", " ").strip()
-    return " ".join(word.capitalize() for word in folder_name.split())
+    # ImageWoof directories are bare WordNet synset IDs (e.g. "n02086240") with no
+    # descriptive suffix, so stripping the synset prefix alone would leave an empty
+    # string. Map known ImageWoof synsets to their breed names explicitly.
+    if folder_name in IMAGEWOOF_SYNSET_NAMES:
+        return IMAGEWOOF_SYNSET_NAMES[folder_name]
+
+    stripped = re.sub(r"^n\d+[-_]*", "", folder_name)
+    stripped = stripped.replace("_", " ").replace("-", " ").strip()
+    if not stripped:
+        raise ValueError(
+            f"Cannot derive a class name for folder '{folder_name}'. Add it to IMAGEWOOF_SYNSET_NAMES."
+        )
+    return " ".join(word.capitalize() for word in stripped.split())
 
 
 def discover_class_folders(root: Path) -> list[Path]:
