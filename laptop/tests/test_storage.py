@@ -160,6 +160,25 @@ class TestPostgreSQLStorage:
         result = storage.store_image(message, processed)
         assert result is False
     
+    def test_record_upload_success(self, mock_storage, mock_cursor):
+        """Test storing an upload event and expected label metadata."""
+        mock_storage.connection.cursor.return_value.__enter__ = mock_cursor
+        mock_storage.connection.cursor.return_value.__exit__ = MagicMock()
+        mock_storage.connection.commit = MagicMock()
+
+        payload = {
+            "image_path": "data/imagewoof2-320/val/n02086240/0001.jpg",
+            "image_name": "0001.jpg",
+            "expected_label": "Shih-Tzu",
+            "expected_label_index": 0,
+            "metadata": {"source": "dataset_val", "transfer_method": "usb_cdc"},
+        }
+
+        result = mock_storage.record_upload(payload)
+
+        assert result is True
+        mock_storage.connection.commit.assert_called_once()
+
     def test_log_error_with_dict(self, mock_storage, mock_cursor):
         """Test logging error with dict message, omitting raw image bytes."""
         mock_storage.connection.cursor.return_value.__enter__ = mock_cursor

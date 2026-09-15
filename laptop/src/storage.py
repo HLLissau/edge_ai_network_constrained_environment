@@ -98,6 +98,20 @@ class PostgreSQLStorage:
                         received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
+
+                # Upload tracking table: captures dataset metadata and the expected label
+                # for each image transferred to the edge device.
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS uploaded_images (
+                        id SERIAL PRIMARY KEY,
+                        image_path VARCHAR(1024) NOT NULL,
+                        image_name VARCHAR(255) NOT NULL,
+                        expected_label VARCHAR(255),
+                        expected_label_index INTEGER,
+                        uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        metadata JSONB
+                    )
+                """)
                 
                 # Error log table
                 cursor.execute("""
@@ -112,6 +126,8 @@ class PostgreSQLStorage:
                 # Indexes for faster queries
                 cursor.execute("CREATE INDEX IF NOT EXISTS idx_results_message_id ON inference_results(message_id)")
                 cursor.execute("CREATE INDEX IF NOT EXISTS idx_images_message_id ON raw_images(message_id)")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_uploaded_path ON uploaded_images(image_path)")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_uploaded_at ON uploaded_images(uploaded_at)")
                 cursor.execute("CREATE INDEX IF NOT EXISTS idx_errors_type ON error_log(error_type)")
                 
                 self.connection.commit()
@@ -182,6 +198,66 @@ class PostgreSQLStorage:
             logger.error(f"Failed to store image: {e}")
             self.connection.rollback()
             return False
+
+    def record_upload(self, payload: Dict[str, Any]) -> bool:
+        """Persist the dataset image upload event and expected-label metadata."""
+        try:
+            with self.connection.cursor() as cursor:
+                cursor.execute("""
+                    INSERT INTO uploaded_images
+                    (image_path, image_name, expected_label, expected_label_index, metadata)
+                    VALUES (%s, %s, %s, %s, %s)
+                """, (
+                    payload.get("image_path"),
+                    payload.get("image_name"),
+                    payload.get("expected_label"),
+                    payload.get("expected_label_index"),
+                    json.dumps(payload.get("metadata", {})),
+                ))
+                self.connection.commit()
+                logger.info(f"Recorded upload for {payload.get('image_name')} expected={payload.get('expected_label')}")
+                return True
+        except psycopg2.Error as e:
+            logger.error(f"Failed to record upload: {e}")
+            self.connection.rollback()
+            return False
+
+    def inspect_inference_matches(self, limit: int = 20) -> list[Dict[str, Any]]:
+        """Return the most recent upload/result pairs and whether the result matches the expected label."""
+        try:
+            with self.connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT
+                        u.id,
+                        u.image_path,
+                        u.image_name,
+                        u.expected_label,
+                        u.uploaded_at,
+                        r.message_id,
+                        r.label AS inference_label,
+                        r.confidence,
+                        r.received_at,
+                        CASE
+                            WHEN lower(r.label) = lower(u.expected_label) THEN TRUE
+                            ELSE FALSE
+                        END AS matches_expected
+                    FROM uploaded_images u
+                    LEFT JOIN LATERAL (
+                        SELECT message_id, label, confidence, received_at
+                        FROM inference_results
+                        WHERE received_at >= u.uploaded_at
+                        ORDER BY received_at ASC
+                        LIMIT 1
+                    ) r ON true
+                    ORDER BY u.uploaded_at DESC
+                    LIMIT %s
+                """, (limit,))
+                columns = [desc[0] for desc in cursor.description]
+                rows = cursor.fetchall()
+                return [dict(zip(columns, row)) for row in rows]
+        except psycopg2.Error as e:
+            logger.error(f"Failed to inspect inference matches: {e}")
+            return []
     
     def log_error(self, message: Any, error_type: str) -> bool:
         """
@@ -266,6 +342,16 @@ def store_result(message: Dict[str, Any]) -> bool:
 def store_image(message: Dict[str, Any], processed: Dict[str, Any]) -> bool:
     """Convenience function to store a raw image."""
     return get_storage().store_image(message, processed)
+
+
+def record_upload(payload: Dict[str, Any]) -> bool:
+    """Convenience function to persist upload metadata for a transferred image."""
+    return get_storage().record_upload(payload)
+
+
+def inspect_inference_matches(limit: int = 20) -> list[Dict[str, Any]]:
+    """Return recent uploads and whether the inference label matches the expected label."""
+    return get_storage().inspect_inference_matches(limit=limit)
 
 
 def log_error(message: Any, error_type: str) -> bool:
