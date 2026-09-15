@@ -27,6 +27,7 @@
 #define RFM96W_REG_SYNC_WORD 0x39
 #define RFM96W_REG_DIO_MAPPING1 0x40
 #define RFM96W_REG_VERSION 0x42
+#define RFM96W_REG_PA_DAC 0x4D
 
 #define RFM96W_MODE_SLEEP 0x00
 #define RFM96W_MODE_STDBY 0x01
@@ -99,21 +100,30 @@ static void configure_radio(lora_rfm96w_t *radio, const lora_rfm96w_config_t *co
     modulation_config_1 = (modulation_config_1 & 0xF1) | (((config->coding_rate - 4) << 1) & 0x0E);
     write_register(radio, RFM96W_REG_MODULATION_CONFIG1, modulation_config_1);
 
-    // RFO path with MaxPower=7 gives Pout == OutputPower for 0..15 dBm;
-    // PA_BOOST gives Pout = OutputPower + 2 for 2..17 dBm.
+    // RFM96W breakout modules only bond out PA_BOOST to the antenna (RFO is unconnected),
+    // so PaSelect must always be set. Pout = OutputPower + 2 dBm for 2..17 dBm;
+    // 18..20 dBm additionally requires RegPaDac high-power mode.
     int8_t power = config->tx_power;
+    uint8_t pa_dac = 0x84;
     uint8_t pa_config;
-    if (power > 15) {
-        pa_config = 0x80 | ((power > 17 ? 17 : power) - 2);
+    if (power > 17) {
+        pa_dac = 0x87;
+        pa_config = 0x80 | 0x0F;
     } else {
-        pa_config = 0x70 | (power < 0 ? 0 : power);
+        pa_config = 0x80 | ((power < 2 ? 2 : power) - 2);
     }
+    write_register(radio, RFM96W_REG_PA_DAC, pa_dac);
     write_register(radio, RFM96W_REG_PA_CONFIG, pa_config);
     write_register(radio, RFM96W_REG_SYNC_WORD, config->sync_word);
     write_register(radio, RFM96W_REG_PREAMBLE_MSB, (config->preamble_length >> 8) & 0xFF);
     write_register(radio, RFM96W_REG_PREAMBLE_LSB, config->preamble_length & 0xFF);
     write_register(radio, RFM96W_REG_MAX_PAYLOAD_LENGTH, 0xFF);
     write_register(radio, RFM96W_REG_DIO_MAPPING1, 0x00);
+}
+
+uint8_t lora_rfm96w_read_register(lora_rfm96w_t *radio, uint8_t reg)
+{
+    return radio != NULL && radio->spi_handle != NULL ? read_register(radio, reg) : 0;
 }
 
 bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)

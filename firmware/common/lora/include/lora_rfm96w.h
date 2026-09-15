@@ -40,6 +40,8 @@ typedef struct {
 
 bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config);
 void lora_rfm96w_deinit(lora_rfm96w_t *radio);
+// Diagnostics only: raw register read, exposed for debugging RF link issues.
+uint8_t lora_rfm96w_read_register(lora_rfm96w_t *radio, uint8_t reg);
 bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const uint8_t *data, size_t length);
 bool lora_rfm96w_packet_available(lora_rfm96w_t *radio);
 bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length);
