@@ -34,6 +34,7 @@ venv/
 ENV/
 env/
 .venv/
+.venv*/
 
 # IDE
 .idea/
@@ -80,3 +81,7 @@ platformio.ini
 
 # Logs
 *.log
+
+# Local ImageWoof training artifacts
+ImageWoofTraining/.env
+ImageWoofTraining/gen/
