@@ -251,7 +251,8 @@ static bool receive_image_fragment(const message_packet_t *message)
 static bool forward_packet(const uint8_t* packet, size_t packet_length) {
     message_packet_t message;
     if (!message_decode(packet, packet_length, &message)) {
-        ESP_LOGW(TAG, "Invalid LoRa packet");
+        ESP_LOGW(TAG, "Invalid LoRa packet length=%u", (unsigned)packet_length);
+        ESP_LOG_BUFFER_HEXDUMP(TAG, packet, packet_length, ESP_LOG_WARN);
         statistics_message_failed();
         statistics_validation_error();
         return false;

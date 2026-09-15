@@ -9,6 +9,9 @@ import os
 import sys
 from pathlib import Path
 
+import numpy as np
+from PIL import Image
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -34,6 +37,26 @@ def infer_expected_label(image_path: Path) -> tuple[str, int, str]:
     label = IMAGEWOOF_CLASS_NAMES.get(parent, parent)
     label_index = next((idx for idx, name in enumerate(IMAGEWOOF_CLASS_NAMES.values()) if name == label), -1)
     return label, label_index, str(image_path)
+
+
+def convert_image_to_rgb565(image_path: Path, output_path: Path | None = None) -> Path:
+    """Resize and convert a source image to the 320x240 raw RGB565 bytes expected by the edge upload port."""
+    width, height = 320, 240
+    image = Image.open(image_path).convert("RGB").resize((width, height), Image.BILINEAR)
+    rgb = np.asarray(image, dtype=np.uint8)
+
+    red = (rgb[..., 0].astype(np.uint16) >> 3) & 0x1F
+    green = (rgb[..., 1].astype(np.uint16) >> 2) & 0x3F
+    blue = (rgb[..., 2].astype(np.uint16) >> 3) & 0x1F
+    rgb565 = (red << 11) | (green << 5) | blue
+
+    payload = np.empty((rgb565.size, 2), dtype=np.uint8)
+    payload[:, 0] = rgb565.reshape(-1) & 0xFF
+    payload[:, 1] = (rgb565.reshape(-1) >> 8) & 0xFF
+
+    target = output_path or image_path.with_suffix(".rgb565.raw")
+    target.write_bytes(payload.tobytes())
+    return target
 
 
 def main() -> int:
@@ -70,11 +93,14 @@ def main() -> int:
         "serial_port": args.port,
     }, indent=2))
 
+    raw_path = convert_image_to_rgb565(image_path)
+    print(f"Converted image to raw RGB565 payload: {raw_path} ({raw_path.stat().st_size} bytes)")
+
     script_path = ROOT / "tools" / "upload_image_uart.py"
     if not script_path.exists():
         raise FileNotFoundError(f"Uploader script not found: {script_path}")
 
-    cmd = [sys.executable, str(script_path), args.port, str(image_path), "--baud", str(args.baud)]
+    cmd = [sys.executable, str(script_path), args.port, str(raw_path), "--baud", str(args.baud)]
     print("Running upload:", " ".join(cmd))
     os.system(" ".join(cmd))
     return 0

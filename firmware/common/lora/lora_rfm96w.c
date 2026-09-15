@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -34,8 +35,11 @@
 #define RFM96W_MODE_LONG_RANGE 0x80
 
 #define RFM96W_IRQ_RX_DONE 0x40
+#define RFM96W_IRQ_PAYLOAD_CRC_ERROR 0x20
 #define RFM96W_IRQ_TX_DONE 0x08
 #define RFM96W_TX_TIMEOUT_MS 12000
+
+static const char *TAG = "RFM96W";
 
 static uint8_t read_register(lora_rfm96w_t *radio, uint8_t reg)
 {
@@ -154,7 +158,9 @@ bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
     vTaskDelay(pdMS_TO_TICKS(10));
     gpio_set_level(config->rst_pin, 1);
     vTaskDelay(pdMS_TO_TICKS(200));
-    if (config->verify_version && read_register(radio, RFM96W_REG_VERSION) != 0x12) {
+    uint8_t version = read_register(radio, RFM96W_REG_VERSION);
+    ESP_LOGI(TAG, "SX1276 startup: version=0x%02X, SPI=%d Hz", version, config->clock_speed_hz);
+    if (config->verify_version && version != 0x12) {
         lora_rfm96w_deinit(radio);
         return false;
     }
@@ -162,6 +168,15 @@ bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
     set_mode(radio, RFM96W_MODE_SLEEP);
     configure_radio(radio, config);
     set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
+    ESP_LOGI(TAG, "SX1276 config: op=0x%02X frf=%02X%02X%02X modem1=0x%02X modem2=0x%02X sync=0x%02X irq=0x%02X",
+             read_register(radio, RFM96W_REG_OP_MODE),
+             read_register(radio, RFM96W_REG_FRF_MSB),
+             read_register(radio, RFM96W_REG_FRF_MID),
+             read_register(radio, RFM96W_REG_FRF_LSB),
+             read_register(radio, RFM96W_REG_MODULATION_CONFIG1),
+             read_register(radio, RFM96W_REG_MODULATION_CONFIG2),
+             read_register(radio, RFM96W_REG_SYNC_WORD),
+             read_register(radio, RFM96W_REG_IRQ_FLAGS));
     return true;
 }
 
@@ -215,8 +230,35 @@ bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const uint8_t *data, size_t leng
 
 bool lora_rfm96w_packet_available(lora_rfm96w_t *radio)
 {
-    return radio != NULL && radio->spi_handle != NULL &&
-           (read_register(radio, RFM96W_REG_IRQ_FLAGS) & RFM96W_IRQ_RX_DONE) != 0;
+    static TickType_t last_status_log;
+
+    if (radio == NULL || radio->spi_handle == NULL) {
+        return false;
+    }
+
+    uint8_t irq_flags = read_register(radio, RFM96W_REG_IRQ_FLAGS);
+    TickType_t now = xTaskGetTickCount();
+    if (now - last_status_log >= pdMS_TO_TICKS(5000)) {
+        last_status_log = now;
+        ESP_LOGI(TAG, "SX1276 runtime: version=0x%02X op=0x%02X frf=%02X%02X%02X modem1=0x%02X modem2=0x%02X sync=0x%02X irq=0x%02X",
+                 read_register(radio, RFM96W_REG_VERSION),
+                 read_register(radio, RFM96W_REG_OP_MODE),
+                 read_register(radio, RFM96W_REG_FRF_MSB),
+                 read_register(radio, RFM96W_REG_FRF_MID),
+                 read_register(radio, RFM96W_REG_FRF_LSB),
+                 read_register(radio, RFM96W_REG_MODULATION_CONFIG1),
+                 read_register(radio, RFM96W_REG_MODULATION_CONFIG2),
+                 read_register(radio, RFM96W_REG_SYNC_WORD),
+                 irq_flags);
+    }
+    if ((irq_flags & RFM96W_IRQ_RX_DONE) != 0) {
+        return true;
+    }
+    if (irq_flags != 0) {
+        ESP_LOGW(TAG, "LoRa receive IRQ flags: 0x%02X%s", irq_flags,
+                 (irq_flags & RFM96W_IRQ_PAYLOAD_CRC_ERROR) != 0 ? " (payload CRC error)" : "");
+    }
+    return false;
 }
 
 // Semtech SX1276 airtime formula, explicit header, CRC off, LDRO as set in configure_radio().
