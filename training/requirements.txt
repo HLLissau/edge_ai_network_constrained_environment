@@ -1,9 +1,0 @@
-pygame
-pyserial
-scikit-learn
-numpy
-matplotlib
-tensorflow
-keras
-pillow
-seaborn
