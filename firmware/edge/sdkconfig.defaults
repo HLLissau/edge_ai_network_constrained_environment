@@ -13,3 +13,14 @@ CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_SPEED=80
 CONFIG_FREERTOS_UNICORE=y
+
+# ============================================================================
+# Dual USB CDC ports (TinyUSB): one for idf.py monitor, one for image upload
+# ============================================================================
+# The native USB PHY is exclusively owned by the TinyUSB stack below, so the
+# secondary USB-Serial-JTAG console mirror must be disabled to avoid the two
+# drivers fighting over the same physical USB pins.
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+CONFIG_TINYUSB_CDC_ENABLED=y
+CONFIG_TINYUSB_CDC_COUNT=2

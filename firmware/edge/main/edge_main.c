@@ -29,8 +29,11 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "esp_console.h"
 #include "driver/gpio.h"
+#include "tinyusb.h"
+#include "tinyusb_default_config.h"
+#include "tinyusb_cdc_acm.h"
+#include "tinyusb_console.h"
 
 // Include our modules
 #include "config.h"
@@ -205,123 +208,103 @@ static bool process_inference_frame(const uint8_t *frame_buffer)
     return true;
 }
 
-static bool receive_binary_payload(uint8_t *buffer, size_t expected_size)
+// ============================================================================
+// USB CDC: two ports over the single USB-C cable
+//   CDC0 -> console/log output, used by `idf.py monitor`
+//   CDC1 -> raw RGB565 image upload channel for upload_image_uart.py
+// ============================================================================
+
+#define MONITOR_CDC_PORT TINYUSB_CDC_ACM_0
+#define IMAGE_UPLOAD_CDC_PORT TINYUSB_CDC_ACM_1
+
+static uint8_t *s_upload_buffer = NULL;
+static volatile size_t s_upload_received = 0;
+static SemaphoreHandle_t s_upload_frame_ready = NULL;
+
+static void image_upload_rx_callback(int itf, cdcacm_event_t *event)
 {
-    size_t received = 0;
-
-    ESP_LOGI(TAG, "Ready to receive %u bytes on stdin", (unsigned)expected_size);
-    while (received < expected_size) {
-        size_t chunk = fread(buffer + received, 1, expected_size - received, stdin);
-        if (chunk == 0) {
-            if (feof(stdin)) {
-                break;
-            }
-            if (ferror(stdin)) {
-                ESP_LOGE(TAG, "Error while reading uploaded image data");
-                return false;
-            }
-        }
-        received += chunk;
-    }
-
-    if (received != expected_size) {
-        ESP_LOGE(TAG, "Incomplete upload: received %u/%u bytes", (unsigned)received, (unsigned)expected_size);
-        return false;
-    }
-
-    return true;
-}
-
-static int upload_image_cli_handler(int argc, char *argv[])
-{
-    size_t expected_size = CAMERA_FRAME_SIZE;
-
-    if (argc == 2) {
-        char *end_ptr = NULL;
-        unsigned long parsed_size = strtoul(argv[1], &end_ptr, 10);
-        if (end_ptr == argv[1] || *end_ptr != '\0' || parsed_size == 0) {
-            ESP_LOGE(TAG, "Invalid upload size: %s", argv[1]);
-            return 0;
-        }
-        expected_size = (size_t)parsed_size;
-    } else if (argc != 1) {
-        ESP_LOGE(TAG, "Usage: upload_image [byte_count]");
-        return 0;
-    }
-
-    if (expected_size != CAMERA_FRAME_SIZE) {
-        ESP_LOGW(TAG, "This pipeline expects a raw %u-byte RGB565 frame. The configured frame size is %u bytes.",
-             (unsigned)expected_size, (unsigned)CAMERA_FRAME_SIZE);
-    }
-
-    uint8_t *upload_buffer = heap_caps_malloc(expected_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (upload_buffer == NULL) {
-        ESP_LOGE(TAG, "Failed to allocate upload buffer");
-        return 0;
-    }
-
-    ESP_LOGI(TAG, "Send the image bytes now. The buffer should contain raw RGB565 data.");
-    bool received = receive_binary_payload(upload_buffer, expected_size);
-    if (!received) {
-        heap_caps_free(upload_buffer);
-        return 0;
-    }
-
-    if (expected_size != CAMERA_FRAME_SIZE) {
-        ESP_LOGE(TAG, "Uploaded image size must match the configured frame size (%u bytes)",
-                 (unsigned)CAMERA_FRAME_SIZE);
-        heap_caps_free(upload_buffer);
-        return 0;
-    }
-
-    ESP_LOGI(TAG, "Uploaded image received, starting inference");
-    if (!process_inference_frame(upload_buffer)) {
-        ESP_LOGE(TAG, "Inference failed for uploaded image");
-    }
-    heap_caps_free(upload_buffer);
-    return 0;
-}
-
-static void register_console_commands(void)
-{
-    esp_console_register_help_command();
-
-    esp_console_cmd_t upload_command = {
-        .command = "upload_image",
-        .help = "upload_image [byte_count]",
-        .hint = "defaults to the configured frame size",
-        .func = upload_image_cli_handler,
-    };
-
-    ESP_ERROR_CHECK(esp_console_cmd_register(&upload_command));
-}
-
-static void start_console(void)
-{
-    static bool console_started = false;
-    if (console_started) {
+    (void)event;
+    if (s_upload_buffer == NULL || s_upload_received >= CAMERA_FRAME_SIZE) {
         return;
     }
 
-    esp_console_repl_t *repl = NULL;
-    esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
+    uint8_t chunk[512];
+    size_t rx_size = 0;
+    while (tinyusb_cdcacm_read(itf, chunk, sizeof(chunk), &rx_size) == ESP_OK && rx_size > 0) {
+        size_t remaining = CAMERA_FRAME_SIZE - s_upload_received;
+        size_t to_copy = rx_size < remaining ? rx_size : remaining;
+        if (to_copy > 0) {
+            memcpy(s_upload_buffer + s_upload_received, chunk, to_copy);
+            s_upload_received += to_copy;
+        }
+        if (s_upload_received >= CAMERA_FRAME_SIZE) {
+            xSemaphoreGive(s_upload_frame_ready);
+            break;
+        }
+    }
+}
 
-#if defined(CONFIG_ESP_CONSOLE_UART_DEFAULT) || defined(CONFIG_ESP_CONSOLE_UART_CUSTOM)
-    esp_console_dev_uart_config_t hw_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_console_new_repl_uart(&hw_config, &repl_config, &repl));
-#elif defined(CONFIG_ESP_CONSOLE_USB_CDC)
-    esp_console_dev_usb_cdc_config_t hw_config = ESP_CONSOLE_DEV_CDC_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_console_new_repl_usb_cdc(&hw_config, &repl_config, &repl));
-#elif defined(CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG)
-    esp_console_dev_usb_serial_jtag_config_t hw_config = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_console_new_repl_usb_serial_jtag(&hw_config, &repl_config, &repl));
-#else
-#error Unsupported console type
-#endif
+static void image_upload_task(void *pvParameters)
+{
+    (void)pvParameters;
 
-    register_console_commands();
-    ESP_ERROR_CHECK(esp_console_start_repl(repl));
-    console_started = true;
+    while (1) {
+        xSemaphoreTake(s_upload_frame_ready, portMAX_DELAY);
+        ESP_LOGI(TAG, "Uploaded image received (%u bytes), starting inference", (unsigned)CAMERA_FRAME_SIZE);
+        led_blink(1, 30);
+        if (!process_inference_frame(s_upload_buffer)) {
+            ESP_LOGE(TAG, "Inference failed for uploaded image");
+        }
+        s_upload_received = 0;
+        ESP_LOGI(TAG, "Ready for next uploaded image");
+    }
+}
+
+static void start_usb(void)
+{
+    s_upload_buffer = heap_caps_malloc(CAMERA_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_upload_buffer == NULL) {
+        ESP_LOGE(TAG, "Failed to allocate image upload buffer");
+        while (1) {
+            led_blink(4, 100);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+
+    s_upload_frame_ready = xSemaphoreCreateBinary();
+    if (s_upload_frame_ready == NULL) {
+        ESP_LOGE(TAG, "Failed to create upload semaphore");
+        while (1) {
+            led_blink(4, 100);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+
+    tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG();
+    ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
+
+    const tinyusb_config_cdcacm_t monitor_cfg = {
+        .cdc_port = MONITOR_CDC_PORT,
+        .callback_rx = NULL,
+        .callback_rx_wanted_char = NULL,
+        .callback_line_state_changed = NULL,
+        .callback_line_coding_changed = NULL,
+    };
+    ESP_ERROR_CHECK(tinyusb_cdcacm_init(&monitor_cfg));
+    ESP_ERROR_CHECK(tinyusb_console_init(MONITOR_CDC_PORT));
+
+    const tinyusb_config_cdcacm_t upload_cfg = {
+        .cdc_port = IMAGE_UPLOAD_CDC_PORT,
+        .callback_rx = &image_upload_rx_callback,
+        .callback_rx_wanted_char = NULL,
+        .callback_line_state_changed = NULL,
+        .callback_line_coding_changed = NULL,
+    };
+    ESP_ERROR_CHECK(tinyusb_cdcacm_init(&upload_cfg));
+
+    xTaskCreatePinnedToCore(image_upload_task, "img_upload_task", 8192, NULL, 5, NULL, 0);
+
+    ESP_LOGI(TAG, "USB CDC ready: port 0 = idf.py monitor/log, port 1 = raw image upload");
 }
 
 static bool wait_for_fragment_ack(uint16_t image_id, uint16_t fragment_index, uint16_t fragment_count)
@@ -345,7 +328,7 @@ static bool wait_for_fragment_ack(uint16_t image_id, uint16_t fragment_index, ui
     return false;
 }
 
-static bool send_raw_image(const uint8_t *image_data, size_t image_size)
+static bool __attribute__((unused)) send_raw_image(const uint8_t *image_data, size_t image_size)
 {
     const uint16_t fragment_count = (uint16_t)((image_size + MESSAGE_MAX_PAYLOAD_SIZE - 1) /
                                                MESSAGE_MAX_PAYLOAD_SIZE);
@@ -400,7 +383,7 @@ static bool send_raw_image(const uint8_t *image_data, size_t image_size)
  * 
  * @param pvParameters Task parameters (unused)
  */
-static void edge_task(void* pvParameters) {
+static void __attribute__((unused)) edge_task(void* pvParameters) {
     (void)pvParameters;
 
     ESP_LOGI(TAG, "Edge device task started");
@@ -506,10 +489,10 @@ void app_main(void) {
     }
     
     ESP_LOGI(TAG, "All subsystems initialized");
-    ESP_LOGI(TAG, "Waiting for UART image uploads...");
+    ESP_LOGI(TAG, "Waiting for USB image uploads...");
     ESP_LOGI(TAG, "");
 
-    start_console();
+    start_usb();
     
     // Signal ready with LED
     led_blink(3, 100);

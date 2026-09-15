@@ -165,23 +165,31 @@ Set in `sdkconfig` or `sdkconfig.defaults`:
 CONFIG_LOG_DEFAULT_LEVEL=3   # 0=None, 1=Error, 2=Warning, 3=Info, 4=Debug, 5=Verbose
 ```
 
-### Debug Output via UART
+### Debug Output via USB CDC
 
-Debug messages appear on UART0 (USB CDC) at 115200 baud. Use `idf.py monitor` to view.
+The board exposes **two USB CDC ports over the same USB-C cable** (via TinyUSB, see
+`CONFIG_TINYUSB_CDC_COUNT=2` in `sdkconfig.defaults`):
 
-### UART Image Upload
+- **CDC port 0** — console/log output. Use `idf.py -p <PORT0> monitor` to view.
+- **CDC port 1** — dedicated raw image-upload channel.
+
+Both ports enumerate when the device boots into the application (not in bootloader
+download mode). On Windows they typically appear as two consecutive COM ports (e.g.
+`COM7`/`COM8`); on Linux/macOS as `/dev/ttyACM0`/`/dev/ttyACM1`. Use Device Manager or
+`idf.py -p PORT monitor` trial-and-error to identify which is which — port 0 prints the
+boot banner immediately.
+
+### Image Upload
 
 The edge no longer captures frames from the camera at runtime. Instead, it waits for
-raw RGB565 image data over UART and runs inference when an upload arrives.
+raw RGB565 image bytes on **CDC port 1** and runs inference automatically once a full
+frame (`CAMERA_FRAME_SIZE` bytes) has been received — no command/handshake needed.
 
-Use the console command:
+The helper script `laptop/tools/upload_image_uart.py` sends a raw image file to CDC port 1:
 
-```text
-upload_image [byte_count]
+```bash
+python laptop/tools/upload_image_uart.py COM8 path/to/image.raw
 ```
-
-The helper script `laptop/tools/upload_image_uart.py` can send a raw image file to the
-device and trigger inference automatically.
 
 ### Common Issues
 
