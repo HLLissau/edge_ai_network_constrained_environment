@@ -269,6 +269,20 @@ CONFIG_LOG_DEFAULT_LEVEL=3   # 0=None, 1=Error, 2=Warning, 3=Info, 4=Debug, 5=Ve
 
 Debug messages appear on UART0 (USB CDC) at 115200 baud. Use `idf.py monitor` to view.
 
+### UART Image Upload
+
+The edge no longer captures frames from the camera at runtime. Instead, it waits for
+raw RGB565 image data over UART and runs inference when an upload arrives.
+
+Use the console command:
+
+```text
+upload_image [byte_count]
+```
+
+The helper script `laptop/tools/upload_image_uart.py` can send a raw image file to the
+device and trigger inference automatically.
+
 ### Common Issues
 
 1. **UART not working**

@@ -5,27 +5,31 @@
  * DTU Masters Thesis Project: Embedded AI Edge Device with LoRa Communication
  * 
  * This firmware runs on the ESP32S3 Sense edge device.
- * It generates/senses data, performs AI inference (future), and transmits
- * binary result and raw-image packets via LoRa (RFM96W 433MHz) to the receiver.
+ * It waits for UART-delivered images, performs AI inference, and transmits
+ * binary result packets via LoRa (RFM96W 433MHz) to the receiver.
  * 
- * PoC Mode: Generates test messages for pipeline validation.
+ * PoC Mode: Receives images over UART and generates test messages.
  * 
  * Message Types:
  * - result: inference label and confidence
- * - raw image: binary image fragments
+ * - image upload: raw RGB565 frame received over UART
  */
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <inttypes.h>
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_system.h"
 #include "esp_chip_info.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_console.h"
 #include "driver/gpio.h"
 
 // Include our modules
@@ -51,7 +55,7 @@ static uint32_t g_messages_failed = 0;
 static uint32_t g_last_activity_time = 0;
 static uint16_t g_message_id = 0;
 static lora_handler_t g_lora = {0};
-static uint8_t *g_frame_buffer = NULL;
+static SemaphoreHandle_t g_lora_mutex = NULL;
 
 static const lora_rfm96w_config_t g_lora_config = {
     .spi_host = LORA_SPI_HOST,
@@ -147,6 +151,10 @@ static uint16_t accuracy_to_per_mille(float accuracy) {
 
 static bool send_packet(const uint8_t *packet, size_t packet_length)
 {
+    if (g_lora_mutex != NULL) {
+        xSemaphoreTake(g_lora_mutex, portMAX_DELAY);
+    }
+
     uint32_t duty_cycle_wait_ms = lora_duty_cycle_wait_ms(&g_lora);
     if (duty_cycle_wait_ms > 0) {
         ESP_LOGD(TAG, "Duty cycle: waiting %" PRIu32 " ms before TX", duty_cycle_wait_ms);
@@ -155,12 +163,165 @@ static bool send_packet(const uint8_t *packet, size_t packet_length)
 
     if (lora_transmit(&g_lora, packet, packet_length) != (int)packet_length) {
         g_messages_failed++;
+        if (g_lora_mutex != NULL) {
+            xSemaphoreGive(g_lora_mutex);
+        }
         return false;
     }
 
     g_messages_sent++;
     g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+    if (g_lora_mutex != NULL) {
+        xSemaphoreGive(g_lora_mutex);
+    }
     return true;
+}
+
+static bool process_inference_frame(const uint8_t *frame_buffer)
+{
+    inference_result_t inference_result = {0};
+    bool inference_success = inference_wrapper_run(frame_buffer, &inference_result);
+    const char *label = inference_success && inference_result.class_name != NULL ?
+                        inference_result.class_name : "InferenceError";
+    float accuracy = inference_success ? inference_result.accuracy : 0.0f;
+
+    uint8_t result_packet[MESSAGE_MAX_PACKET_SIZE];
+    size_t packet_length = 0;
+    if (!message_encode_result(result_packet, sizeof(result_packet), ++g_message_id, label,
+                               accuracy_to_per_mille(accuracy), &packet_length)) {
+        ESP_LOGE(TAG, "Failed to encode result packet");
+        g_messages_failed++;
+        return false;
+    }
+
+    ESP_LOGI(TAG, "Sending inference result");
+    if (!send_packet(result_packet, packet_length)) {
+        ESP_LOGE(TAG, "LoRa transmit failed");
+        return false;
+    }
+
+    led_blink(1, 50);
+
+    return true;
+}
+
+static bool receive_binary_payload(uint8_t *buffer, size_t expected_size)
+{
+    size_t received = 0;
+
+    ESP_LOGI(TAG, "Ready to receive %u bytes on stdin", (unsigned)expected_size);
+    while (received < expected_size) {
+        size_t chunk = fread(buffer + received, 1, expected_size - received, stdin);
+        if (chunk == 0) {
+            if (feof(stdin)) {
+                break;
+            }
+            if (ferror(stdin)) {
+                ESP_LOGE(TAG, "Error while reading uploaded image data");
+                return false;
+            }
+        }
+        received += chunk;
+    }
+
+    if (received != expected_size) {
+        ESP_LOGE(TAG, "Incomplete upload: received %u/%u bytes", (unsigned)received, (unsigned)expected_size);
+        return false;
+    }
+
+    return true;
+}
+
+static int upload_image_cli_handler(int argc, char *argv[])
+{
+    size_t expected_size = CAMERA_FRAME_SIZE;
+
+    if (argc == 2) {
+        char *end_ptr = NULL;
+        unsigned long parsed_size = strtoul(argv[1], &end_ptr, 10);
+        if (end_ptr == argv[1] || *end_ptr != '\0' || parsed_size == 0) {
+            ESP_LOGE(TAG, "Invalid upload size: %s", argv[1]);
+            return 0;
+        }
+        expected_size = (size_t)parsed_size;
+    } else if (argc != 1) {
+        ESP_LOGE(TAG, "Usage: upload_image [byte_count]");
+        return 0;
+    }
+
+    if (expected_size != CAMERA_FRAME_SIZE) {
+        ESP_LOGW(TAG, "This pipeline expects a raw %u-byte RGB565 frame. The configured frame size is %u bytes.",
+             (unsigned)expected_size, (unsigned)CAMERA_FRAME_SIZE);
+    }
+
+    uint8_t *upload_buffer = heap_caps_malloc(expected_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (upload_buffer == NULL) {
+        ESP_LOGE(TAG, "Failed to allocate upload buffer");
+        return 0;
+    }
+
+    ESP_LOGI(TAG, "Send the image bytes now. The buffer should contain raw RGB565 data.");
+    bool received = receive_binary_payload(upload_buffer, expected_size);
+    if (!received) {
+        heap_caps_free(upload_buffer);
+        return 0;
+    }
+
+    if (expected_size != CAMERA_FRAME_SIZE) {
+        ESP_LOGE(TAG, "Uploaded image size must match the configured frame size (%u bytes)",
+                 (unsigned)CAMERA_FRAME_SIZE);
+        heap_caps_free(upload_buffer);
+        return 0;
+    }
+
+    ESP_LOGI(TAG, "Uploaded image received, starting inference");
+    if (!process_inference_frame(upload_buffer)) {
+        ESP_LOGE(TAG, "Inference failed for uploaded image");
+    }
+    heap_caps_free(upload_buffer);
+    return 0;
+}
+
+static void register_console_commands(void)
+{
+    esp_console_register_help_command();
+
+    esp_console_cmd_t upload_command = {
+        .command = "upload_image",
+        .help = "upload_image [byte_count]",
+        .hint = "defaults to the configured frame size",
+        .func = upload_image_cli_handler,
+    };
+
+    ESP_ERROR_CHECK(esp_console_cmd_register(&upload_command));
+}
+
+static void start_console(void)
+{
+    static bool console_started = false;
+    if (console_started) {
+        return;
+    }
+
+    esp_console_repl_t *repl = NULL;
+    esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
+
+#if defined(CONFIG_ESP_CONSOLE_UART_DEFAULT) || defined(CONFIG_ESP_CONSOLE_UART_CUSTOM)
+    esp_console_dev_uart_config_t hw_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_console_new_repl_uart(&hw_config, &repl_config, &repl));
+#elif defined(CONFIG_ESP_CONSOLE_USB_CDC)
+    esp_console_dev_usb_cdc_config_t hw_config = ESP_CONSOLE_DEV_CDC_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_console_new_repl_usb_cdc(&hw_config, &repl_config, &repl));
+#elif defined(CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG)
+    esp_console_dev_usb_serial_jtag_config_t hw_config = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_console_new_repl_usb_serial_jtag(&hw_config, &repl_config, &repl));
+#else
+#error Unsupported console type
+#endif
+
+    register_console_commands();
+    ESP_ERROR_CHECK(esp_console_start_repl(repl));
+    console_started = true;
 }
 
 static bool wait_for_fragment_ack(uint16_t image_id, uint16_t fragment_index, uint16_t fragment_count)
@@ -243,56 +404,7 @@ static void edge_task(void* pvParameters) {
     (void)pvParameters;
 
     ESP_LOGI(TAG, "Edge device task started");
-
-    if (!camera_init()) {
-        ESP_LOGE(TAG, "Failed to initialize camera");
-        return;
-    }
-    if (!inference_wrapper_init()) {
-        ESP_LOGE(TAG, "Failed to initialize inference wrapper");
-        return;
-    }
-
-    g_frame_buffer = heap_caps_malloc(CAMERA_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (g_frame_buffer == NULL) {
-        ESP_LOGE(TAG, "Failed to allocate camera frame buffer");
-        return;
-    }
-
     while (1) {
-        if (!camera_capture_frame(g_frame_buffer)) {
-            ESP_LOGE(TAG, "Failed to capture camera frame");
-            g_messages_failed++;
-            vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
-            continue;
-        }
-
-        inference_result_t inference_result = {0};
-        bool inference_success = inference_wrapper_run(g_frame_buffer, &inference_result);
-        const char *label = inference_success && inference_result.class_name != NULL ?
-                            inference_result.class_name : "InferenceError";
-        float accuracy = inference_success ? inference_result.accuracy : 0.0f;
-        uint8_t result_packet[MESSAGE_MAX_PACKET_SIZE];
-        size_t packet_length = 0;
-        if (!message_encode_result(result_packet, sizeof(result_packet), ++g_message_id, label,
-                                   accuracy_to_per_mille(accuracy), &packet_length)) {
-            ESP_LOGE(TAG, "Failed to encode result packet");
-            g_messages_failed++;
-            vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
-            continue;
-        }
-        const uint8_t *packet = result_packet;
-        ESP_LOGI(TAG, "Sending inference result");
-        if (send_packet(packet, packet_length)) {
-            led_blink(1, 50);
-        } else {
-            ESP_LOGE(TAG, "LoRa transmit failed");
-        }
-
-        if (!send_raw_image(g_frame_buffer, CAMERA_FRAME_SIZE)) {
-            ESP_LOGE(TAG, "Raw image transmission failed");
-        }
-        
         vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
     }
 }
@@ -366,6 +478,23 @@ void app_main(void) {
     
     // Initialize LED
     led_init();
+
+    if (!inference_wrapper_init()) {
+        ESP_LOGE(TAG, "Failed to initialize inference wrapper");
+        while (1) {
+            led_blink(4, 100);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+
+    g_lora_mutex = xSemaphoreCreateMutex();
+    if (g_lora_mutex == NULL) {
+        ESP_LOGE(TAG, "Failed to create LoRa mutex");
+        while (1) {
+            led_blink(4, 100);
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
     
     // Initialize LoRa handler
     if (!lora_init(&g_lora, &g_lora_config)) {
@@ -377,8 +506,10 @@ void app_main(void) {
     }
     
     ESP_LOGI(TAG, "All subsystems initialized");
-    ESP_LOGI(TAG, "Starting message transmission...");
+    ESP_LOGI(TAG, "Waiting for UART image uploads...");
     ESP_LOGI(TAG, "");
+
+    start_console();
     
     // Signal ready with LED
     led_blink(3, 100);
@@ -386,17 +517,6 @@ void app_main(void) {
     // ================================================================
     // CREATE TASKS
     // ================================================================
-    
-    // Main edge task (high priority)
-    xTaskCreatePinnedToCore(
-        edge_task,           // Task function
-        "edge_task",         // Name
-        8192,               // Stack size (bytes)
-        NULL,               // Parameters
-        5,                  // Priority (0-25, higher = more important)
-        NULL,               // Task handle
-        0                  // Core 0 (PRO CPU)
-    );
     
     // Statistics task (low priority)
     xTaskCreatePinnedToCore(

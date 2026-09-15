@@ -1,5 +1,7 @@
 #include "esp_log.h"
 #include "models.h"
+#include <cmath>
+#include <cstring>
 
 // Include TFLM
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
@@ -88,7 +90,7 @@ bool inference_init()
 int8_t *inference_put_features(const float *features)
 {
     // Quantize the feature matrix from float to int8 into the interpreter's input tensor
-    for (size_t i = 0; i < IMAGE_WIDTH * IMAGE_HEIGHT * 3; ++i)
+    for (size_t i = 0; i < static_cast<size_t>(input->bytes); ++i)
     {
         float val_quant_float = roundf(features[i] / input->params.scale) + input->params.zero_point;
         if (val_quant_float > 127.0f)
