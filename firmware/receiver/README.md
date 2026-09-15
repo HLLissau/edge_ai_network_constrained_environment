@@ -4,12 +4,12 @@
 
 ## Overview
 
-This firmware runs on the **ESP32S3 receiver device** using **ESP-IDF** (Espressif IoT Development Framework). It receives JSON messages from the edge device via LoRa (RFM96W 433 MHz) and forwards them to the laptop via UART-over-USB for processing and storage in PostgreSQL.
+This firmware runs on the **ESP32S3 receiver device** using **ESP-IDF** (Espressif IoT Development Framework). It receives JSON messages from the edge device over LoRa (RFM96W 433 MHz) and forwards them to the laptop via UART-over-USB for processing and storage in PostgreSQL. The active project direction is the ImageWoof edge-classification workflow, where the receiver acts as the LoRa-to-UART bridge between the trained classifier and the laptop ingestion layer.
 
-**✅ Status: Built, flashed, and transmitting test messages**
+**✅ Status: Built, flashed, and forwarding messages in validation mode**
 - Hardware: ESP32S3 receiver connected on COM6
-- UART: 115200 baud, forwarding test messages every 2 seconds
-- Mode: PoC (test message generator active)
+- UART: 115200 baud, forwarding payloads every 2 seconds in validation mode
+- Mode: validation / test message generation for end-to-end pipeline checks
 - **Full pipeline verification**: ✅ Receiver → UART → Laptop → PostgreSQL working
   - ✅ Laptop receiver filters ESP32 logs and processes JSON
   - ✅ Both message types stored in PostgreSQL with edge timestamps
@@ -49,7 +49,7 @@ firmware/receiver/
 - **ESP-IDF Native**: Uses ESP-IDF APIs (UART driver, FreeRTOS, esp_log)
 - **FreeRTOS Multitasking**: Separate tasks for receiver, forwarder, and statistics
 - **Modular Architecture**: Clean separation of concerns with proper component structure
-- **Test Mode**: Generates test messages when `CONFIG_TEST_MODE=y` for pipeline validation
+- **Validation Mode**: Generates synthetic payloads when `CONFIG_TEST_MODE=y` so the end-to-end pipeline can be checked before real imagewoof inference output is active
 - **Centralized Statistics**: Thread-safe statistics tracking with mutex protection
 - **LED Feedback**: Visual status indication (GPIO 2)
 - **JSON Validation**: Efficient single-parse validation with `message_validate_and_detect()`
@@ -106,7 +106,7 @@ firmware/receiver/
 
 - **ESP32S3 Dev Board** (e.g., Seed Studio Xiao ESP32S3)
 - **USB Cable** - For UART-over-USB to laptop
-- **RFM96W 433 MHz Module** (for final implementation, optional for PoC)
+- **RFM96W 433 MHz Module** (for the active wireless path)
 
 ## Setup & Installation
 
@@ -271,16 +271,16 @@ idf.py --port COM3 monitor
 
 Press `Ctrl+]` to exit monitor.
 
-## PoC Testing (Test Mode)
+## Validation / Test Mode
 
-### What Happens in Test Mode
+### What Happens in Validation Mode
 
 When `TEST_MODE=y` (default):
 
-1. The receiver **generates test messages** instead of listening for LoRa
+1. The receiver **generates synthetic messages** instead of listening for LoRa
 2. Alternates between `results` and `rawData` message types
-3. Sends messages continuously via UART to laptop
-4. Allows validation of **Receiver → Laptop → PostgreSQL** pipeline
+3. Sends messages continuously via UART to the laptop
+4. Allows validation of the **Receiver → Laptop → PostgreSQL** pipeline before real ImageWoof inference traffic is active
 
 ### Expected Output
 
@@ -291,14 +291,14 @@ I (1234) MAIN: ESP-IDF Version: v5.0.0
 I (1234) MAIN: ========================================
 I (1234) MAIN: 
 I (1234) MAIN: Chip: esp32s3, Cores: 2, Revision: 0
-I (1234) MAIN: Mode: TEST (PoC)
+I (1234) MAIN: Mode: TEST (validation mode)
 I (1234) MAIN: 
 I (1245) MAIN: All subsystems initialized
 I (1245) MAIN: Waiting for messages...
 I (1245) MAIN: 
 I (1250) MAIN: Receiver task started
 I (1250) MAIN: Statistics task started
-I (1255) LoRa: LoRa handler in PoC mode - test message generator active
+I (1255) LoRa: LoRa handler in validation mode - synthetic test payload generator active
 I (1260) UART: Initialized UART0 at 115200 baud (TX: 43, RX: 44)
 I (1270) MAIN: Forwarded message: {"timestamp":"2026-08-21T12:34:56Z","result":{"Name":"TestInference_0","accuracy":0.85}}
 I (2270) MAIN: Forwarded message: {"timestamp":"2026-08-21T12:34:58Z","bitstring":"01010101010101010101","sizeOfBitstring":20}
@@ -325,7 +325,7 @@ I (2270) MAIN: Forwarded message: {"timestamp":"2026-08-21T12:34:58Z","bitstring
 
 ## Transition to Production
 
-To switch from PoC test mode to real LoRa reception:
+To switch from validation mode to real LoRa reception in the ImageWoof pipeline:
 
 ### 1. Disable Test Mode
 

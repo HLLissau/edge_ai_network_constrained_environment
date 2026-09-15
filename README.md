@@ -1,4 +1,4 @@
-# Embedded AI Edge Device with LoRa Communication
+# Embedded AI Edge Device with ImageWoof Classification
 
 **DTU Masters Thesis Project: Embedded AI in Network-Constrained Devices**
 
@@ -6,13 +6,31 @@
 
 ## Overview
 
-This project implements an embedded AI edge device system that communicates sensor data and inference results over LoRa to a receiver, which forwards the data to a laptop for processing and storage. The system is designed for network-constrained environments and serves as the foundation for researching AI deployment on resource-limited hardware.
+This repository contains the active implementation of an embedded AI edge pipeline for image classification using an ImageWoof-trained model on the ESP32-S3-Sense platform. The project has moved away from the earlier proof-of-concept and facial-recognition work and now focuses on a compact, deployable ImageWoof classifier that runs on the edge device and communicates results over LoRa to a receiver and laptop pipeline.
 
 ### Core Concept
-- **Edge AI**: AI inference runs on an ESP32S3 Sense microcontroller
+- **Edge AI**: Image classification runs on an ESP32S3 Sense using a compact TensorFlow Lite model
+- **Model Training**: The training workflow lives in `ImageWoofTraining/` and exports the final model to the firmware tree
 - **LoRa Communication**: Low-power, long-range wireless transmission using RFM96W 433 MHz modules
-- **Cloud Processing**: Laptop receives data via UART-over-USB for additional processing and database storage
-- **Dual Data Path**: Supports both processed "results" and raw sensor "rawData" packages
+- **Cloud Processing**: The receiver forwards UART data to the laptop for processing, validation, and database storage
+- **Active Workflow**: Results and sensor payloads are sent through the same end-to-end pipeline used for model evaluation and system validation
+
+---
+
+## Current Status
+
+**Active focus: ImageWoof-based edge classification pipeline**
+
+### Active components
+- [x] ImageWoof training pipeline in `ImageWoofTraining/`
+- [x] ESP32-S3 edge firmware with camera + inference + LoRa transmit path
+- [x] Receiver firmware for LoRa-to-UART forwarding
+- [x] Laptop communication components for data ingestion and storage
+- [x] Docker-based local tooling for model export and validation
+
+### Legacy / archived content
+- `poc_facial_training/` is kept as a historical reference for the earlier facial-recognition PoC work and is no longer the active project path
+- The current model work should be read from `ImageWoofTraining/README.md` and the edge firmware docs in `firmware/edge/`
 
 ---
 
@@ -22,229 +40,90 @@ This project implements an embedded AI edge device system that communicates sens
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
 │  Edge Device     │    │   Receiver       │    │    Laptop       │
 │  ESP32S3 Sense   │───▶│  ESP32S3         │───▶│  (Cloud Compute) │
-│  + RFM96W 433MHz │ LoRa │ + RFM96W 433MHz │ UART │  PostgreSQL     │
-│  + Camera        │    │                 │ over │  + Docker       │
-│  + Microphone    │    │                 │ USB  │  + Python        │
+│  + Camera        │ LoRa │ + RFM96W 433MHz │ UART │  PostgreSQL     │
+│  + ImageWoof     │    │                 │ over │  + Docker       │
+│  + LoRa TX       │    │                 │ USB  │  + Python        │
 └─────────────────┘    └─────────────────┘    └─────────────────┘
 ```
 
 ### Data Flow
 ```
-Edge Device → LoRa (RFM96W 433 MHz) → Receiver → UART-over-USB → Laptop → PostgreSQL
+Camera → ESP32-S3 inference → LoRa → Receiver → UART-over-USB → Laptop → PostgreSQL
 ```
 
 ### Message Types
-1. **results**: `{ timestamp, result: { Name, accuracy } }` - Inference results from edge
-2. **rawData**: `{ timestamp, bitstring, sizeOfBitstring }` - Raw sensor data for cloud processing (≤1024 bits)
+1. **results**: `{ timestamp, result: { Name, accuracy } }` - classification output from the edge device
+2. **rawData**: `{ timestamp, bitstring, sizeOfBitstring }` - raw payloads used for downstream validation and debugging
 
 ---
 
-## Current Status
-
-**Phase: Proof of Concept (PoC) - In Progress**
-
-### ✅ Completed
-- [x] Project documentation (PRD, READMEs)
-- [x] Directory structure created
-- [x] Laptop Python codebase:
-  - UART receiver module (`laptop/src/receiver.py`)
-  - Data processor module (`laptop/src/processor.py`)
-  - PostgreSQL storage module (`laptop/src/storage.py`)
-  - Docker configuration (Dockerfile, docker-compose.yml)
-  - Unit tests for all modules (49 tests)
-  - Test fixtures and pytest configuration
-  - Makefile for easy test execution
-- [x] Rigid testing requirements documented and enforced (82% coverage)
-- [x] Docker environment setup:
-  - PostgreSQL 15 container running and healthy
-  - Database schema auto-initialized
-  - `.env` file configured with COM3 and DB credentials
-- [x] UART receiver functional and tested:
-  - Serial connection established on COM3
-  - JSON parsing and validation working
-  - Message processing pipeline functional
-
-### ✅ Completed (Receiver)
-- [x] **Receiver firmware**: Built, flashed, and functional
-  - PoC mode generates test messages (results and rawData)
-  - UART forwarding to laptop working (115200 baud)
-  - Test messages sent every 2 seconds via UART
-  - Hardware verified on COM6
-
-### ✅ Completed (Edge Firmware - PoC)
-- [x] **Edge firmware**: Built and ready for flash
-  - PoC mode generates test messages (results and rawData)
-  - UART debugging output at 115200 baud
-  - FreeRTOS tasks with statistics
-  - JSON serialization for both message types
-
-### 🔄 In Progress
-- Hardware setup (Edge ESP32S3 with RFM96W module)
-
-### ⏳ Pending
-- Build and flash edge firmware to ESP32S3
-- Integration testing (Edge → LoRa → Receiver → UART → Laptop)
-- End-to-end pipeline verification
-
-### 📊 Current Status
-- **Docker/PostgreSQL**: ✅ Running (container: edge-ai-postgres, port: 5432)
-- **Laptop Component**: ✅ 100% functional with 82% test coverage
-- **All laptop tests passing**: ✅ 49/49
-- **UART Receiver**: ✅ Running and **receiving JSON messages from receiver on COM6**
-  - ✅ Both message types verified: results and rawData
-- **Hardware**: ✅ Receiver ESP32S3 connected and transmitting on COM6
-- **Receiver Firmware**: ✅ Built, flashed, and sending test messages
-- **Edge Firmware**: ⏳ Ready for development in `firmware/edge/` directory
-
-### ✅ Full Pipeline Verified (2026-08-21)
-**Complete pipeline working: Receiver → UART → Laptop → PostgreSQL**
-
-**Receiver firmware** (ESP32S3 on COM6, 115200 baud) successfully:
-1. Generates test messages in PoC mode
-2. Sends JSON messages via UART
-3. Laptop receiver filters ESP32 logs and processes JSON
-4. Data stored in PostgreSQL with edge timestamps preserved
-
-**Sample messages in database:**
-```json
-// results message
-{"timestamp": "1970-01-01T00:27:08Z", "result": {"Name": "TestInference_15", "accuracy": 0.85}}
-
-// rawData message  
-{"timestamp": "1970-01-01T00:27:06Z", "bitstring": "101010...1010", "sizeOfBitstring": 60}
-```
-
-**Database status:** ✅ 7 messages stored (4 rawData, 3 results) in `messages` table
-
----
-
-## Project Phases
-
-### Phase 1: Proof of Concept (PoC) - < 1 Week
-Establish the complete communication pipeline from edge to database.
-
-**Success Criteria:**
-- Edge device sends JSON messages via LoRa
-- Receiver forwards messages to laptop via UART-over-USB
-- Laptop stores messages in PostgreSQL with edge-generated timestamps
-- Basic retry mechanism for failed transmissions
-
-### Phase 2: Research - 3 Months
-After PoC, the project continues with agile sprints focusing on:
-- Transfer rate analysis
-- Latency measurement
-- Accuracy validation
-- Power usage optimization
-- Iterative feature expansion
-
----
-
-## Directory Structure
+## Repository Structure
 
 ```
 .
-├── README.md                     # This file - project overview
-├── firmware/                      # ESP32S3 firmware (edge + receiver)
-│   ├── edge/                      # Edge device firmware
-│   │   ├── CMakeLists.txt
-│   │   ├── sdkconfig.defaults
-│   │   ├── main/
-│   │   │   ├── CMakeLists.txt
-│   │   │   └── edge_main.c
-│   │   └── components/
-│   │       ├── config/
-│   │       ├── uart/
-│   │       ├── lora/
-│   │       ├── message/
-│   │       └── cjson/
-│   └── receiver/                  # Receiver firmware
-│       ├── CMakeLists.txt
-│       ├── sdkconfig.defaults
-│       ├── main/
-│       │   ├── CMakeLists.txt
-│       │   └── receiver_main.c
-│       └── components/
-│           ├── config/
-│           ├── uart/
-│           ├── lora/
-│           ├── message/
-│           └── cjson/
-├── laptop/                        # Laptop communication pipeline (PoC)
-│   ├── src/
-│   │   ├── receiver.py
-│   │   ├── processor.py
-│   │   └── storage.py
-│   ├── requirements.txt
+├── README.md                        # Project overview and active workflow
+├── ImageWoofTraining/               # Active training and export pipeline
+│   ├── README.md
+│   ├── docker-compose.yml
 │   ├── Dockerfile
-│   └── docker-compose.yml
-├── ai_training/                  # Laptop AI training project (post-PoC)
+│   ├── run.sh
+│   ├── export_model.py
+│   └── main.py
+├── firmware/
+│   ├── common/
+│   ├── edge/                       # Edge firmware for ImageWoof inference + LoRa TX
+│   └── receiver/                   # Receiver firmware for LoRa RX + UART forwarding
+├── laptop/                          # Laptop data ingestion and storage pipeline
 │   ├── src/
-│   │   ├── models/
-│   │   ├── datasets/
-│   │   └── training.py
-│   ├── requirements.txt
+│   ├── tests/
 │   ├── Dockerfile
-│   └── docker-compose.yml
-├── tests/                         # Test scripts
+│   ├── docker-compose.yml
+│   └── requirements.txt
+├── tests/
+│   ├── ai_tests/
 │   ├── edge_tests/
-│   ├── receiver_tests/
 │   ├── laptop_tests/
-│   └── ai_tests/
-└── Documentation/
-    └── Mistral/
-        ├── README.md           # Detailed development guide
-        └── PoC/
-            └── prd.md          # Product Requirements Document
+│   └── receiver_tests/
+├── Documentation/
+│   └── Mistral/
+│       ├── README.md
+│       └── PoC/
+│           └── prd.md            # Historical project requirements note
+├── poc_facial_training/             # Legacy / archived facial-recognition PoC
+│   ├── README.md
+│   └── DESIGN_AND_IMPLEMENTATION.md
+├── TrainedModels/
+│   ├── models.c
+│   └── models.h
+└── ImageWoofTraining/gen/           # Generated model export outputs
 ```
 
 ---
 
-## Hardware Components
+## Active Project Workflow
 
-| Component | Model | Role | Language |
-|-----------|-------|------|----------|
-| Edge Device | Seed Studio Xiao ESP32S3 Sense | AI inference, LoRa TX | C |
-| LoRa Module | RFM96W 433 MHz | Wireless communication | - |
-| Receiver | ESP32S3 | LoRa RX, UART forwarding | C |
-| Cloud Compute | Laptop | Data processing, storage | Python |
-| Database | PostgreSQL | Data persistence | - |
+### 1. Train the model
+Use the ImageWoof training pipeline in `ImageWoofTraining/` to:
+- download and prepare the ImageWoof dataset
+- train a compact classifier
+- quantize it to TensorFlow Lite
+- export generated model files into the firmware tree
 
----
+### 2. Run the edge firmware
+The firmware in `firmware/edge/` is responsible for:
+- capturing camera frames
+- running inference with the exported model
+- formatting a JSON result message
+- sending that message over LoRa
 
-## Software Stack
+### 3. Receive and forward data
+The receiver firmware in `firmware/receiver/` handles:
+- receiving LoRa traffic
+- validating message structure
+- forwarding data over UART to the laptop
 
-| Component | Technology |
-|-----------|------------|
-| Edge Firmware | ESP-IDF / Arduino framework |
-| LoRa Library | RadioLib (recommended) |
-| Laptop Runtime | Python 3.x |
-| Database | PostgreSQL |
-| Containerization | Docker + Docker Compose |
-| Development | Cross-platform (Linux/Windows) |
-
----
-
-## Quick Start
-
-### For a Fresh Session or New Developer
-
-1. **Read the documentation:**
-   - Start with this `README.md` for project overview
-   - See `Documentation/Mistral/README.md` for development details, Kanban board, and implementation steps
-   - Review `Documentation/Mistral/PoC/prd.md` for full requirements
-
-2. **Set up the project structure:**
-   ```bash
-   # From the repository root
-   mkdir -p firmware/edge/src firmware/edge/include firmware/receiver/src firmware/receiver/include
-   mkdir -p laptop/src tests/edge_tests tests/receiver_tests tests/laptop_tests
-   mkdir -p ai_training/src tests/ai_tests
-   ```
-
-3. **Begin with PoC:**
-   - Follow the Kanban board in `Documentation/Mistral/README.md`
-   - Start with hardware setup and development environment
-   - Use the testing checklist to verify each component
+### 4. Store and analyse the results
+The laptop pipeline in `laptop/` ingests the UART stream, parses incoming messages, and stores them in PostgreSQL for validation and analysis.
 
 ---
 
@@ -252,9 +131,24 @@ After PoC, the project continues with agile sprints focusing on:
 
 | Document | Location | Purpose |
 |----------|----------|---------|
-| Project Overview | `README.md` | High-level project description |
-| Development Guide | `Documentation/Mistral/README.md` | Implementation steps, Kanban, resources |
-| Product Requirements | `Documentation/Mistral/PoC/prd.md` | Full technical specifications |
+| Project Overview | `README.md` | Current ImageWoof-based project summary |
+| Training Pipeline | `ImageWoofTraining/README.md` | Model training, export, and validation workflow |
+| Edge Firmware | `firmware/edge/README.md` | ESP32-S3 inference and transmission firmware |
+| Receiver Firmware | `firmware/receiver/README.md` | LoRa receiver and UART forwarder |
+| Development Notes | `Documentation/Mistral/README.md` | Historical / active implementation notes |
+| Legacy PoC | `poc_facial_training/README.md` | Archived facial-recognition prototype |
+
+---
+
+## Quick Start
+
+1. Review the active training workflow in `ImageWoofTraining/README.md`.
+2. Build and export the model so the firmware tree receives the generated model files.
+3. Flash the edge firmware from `firmware/edge/`.
+4. Flash the receiver firmware from `firmware/receiver/`.
+5. Run the laptop pipeline and verify end-to-end message flow.
+
+> The repository is no longer organized around the old facial-recognition PoC. The active model is ImageWoof, and the documentation should be read with that workflow in mind.
 
 ---
 
