@@ -12,11 +12,8 @@ services:
       - .env
     environment:
       - PYTHONUNBUFFERED=1
-      - TF_ENABLE_ONEDNN_OPTS=0
-      - TF_NUM_INTRAOP_THREADS=4
-      - TF_NUM_INTEROP_THREADS=2
       - OMP_NUM_THREADS=4
-    cpus: 20.0
+    cpus: 16.0
     mem_limit: 48g
     shm_size: 8g
     working_dir: /workspace/ImageWoofTraining

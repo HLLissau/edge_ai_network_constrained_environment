@@ -3,4 +3,3 @@ scikit-learn
 matplotlib
 pillow
 seaborn
-tensorflow

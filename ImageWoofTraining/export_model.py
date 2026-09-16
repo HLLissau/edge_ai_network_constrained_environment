@@ -3,64 +3,39 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import tensorflow as tf
+import torch
+from PIL import Image
 
-from utils import ensure_dir, save_rgb565_binary, write_label_header, write_model_c_file, write_model_h_file, write_manifest_csv
-
-
-def _load_image_for_representative_dataset(path: str, image_width: int, image_height: int) -> np.ndarray:
-    image = tf.io.read_file(path)
-    image = tf.image.decode_jpeg(image, channels=3)
-    image = tf.image.resize(image, [image_height, image_width], method="bilinear")
-    image = tf.cast(image, tf.float32) / 255.0
-    return image.numpy()
+from utils import ensure_dir, save_rgb565_binary, write_json, write_label_header, write_manifest_csv
 
 
-def export_quantized_model(
-    model: tf.keras.Model,
+def save_export_artifacts(
+    model: torch.nn.Module,
+    num_classes: int,
     representative_paths: list[str],
+    class_names: list[str],
     input_width: int,
     input_height: int,
-    class_names: list[str],
     output_dir: str | Path,
     firmware_dir: str | Path,
-    image_name: str = "imagewoof_model",
-) -> bytes:
+) -> None:
+    """Save everything export_tflite.py needs to run the int8 quantization step (Linux/Docker only, see README)."""
     output_dir = ensure_dir(output_dir)
-    firmware_dir = ensure_dir(firmware_dir)
 
-    converter = tf.lite.TFLiteConverter.from_keras_model(model)
-    converter.optimizations = [tf.lite.Optimize.DEFAULT]
+    torch.save(model.state_dict(), output_dir / "model_checkpoint.pt")
 
-    def representative_dataset():
-        for path in representative_paths[: min(256, len(representative_paths))]:
-            sample = _load_image_for_representative_dataset(path, input_width, input_height)
-            yield [np.expand_dims(sample.astype(np.float32), axis=0)]
-
-    converter.representative_dataset = representative_dataset
-    converter.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS_INT8]
-    converter.inference_input_type = tf.int8
-    converter.inference_output_type = tf.int8
-
-    tflite_model = converter.convert()
-    tflite_path = output_dir / f"{image_name}.tflite"
-    tflite_path.write_bytes(tflite_model)
-
-    write_model_c_file(firmware_dir / "models.c", tflite_model)
-    write_model_h_file(
-        firmware_dir / "include" / "models.h",
+    representative_sample = representative_paths[: min(256, len(representative_paths))]
+    write_json(
+        output_dir / "export_config.json",
         {
-            "MODEL_NAME": "models",
-            "IMAGE_NORMALIZATION": "0_1",
-            "IMAGE_WIDTH": input_width,
-            "IMAGE_HEIGHT": input_height,
-            "IMAGE_CHANNELS": 3,
-            "NUM_CLASSES": len(class_names),
+            "num_classes": num_classes,
+            "class_names": class_names,
+            "input_width": input_width,
+            "input_height": input_height,
+            "representative_paths": representative_sample,
+            "firmware_dir": str(firmware_dir),
         },
-        [],
     )
-    write_label_header(firmware_dir / "include" / "imagewoof_labels.h", class_names)
-    return tflite_model
 
 
 def export_reserved_holdout(
@@ -79,16 +54,13 @@ def export_reserved_holdout(
 
     rows = []
     for index, (path, label) in enumerate(zip(image_paths, labels)):
-        image_bytes = tf.io.read_file(path)
-        image_rgb = tf.image.decode_jpeg(image_bytes, channels=3)
+        image_rgb = Image.open(path).convert("RGB")
 
-        model_image = tf.image.resize(image_rgb, [model_height, model_width], method="bilinear")
-        model_image = tf.cast(tf.clip_by_value(model_image, 0.0, 255.0), tf.uint8).numpy()
+        model_image = np.asarray(image_rgb.resize((model_width, model_height), Image.BILINEAR), dtype=np.uint8)
         model_rgb565_path = rgb565_model_dir / f"sample_{index:05d}.bin"
         save_rgb565_binary(model_rgb565_path, model_image)
 
-        upload_image = tf.image.resize(image_rgb, [upload_height, upload_width], method="bilinear")
-        upload_image = tf.cast(tf.clip_by_value(upload_image, 0.0, 255.0), tf.uint8).numpy()
+        upload_image = np.asarray(image_rgb.resize((upload_width, upload_height), Image.BILINEAR), dtype=np.uint8)
         upload_rgb565_path = rgb565_upload_dir / f"sample_{index:05d}.bin"
         save_rgb565_binary(upload_rgb565_path, upload_image)
 
@@ -109,3 +81,4 @@ def export_reserved_holdout(
         )
 
     write_manifest_csv(output_dir / "manifest.csv", rows)
+

@@ -1,0 +1,5 @@
+litert-torch
+torchao
+torch
+pillow
+numpy

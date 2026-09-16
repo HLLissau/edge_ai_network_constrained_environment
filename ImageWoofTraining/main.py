@@ -1,23 +1,23 @@
 from __future__ import annotations
 
-import json
 import os
 import random
 import re
+from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
-import tensorflow as tf
+import torch
+import torch.nn as nn
 from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import train_test_split
 from sklearn.utils.class_weight import compute_class_weight
+from torch.utils.data import DataLoader
 
-from export_model import export_quantized_model, export_reserved_holdout
+from dataset import ImageWoofDataset
+from export_model import export_reserved_holdout, save_export_artifacts
+from model_arch import ImageWoofCNN
 from utils import ensure_dir, plot_confusion_matrix, write_json
-
-
-os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
-tf.get_logger().setLevel("ERROR")
 
 RANDOM_SEED = 42
 INPUT_WIDTH = int(os.environ.get("IMAGEWOOF_INPUT_WIDTH", "320"))
@@ -25,13 +25,17 @@ INPUT_HEIGHT = int(os.environ.get("IMAGEWOOF_INPUT_HEIGHT", "240"))
 BATCH_SIZE = int(os.environ.get("IMAGEWOOF_BATCH_SIZE", "32"))
 EPOCHS = int(os.environ.get("IMAGEWOOF_EPOCHS", "30"))
 VALIDATION_SPLIT = float(os.environ.get("IMAGEWOOF_VALIDATION_SPLIT", "0.1"))
-PREFETCH_BUFFER = int(os.environ.get("IMAGEWOOF_PREFETCH_BUFFER", "1"))
-PARALLEL_CALLS = int(os.environ.get("IMAGEWOOF_PARALLEL_CALLS", "2"))
+NUM_WORKERS = int(os.environ.get("IMAGEWOOF_PARALLEL_CALLS", "2"))
 AUGMENTATION_PAD = 8
 INITIAL_LEARNING_RATE = float(os.environ.get("IMAGEWOOF_INITIAL_LR", "0.0008"))
 WEIGHT_DECAY = float(os.environ.get("IMAGEWOOF_WEIGHT_DECAY", "1e-5"))
 LABEL_SMOOTHING = float(os.environ.get("IMAGEWOOF_LABEL_SMOOTHING", "0.05"))
 CLASS_WEIGHT_MODE = os.environ.get("IMAGEWOOF_CLASS_WEIGHT", "auto").strip().lower()
+EARLY_STOPPING_PATIENCE = 10
+EARLY_STOPPING_MIN_DELTA = 1e-3
+LR_PATIENCE = 4
+LR_FACTOR = 0.5
+LR_MIN = 1e-5
 
 DATASET_ROOT = Path(os.environ.get("IMAGEWOOF_DATASET_ROOT", "../data/imagewoof2-320"))
 TRAIN_ROOT = DATASET_ROOT / "train"
@@ -93,89 +97,16 @@ def collect_samples(root: Path, class_dirs: list[Path]) -> tuple[list[str], list
     return image_paths, labels
 
 
-def augment_image(image: tf.Tensor, label: tf.Tensor) -> tuple[tf.Tensor, tf.Tensor]:
-    image = tf.pad(image, [[AUGMENTATION_PAD, AUGMENTATION_PAD], [AUGMENTATION_PAD, AUGMENTATION_PAD], [0, 0]], mode="REFLECT")
-    image = tf.image.random_crop(image, [INPUT_HEIGHT, INPUT_WIDTH, 3])
-    image = tf.image.random_flip_left_right(image)
-    image = tf.image.random_contrast(image, 0.85, 1.15)
-    image = tf.image.random_brightness(image, 0.08)
-    image = tf.image.random_saturation(image, 0.9, 1.1)
-    return image, label
-
-
-def decode_image(path: tf.Tensor, label: tf.Tensor) -> tuple[tf.Tensor, tf.Tensor]:
-    raw = tf.io.read_file(path)
-    image = tf.image.decode_jpeg(raw, channels=3)
-    image = tf.image.resize(image, [INPUT_HEIGHT, INPUT_WIDTH], method="bilinear")
-    image = tf.cast(image, tf.float32) / 255.0
-    image = tf.clip_by_value(image, 0.0, 1.0)
-    return image, label
-
-
-def build_dataset(image_paths: list[str], labels: list[int], training: bool) -> tf.data.Dataset:
-    dataset = tf.data.Dataset.from_tensor_slices((image_paths, labels))
-    if training:
-        # Shuffle file paths (small strings) before decode to avoid buffering full image tensors.
-        dataset = dataset.shuffle(
-            buffer_size=max(256, len(image_paths)),
-            seed=RANDOM_SEED,
-            reshuffle_each_iteration=True,
-        )
-    parallel_calls = tf.data.AUTOTUNE if PARALLEL_CALLS <= 0 else PARALLEL_CALLS
-    dataset = dataset.map(decode_image, num_parallel_calls=parallel_calls)
-    if training:
-        dataset = dataset.map(augment_image, num_parallel_calls=parallel_calls)
-    dataset = dataset.batch(BATCH_SIZE)
-    if PREFETCH_BUFFER <= 0:
-        dataset = dataset.prefetch(tf.data.AUTOTUNE)
-    else:
-        dataset = dataset.prefetch(PREFETCH_BUFFER)
-    return dataset
-
-
-def make_model(num_classes: int) -> tf.keras.Model:
-    inputs = tf.keras.Input(shape=(INPUT_HEIGHT, INPUT_WIDTH, 3), name="image")
-    x = tf.keras.layers.Conv2D(16, 3, padding="same", activation="relu")(inputs)
-    x = tf.keras.layers.BatchNormalization()(x)
-    x = tf.keras.layers.MaxPooling2D()(x)
-    x = tf.keras.layers.SeparableConv2D(32, 3, padding="same", activation="relu")(x)
-    x = tf.keras.layers.BatchNormalization()(x)
-    x = tf.keras.layers.MaxPooling2D()(x)
-    x = tf.keras.layers.SeparableConv2D(64, 3, padding="same", activation="relu")(x)
-    x = tf.keras.layers.BatchNormalization()(x)
-    x = tf.keras.layers.SeparableConv2D(64, 3, padding="same", activation="relu")(x)
-    x = tf.keras.layers.BatchNormalization()(x)
-    x = tf.keras.layers.SeparableConv2D(64, 3, padding="same", activation="relu")(x)
-    x = tf.keras.layers.BatchNormalization()(x)
-    x = tf.keras.layers.GlobalAveragePooling2D()(x)
-    x = tf.keras.layers.Dropout(0.3)(x)
-    x = tf.keras.layers.Dense(96, activation="relu")(x)
-    outputs = tf.keras.layers.Dense(num_classes, activation="softmax")(x)
-
-    model = tf.keras.Model(inputs=inputs, outputs=outputs, name="imagewoof_cnn")
-    if WEIGHT_DECAY > 0.0:
-        optimizer = tf.keras.optimizers.AdamW(learning_rate=INITIAL_LEARNING_RATE, weight_decay=WEIGHT_DECAY)
-    else:
-        optimizer = tf.keras.optimizers.Adam(learning_rate=INITIAL_LEARNING_RATE)
-    try:
-        loss = tf.keras.losses.SparseCategoricalCrossentropy(label_smoothing=LABEL_SMOOTHING)
-    except TypeError:
-        loss = tf.keras.losses.SparseCategoricalCrossentropy()
-    model.compile(
-        optimizer=optimizer,
-        loss=loss,
-        metrics=["accuracy"],
-    )
-    return model
-
-
-def compute_class_weights(labels: list[int]) -> dict[int, float]:
+def compute_class_weights(labels: list[int]) -> np.ndarray:
     classes = np.unique(labels)
     weights = compute_class_weight(class_weight="balanced", classes=classes, y=np.array(labels))
-    return {int(class_index): float(weight) for class_index, weight in zip(classes, weights)}
+    full_weights = np.ones(int(np.max(classes)) + 1, dtype=np.float32)
+    for class_index, weight in zip(classes, weights):
+        full_weights[int(class_index)] = float(weight)
+    return full_weights
 
 
-def resolve_class_weight(labels: list[int]) -> dict[int, float] | None:
+def resolve_class_weight(labels: list[int]) -> np.ndarray | None:
     if CLASS_WEIGHT_MODE in {"off", "false", "0", "no"}:
         return None
     if CLASS_WEIGHT_MODE in {"on", "true", "1", "yes"}:
@@ -191,10 +122,43 @@ def resolve_class_weight(labels: list[int]) -> dict[int, float] | None:
     return None
 
 
+def run_epoch(model, loader, device, criterion, optimizer=None) -> tuple[float, float]:
+    training = optimizer is not None
+    model.train(training)
+    total_loss, correct, total = 0.0, 0, 0
+    for images, labels in loader:
+        images, labels = images.to(device, non_blocking=True), labels.to(device, non_blocking=True)
+        with torch.set_grad_enabled(training):
+            outputs = model(images)
+            loss = criterion(outputs, labels)
+            if training:
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+        total_loss += loss.item() * images.size(0)
+        correct += (outputs.argmax(dim=1) == labels).sum().item()
+        total += images.size(0)
+    return total_loss / total, correct / total
+
+
+@torch.no_grad()
+def predict_all(model, loader, device) -> tuple[np.ndarray, np.ndarray]:
+    model.eval()
+    all_preds, all_labels = [], []
+    for images, labels in loader:
+        outputs = model(images.to(device))
+        all_preds.append(outputs.argmax(dim=1).cpu().numpy())
+        all_labels.append(labels.numpy())
+    return np.concatenate(all_preds), np.concatenate(all_labels)
+
+
 def main() -> None:
     random.seed(RANDOM_SEED)
     np.random.seed(RANDOM_SEED)
-    tf.random.set_seed(RANDOM_SEED)
+    torch.manual_seed(RANDOM_SEED)
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Using device: {device}" + (f" ({torch.cuda.get_device_name(0)})" if device.type == "cuda" else ""))
 
     train_class_dirs = discover_class_folders(TRAIN_ROOT)
     reserved_class_dirs = discover_class_folders(RESERVED_ROOT)
@@ -219,45 +183,73 @@ def main() -> None:
         stratify=train_labels,
     )
 
-    train_dataset = build_dataset(train_paths, train_labels, training=True)
-    val_dataset = build_dataset(val_paths, val_labels, training=False)
-    reserved_dataset = build_dataset(reserved_paths, reserved_labels, training=False)
+    train_dataset = ImageWoofDataset(train_paths, train_labels, INPUT_HEIGHT, INPUT_WIDTH, training=True, pad=AUGMENTATION_PAD)
+    val_dataset = ImageWoofDataset(val_paths, val_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False)
+    reserved_dataset = ImageWoofDataset(reserved_paths, reserved_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False)
+
+    pin_memory = device.type == "cuda"
+    train_loader = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True, num_workers=NUM_WORKERS, pin_memory=pin_memory)
+    val_loader = DataLoader(val_dataset, batch_size=BATCH_SIZE, shuffle=False, num_workers=NUM_WORKERS, pin_memory=pin_memory)
+    reserved_loader = DataLoader(reserved_dataset, batch_size=BATCH_SIZE, shuffle=False, num_workers=NUM_WORKERS, pin_memory=pin_memory)
 
     class_weight = resolve_class_weight(train_labels)
+    class_weight_tensor = torch.tensor(class_weight, dtype=torch.float32).to(device) if class_weight is not None else None
 
-    model = make_model(len(class_names))
-    model.summary()
+    model = ImageWoofCNN(len(class_names)).to(device)
+    print(model)
 
-    callbacks = [
-        tf.keras.callbacks.EarlyStopping(monitor="val_loss", patience=10, restore_best_weights=True, min_delta=1e-3),
-        tf.keras.callbacks.ReduceLROnPlateau(monitor="val_loss", factor=0.5, patience=4, min_lr=1e-5),
-    ]
+    if WEIGHT_DECAY > 0.0:
+        optimizer = torch.optim.AdamW(model.parameters(), lr=INITIAL_LEARNING_RATE, weight_decay=WEIGHT_DECAY)
+    else:
+        optimizer = torch.optim.Adam(model.parameters(), lr=INITIAL_LEARNING_RATE)
+    criterion = nn.CrossEntropyLoss(weight=class_weight_tensor, label_smoothing=LABEL_SMOOTHING)
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=LR_FACTOR, patience=LR_PATIENCE, min_lr=LR_MIN)
 
-    history = model.fit(
-        train_dataset,
-        validation_data=val_dataset,
-        epochs=EPOCHS,
-        shuffle=False,
-        class_weight=class_weight,
-        callbacks=callbacks,
-        verbose=1,
-    )
+    history = {"loss": [], "accuracy": [], "val_loss": [], "val_accuracy": []}
+    best_val_loss = float("inf")
+    best_state = deepcopy(model.state_dict())
+    patience_counter = 0
 
-    reserved_loss, reserved_accuracy = model.evaluate(reserved_dataset, verbose=1)
+    for epoch in range(EPOCHS):
+        train_loss, train_acc = run_epoch(model, train_loader, device, criterion, optimizer)
+        val_loss, val_acc = run_epoch(model, val_loader, device, criterion, optimizer=None)
+        scheduler.step(val_loss)
+
+        history["loss"].append(train_loss)
+        history["accuracy"].append(train_acc)
+        history["val_loss"].append(val_loss)
+        history["val_accuracy"].append(val_acc)
+        print(
+            f"Epoch {epoch + 1}/{EPOCHS} - loss: {train_loss:.4f} - accuracy: {train_acc:.4f} "
+            f"- val_loss: {val_loss:.4f} - val_accuracy: {val_acc:.4f}"
+        )
+
+        if val_loss < best_val_loss - EARLY_STOPPING_MIN_DELTA:
+            best_val_loss = val_loss
+            best_state = deepcopy(model.state_dict())
+            patience_counter = 0
+        else:
+            patience_counter += 1
+            if patience_counter >= EARLY_STOPPING_PATIENCE:
+                print(f"Early stopping at epoch {epoch + 1} (best val_loss={best_val_loss:.4f})")
+                break
+
+    model.load_state_dict(best_state)
+
+    reserved_loss, reserved_accuracy = run_epoch(model, reserved_loader, device, criterion, optimizer=None)
     print(f"Reserved holdout accuracy: {reserved_accuracy:.4f}")
 
-    y_true = np.array(reserved_labels)
-    y_pred_prob = model.predict(reserved_dataset, verbose=0)
-    y_pred = np.argmax(y_pred_prob, axis=1)
+    y_pred, y_true = predict_all(model, reserved_loader, device)
     cm = confusion_matrix(y_true, y_pred)
     plot_confusion_matrix(cm, class_names, title="ImageWoof_Confusion_Matrix")
 
-    export_quantized_model(
+    save_export_artifacts(
         model=model,
+        num_classes=len(class_names),
         representative_paths=train_paths,
+        class_names=class_names,
         input_width=INPUT_WIDTH,
         input_height=INPUT_HEIGHT,
-        class_names=class_names,
         output_dir=GEN_DIR,
         firmware_dir=FIRMWARE_DIR,
     )
@@ -280,16 +272,16 @@ def main() -> None:
             "input_width": INPUT_WIDTH,
             "input_height": INPUT_HEIGHT,
             "batch_size": BATCH_SIZE,
-            "prefetch_buffer": PREFETCH_BUFFER,
             "epochs": EPOCHS,
             "class_names": class_names,
-            "history": history.history,
+            "history": history,
             "reserved_accuracy": float(reserved_accuracy),
             "reserved_loss": float(reserved_loss),
         },
     )
 
-    print("DONE")
+    print("DONE. Model checkpoint saved to gen/model_checkpoint.pt.")
+    print("Run export_tflite.py (Linux/Docker, see README) to produce the quantized .tflite and firmware files.")
 
 
 if __name__ == "__main__":

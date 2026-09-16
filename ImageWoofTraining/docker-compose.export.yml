@@ -1,0 +1,11 @@
+services:
+  export:
+    build:
+      context: .
+      dockerfile: Dockerfile.export
+    container_name: imagewoof-export
+    volumes:
+      - ../firmware/edge/components/inference:/workspace/firmware/edge/components/inference
+      - ./gen:/workspace/ImageWoofTraining/gen
+    working_dir: /workspace/ImageWoofTraining
+    command: python export_tflite.py

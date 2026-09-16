@@ -1,0 +1,19 @@
+# Quantized .tflite export environment. litert-torch (PyTorch -> TFLite/LiteRT
+# converter) only supports Linux, so this runs separately from training,
+# which can happen natively on Windows (see README).
+FROM python:3.11-slim
+
+WORKDIR /workspace
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-export.txt .
+RUN pip install --no-cache-dir -r requirements-export.txt
+
+COPY export_tflite.py .
+COPY model_arch.py .
+COPY utils.py .
+
+CMD ["python", "export_tflite.py"]
