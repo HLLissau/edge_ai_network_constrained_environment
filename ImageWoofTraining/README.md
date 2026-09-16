@@ -66,15 +66,22 @@ Or use Docker Compose directly (CPU-only):
 docker compose build && docker compose up
 ```
 
-### GPU training (native, no Docker)
+### GPU training on Windows (native, no Docker)
 
 On a machine with a ROCm-supported AMD GPU (e.g. RX 7900 XTX), install the
-driver + ROCm PyTorch wheels once, then run training directly in your venv
-instead of Docker so PyTorch can see the GPU:
+driver + ROCm PyTorch wheels once, then run training directly in a Python 3.12
+virtual environment instead of Docker. The Docker training image is CPU-only.
 
 1. Install the [AMD Windows ROCm driver](https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-2-2.html)
    (required for ROCm 7.2.1 on Windows).
-2. Install the ROCm PyTorch wheels (Python 3.12 required):
+2. Create or activate the project virtual environment. From PowerShell at the
+  repository root:
+  ```powershell
+  py -3.12 -m venv .venv
+  .\.venv\Scripts\Activate.ps1
+  ```
+  If `.venv` already exists, only run the activation command.
+3. Install the ROCm PyTorch wheels into the activated environment (Python 3.12 required):
    ```powershell
    pip install --no-cache-dir `
      https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_core-7.2.1-py3-none-win_amd64.whl `
@@ -87,11 +94,33 @@ instead of Docker so PyTorch can see the GPU:
      https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl
    pip install -r requirements.txt --no-deps  # numpy/scikit-learn/matplotlib/pillow/seaborn only, keep the ROCm torch above
    ```
-3. Verify: `python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"` should print `True Radeon RX 7900 XTX`.
-4. Run `python main.py` from this folder (with `.env` variables exported, or via `python-dotenv`/your shell).
+4. Install the non-PyTorch project dependencies into the activated environment:
+  ```powershell
+  python -m pip install -r ImageWoofTraining\requirements.txt
+  ```
+5. Verify that the activated interpreter can see the GPU:
+  ```powershell
+  python -c "import torch; print(torch.__version__); print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+  ```
+  The output should include `rocm`, `True`, and the GPU name, for example
+  `AMD Radeon RX 7900 XTX`. If `torch` is missing or `cuda.is_available()` is
+  `False`, do not start training; the wrong interpreter or CPU-only PyTorch is
+  active.
+6. Start GPU training from `ImageWoofTraining` and load the settings from `.env`:
+  ```powershell
+  Set-Location .\ImageWoofTraining
+  Get-Content .env | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object {
+     $name, $value = $_ -split '=', 2
+     Set-Item -Path "Env:$name" -Value $value
+  }
+  python main.py
+  ```
+  The first line printed by training should be similar to:
+  `Using device: cuda (AMD Radeon RX 7900 XTX)`.
 
 On a machine without a supported GPU, just use `./run.sh` (Docker, CPU) as normal.
-Same repo, same script — only the run method differs per machine.
+The native GPU command and Docker CPU command use the same training code and
+settings; only the runtime environment differs.
 
 Training settings are centralized in `.env` in this folder. Edit that file
 instead of passing long environment-variable lists on the command line.
@@ -100,11 +129,11 @@ Key settings in `.env`:
 
 - `IMAGEWOOF_BATCH_SIZE` (default `4`)
 - `IMAGEWOOF_PARALLEL_CALLS` (default `2`; used as PyTorch `DataLoader` `num_workers`)
-- `IMAGEWOOF_EPOCHS` (default `30`; early stopping still ends earlier when validation stalls)
+- `IMAGEWOOF_EPOCHS` (default `120`; early stopping still ends earlier when validation stalls)
 - `IMAGEWOOF_INITIAL_LR` (default `0.0008`)
 - `IMAGEWOOF_WEIGHT_DECAY` (default `1e-5`; set `0` to disable AdamW decay)
-- `IMAGEWOOF_LABEL_SMOOTHING` (default `0.05`)
-- `IMAGEWOOF_CLASS_WEIGHT` (`auto`/`on`/`off`; `auto` only applies class weighting when imbalance is significant)
+- `IMAGEWOOF_LABEL_SMOOTHING` (default `0.02`)
+- `IMAGEWOOF_CLASS_WEIGHT` (`auto`/`on`/`off`; default `off` for the accuracy experiment)
 
 `IMAGEWOOF_PREFETCH_BUFFER` no longer applies (that was a `tf.data` setting) and is ignored if still present in `.env`.
 

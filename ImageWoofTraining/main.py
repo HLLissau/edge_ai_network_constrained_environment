@@ -23,19 +23,17 @@ RANDOM_SEED = 42
 INPUT_WIDTH = int(os.environ.get("IMAGEWOOF_INPUT_WIDTH", "320"))
 INPUT_HEIGHT = int(os.environ.get("IMAGEWOOF_INPUT_HEIGHT", "240"))
 BATCH_SIZE = int(os.environ.get("IMAGEWOOF_BATCH_SIZE", "32"))
-EPOCHS = int(os.environ.get("IMAGEWOOF_EPOCHS", "30"))
+EPOCHS = int(os.environ.get("IMAGEWOOF_EPOCHS", "120"))
 VALIDATION_SPLIT = float(os.environ.get("IMAGEWOOF_VALIDATION_SPLIT", "0.1"))
 NUM_WORKERS = int(os.environ.get("IMAGEWOOF_PARALLEL_CALLS", "2"))
 AUGMENTATION_PAD = 8
 INITIAL_LEARNING_RATE = float(os.environ.get("IMAGEWOOF_INITIAL_LR", "0.0008"))
 WEIGHT_DECAY = float(os.environ.get("IMAGEWOOF_WEIGHT_DECAY", "1e-5"))
-LABEL_SMOOTHING = float(os.environ.get("IMAGEWOOF_LABEL_SMOOTHING", "0.05"))
-CLASS_WEIGHT_MODE = os.environ.get("IMAGEWOOF_CLASS_WEIGHT", "auto").strip().lower()
+LABEL_SMOOTHING = float(os.environ.get("IMAGEWOOF_LABEL_SMOOTHING", "0.02"))
+CLASS_WEIGHT_MODE = os.environ.get("IMAGEWOOF_CLASS_WEIGHT", "off").strip().lower()
 EARLY_STOPPING_PATIENCE = 10
 EARLY_STOPPING_MIN_DELTA = 1e-3
-LR_PATIENCE = 4
-LR_FACTOR = 0.5
-LR_MIN = 1e-5
+MIN_LEARNING_RATE = 1e-5
 
 DATASET_ROOT = Path(os.environ.get("IMAGEWOOF_DATASET_ROOT", "../data/imagewoof2-320"))
 TRAIN_ROOT = DATASET_ROOT / "train"
@@ -207,7 +205,7 @@ def main() -> None:
     else:
         optimizer = torch.optim.Adam(model.parameters(), lr=INITIAL_LEARNING_RATE)
     criterion = nn.CrossEntropyLoss(weight=class_weight_tensor, label_smoothing=LABEL_SMOOTHING)
-    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=LR_FACTOR, patience=LR_PATIENCE, min_lr=LR_MIN)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS, eta_min=MIN_LEARNING_RATE)
 
     history = {"loss": [], "accuracy": [], "val_loss": [], "val_accuracy": []}
     best_val_loss = float("inf")
@@ -217,7 +215,7 @@ def main() -> None:
     for epoch in range(EPOCHS):
         train_loss, train_acc = run_epoch(model, train_loader, device, criterion, optimizer)
         val_loss, val_acc = run_epoch(model, val_loader, device, criterion, optimizer=None)
-        scheduler.step(val_loss)
+        scheduler.step()
 
         history["loss"].append(train_loss)
         history["accuracy"].append(train_acc)

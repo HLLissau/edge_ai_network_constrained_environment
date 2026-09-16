@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import random
 
-import torchvision.transforms.functional as TF
 from PIL import Image
+import torchvision.transforms.functional as TF
 from torch.utils.data import Dataset
 
 
@@ -23,18 +23,24 @@ class ImageWoofDataset(Dataset):
 
     def __getitem__(self, index: int):
         image = Image.open(self.paths[index]).convert("RGB")
-        image = image.resize((self.width, self.height), Image.BILINEAR)
+        source_width, source_height = image.size
+        scale = max(self.width / source_width, self.height / source_height)
+        resized_size = (round(source_width * scale), round(source_height * scale))
+        image = image.resize(resized_size, Image.BILINEAR)
 
         if self.training:
-            image = TF.pad(image, self.pad, padding_mode="reflect")
-            left = random.randint(0, 2 * self.pad)
-            top = random.randint(0, 2 * self.pad)
+            max_left = image.width - self.width
+            max_top = image.height - self.height
+            left = random.randint(0, max_left)
+            top = random.randint(0, max_top)
             image = TF.crop(image, top, left, self.height, self.width)
             if random.random() < 0.5:
                 image = TF.hflip(image)
             image = TF.adjust_contrast(image, random.uniform(0.85, 1.15))
             image = TF.adjust_brightness(image, 1.0 + random.uniform(-0.08, 0.08))
             image = TF.adjust_saturation(image, random.uniform(0.9, 1.1))
+        else:
+            image = TF.center_crop(image, (self.height, self.width))
 
         tensor = TF.to_tensor(image)  # float32 in [0, 1], shape CHW
         return tensor, self.labels[index]
