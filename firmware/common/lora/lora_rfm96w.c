@@ -37,7 +37,10 @@
 
 #define RFM96W_IRQ_RX_DONE 0x40
 #define RFM96W_IRQ_PAYLOAD_CRC_ERROR 0x20
+#define RFM96W_IRQ_VALID_HEADER 0x10
 #define RFM96W_IRQ_TX_DONE 0x08
+#define RFM96W_IRQ_FHSS_CHANGE_CHANNEL 0x02
+#define RFM96W_IRQ_CAD_DETECTED 0x01
 #define RFM96W_TX_TIMEOUT_MS 12000
 
 static const char *TAG = "RFM96W";
@@ -178,13 +181,14 @@ bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
     set_mode(radio, RFM96W_MODE_SLEEP);
     configure_radio(radio, config);
     set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
-    ESP_LOGI(TAG, "SX1276 config: op=0x%02X frf=%02X%02X%02X modem1=0x%02X modem2=0x%02X sync=0x%02X irq=0x%02X",
+    ESP_LOGI(TAG, "SX1276 config: op=0x%02X frf=%02X%02X%02X modem1=0x%02X modem2=0x%02X pa=0x%02X sync=0x%02X irq=0x%02X",
              read_register(radio, RFM96W_REG_OP_MODE),
              read_register(radio, RFM96W_REG_FRF_MSB),
              read_register(radio, RFM96W_REG_FRF_MID),
              read_register(radio, RFM96W_REG_FRF_LSB),
              read_register(radio, RFM96W_REG_MODULATION_CONFIG1),
              read_register(radio, RFM96W_REG_MODULATION_CONFIG2),
+             read_register(radio, RFM96W_REG_PA_CONFIG),
              read_register(radio, RFM96W_REG_SYNC_WORD),
              read_register(radio, RFM96W_REG_IRQ_FLAGS));
     return true;
@@ -264,7 +268,11 @@ bool lora_rfm96w_packet_available(lora_rfm96w_t *radio)
     if ((irq_flags & RFM96W_IRQ_RX_DONE) != 0) {
         return true;
     }
-    if (irq_flags != 0) {
+    uint8_t unexpected_flags = irq_flags & (uint8_t)~(RFM96W_IRQ_PAYLOAD_CRC_ERROR |
+                                                       RFM96W_IRQ_VALID_HEADER |
+                                                       RFM96W_IRQ_FHSS_CHANGE_CHANNEL |
+                                                       RFM96W_IRQ_CAD_DETECTED);
+    if ((irq_flags & RFM96W_IRQ_PAYLOAD_CRC_ERROR) != 0 || unexpected_flags != 0) {
         ESP_LOGW(TAG, "LoRa receive IRQ flags: 0x%02X%s", irq_flags,
                  (irq_flags & RFM96W_IRQ_PAYLOAD_CRC_ERROR) != 0 ? " (payload CRC error)" : "");
     }
@@ -303,6 +311,8 @@ bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length)
         set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
         return false;
     }
+    radio->last_rssi_raw = read_register(radio, RFM96W_REG_RSSI_VALUE);
+    radio->last_rssi_dbm = (int8_t)(-164 + radio->last_rssi_raw);
     write_register(radio, RFM96W_REG_FIFO_ADDR_PTR, read_register(radio, RFM96W_REG_FIFO_RX_CURRENT_ADDR));
     uint8_t tx_buffer[1] = {RFM96W_REG_FIFO};
     uint8_t rx_buffer[256] = {0};
@@ -321,4 +331,14 @@ bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length)
     write_register(radio, RFM96W_REG_IRQ_FLAGS, read_register(radio, RFM96W_REG_IRQ_FLAGS));
     set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
     return true;
+}
+
+int8_t lora_rfm96w_last_rssi_dbm(const lora_rfm96w_t *radio)
+{
+    return radio != NULL ? radio->last_rssi_dbm : 0;
+}
+
+uint8_t lora_rfm96w_last_rssi_raw(const lora_rfm96w_t *radio)
+{
+    return radio != NULL ? radio->last_rssi_raw : 0;
 }

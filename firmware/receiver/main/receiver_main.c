@@ -301,6 +301,9 @@ static void receiver_task(void* pvParameters) {
             
             if (received_len > 0) {
                 statistics_lora_success();
+                ESP_LOGI(TAG, "Received LoRa packet: length=%d RSSI=%d dBm (raw=0x%02X)", received_len,
+                         lora_rfm96w_last_rssi_dbm(&g_lora.radio),
+                         lora_rfm96w_last_rssi_raw(&g_lora.radio));
                 forward_packet(message_buffer, (size_t)received_len);
             } else {
                 statistics_lora_failure();
