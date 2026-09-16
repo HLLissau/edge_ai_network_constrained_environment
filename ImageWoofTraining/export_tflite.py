@@ -26,6 +26,12 @@ GEN_DIR = Path("gen")
 IMAGE_NAME = "imagewoof_model"
 
 
+def resolve_config_path(raw_path: str) -> Path:
+    """Resolve paths written by the Windows training process inside Linux Docker."""
+    normalized_path = Path(raw_path.replace("\\", "/"))
+    return normalized_path if normalized_path.is_absolute() else Path.cwd() / normalized_path
+
+
 def load_representative_image(path: str, width: int, height: int) -> np.ndarray:
     image = Image.open(path).convert("RGB").resize((width, height), Image.BILINEAR)
     array = np.asarray(image, dtype=np.float32) / 255.0
@@ -37,7 +43,7 @@ def main() -> None:
     class_names: list[str] = config["class_names"]
     input_width: int = config["input_width"]
     input_height: int = config["input_height"]
-    firmware_dir = ensure_dir(config["firmware_dir"])
+    firmware_dir = ensure_dir(resolve_config_path(config["firmware_dir"]))
 
     model = ImageWoofCNN(config["num_classes"])
     model.load_state_dict(torch.load(GEN_DIR / "model_checkpoint.pt", map_location="cpu"))
@@ -52,7 +58,7 @@ def main() -> None:
     representative_paths = config["representative_paths"]
     with torch.no_grad():
         for path in representative_paths:
-            sample = load_representative_image(path, input_width, input_height)
+            sample = load_representative_image(str(resolve_config_path(path)), input_width, input_height)
             prepared_model(torch.from_numpy(sample).unsqueeze(0))
 
     quantized_model = convert_pt2e(prepared_model, fold_quantize=False)

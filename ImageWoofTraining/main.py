@@ -188,9 +188,13 @@ def main() -> None:
     reserved_dataset = ImageWoofDataset(reserved_paths, reserved_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False)
 
     pin_memory = device.type == "cuda"
-    train_loader = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True, num_workers=NUM_WORKERS, pin_memory=pin_memory)
-    val_loader = DataLoader(val_dataset, batch_size=BATCH_SIZE, shuffle=False, num_workers=NUM_WORKERS, pin_memory=pin_memory)
-    reserved_loader = DataLoader(reserved_dataset, batch_size=BATCH_SIZE, shuffle=False, num_workers=NUM_WORKERS, pin_memory=pin_memory)
+
+    def make_loader(dataset, shuffle: bool) -> DataLoader:
+        return DataLoader(dataset, batch_size=BATCH_SIZE, shuffle=shuffle, num_workers=NUM_WORKERS, pin_memory=pin_memory)
+
+    train_loader = make_loader(train_dataset, shuffle=True)
+    val_loader = make_loader(val_dataset, shuffle=False)
+    reserved_loader = make_loader(reserved_dataset, shuffle=False)
 
     class_weight = resolve_class_weight(train_labels)
     class_weight_tensor = torch.tensor(class_weight, dtype=torch.float32).to(device) if class_weight is not None else None

@@ -3,3 +3,5 @@ torchao
 torch
 pillow
 numpy
+matplotlib
+seaborn
