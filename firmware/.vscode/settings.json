@@ -1,0 +1,15 @@
+{
+    "terminal.integrated.profiles.windows": {
+        "ESP-IDF PowerShell": {
+            "source": "PowerShell",
+            "args": [
+                "-NoExit",
+                "-Command",
+                ". 'C:\\Users\\Harald\\esp\\esp-idf\\v6.1-rc1\\esp-idf\\export.ps1'"
+            ]
+        }
+    },
+    "terminal.integrated.defaultProfile.windows": "ESP-IDF PowerShell",
+    "idf.espIdfPath": "/c/Users/Harald/esp/esp-idf/v6.1-rc1/esp-idf",
+    "idf.toolsPath": "/c/Users/Harald/.espressif"
+}
