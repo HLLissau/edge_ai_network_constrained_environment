@@ -17,6 +17,7 @@
 #define RFM96W_REG_FIFO_RX_CURRENT_ADDR 0x10
 #define RFM96W_REG_IRQ_FLAGS 0x12
 #define RFM96W_REG_RX_NB_BYTES 0x13
+#define RFM96W_REG_PACKET_RSSI_VALUE 0x1A
 #define RFM96W_REG_RSSI_VALUE 0x1B
 #define RFM96W_REG_MODULATION_CONFIG1 0x1D
 #define RFM96W_REG_MODULATION_CONFIG2 0x1E
@@ -311,7 +312,7 @@ bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length)
         set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
         return false;
     }
-    radio->last_rssi_raw = read_register(radio, RFM96W_REG_RSSI_VALUE);
+    radio->last_rssi_raw = read_register(radio, RFM96W_REG_PACKET_RSSI_VALUE);
     radio->last_rssi_dbm = (int8_t)(-164 + radio->last_rssi_raw);
     write_register(radio, RFM96W_REG_FIFO_ADDR_PTR, read_register(radio, RFM96W_REG_FIFO_RX_CURRENT_ADDR));
     uint8_t tx_buffer[1] = {RFM96W_REG_FIFO};

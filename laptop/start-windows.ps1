@@ -78,7 +78,13 @@ if ($LogFile) {
     # ErrorRecord, which $ErrorActionPreference = "Stop" would turn fatal after the first line.
     $ErrorActionPreference = "Continue"
     python -u -m src.receiver 2>&1 | Tee-Object -FilePath $LogFile
+    $receiverExitCode = $LASTEXITCODE
     $ErrorActionPreference = "Stop"
 } else {
     python -m src.receiver
+    $receiverExitCode = $LASTEXITCODE
+}
+
+if ($receiverExitCode -ne 0) {
+    exit $receiverExitCode
 }

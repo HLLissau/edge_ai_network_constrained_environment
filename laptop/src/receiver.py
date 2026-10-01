@@ -292,7 +292,7 @@ class UARTReceiver:
             return False
 
 
-def main():
+def main() -> int:
     """Main entry point for UART receiver."""
     import os
     from dotenv import load_dotenv
@@ -312,7 +312,7 @@ def main():
     
     if not receiver.connect():
         logger.error("Failed to connect to serial port. Exiting.")
-        return
+        return 1
     
     try:
         logger.info("Starting UART receiver... Press Ctrl+C to stop")
@@ -322,6 +322,8 @@ def main():
         logger.info("Shutting down...")
     finally:
         receiver.disconnect()
+
+    return 0
 
 
 def create_receiver(port: str = None, baudrate: int = None) -> UARTReceiver:
@@ -350,4 +352,4 @@ def create_receiver(port: str = None, baudrate: int = None) -> UARTReceiver:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
