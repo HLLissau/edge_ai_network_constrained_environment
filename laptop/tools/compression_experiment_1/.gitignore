@@ -1,0 +1,14 @@
+# Experiment data (large files)
+experiments/
+compressed/
+*.json
+*.png
+*.csv
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Virtual environment
+.venv/
+venv/
