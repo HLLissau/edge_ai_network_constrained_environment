@@ -13,6 +13,10 @@ import matplotlib.pyplot as plt
 
 RESULT_DIR = Path("experiments/jpeg_degradation/results")
 OUTPUT_DIR = Path("experiments/jpeg_degradation")
+EXPERIMENT_2_METRICS = (
+    Path(__file__).resolve().parents[1]
+    / "compression_experiment_2/experiments/jpeg_degradation/metrics.csv"
+)
 
 
 def calculate_per_class_accuracy(results_path):
@@ -45,6 +49,10 @@ def calculate_per_class_accuracy(results_path):
 def main(show=False):
     # Read metrics CSV for overall accuracy
     df = pd.read_csv(OUTPUT_DIR / "metrics.csv")
+    experiment_2_metrics = pd.read_csv(EXPERIMENT_2_METRICS)
+    experiment_2_original = experiment_2_metrics.loc[
+        experiment_2_metrics["Quality"] == "original", "Accuracy"
+    ].iloc[0]
     
     # Prepare data for plotting
     df["Quality.Label"] = df["Quality"].apply(
@@ -71,6 +79,12 @@ def main(show=False):
         markersize=8,
         color='#1f77b4'
     )
+    ax1.axhline(
+        experiment_2_original,
+        color="gray",
+        linestyle="--",
+        label="Edge device uncompressed accuracy",
+    )
     
     ax1.set_xticks(positions)
     ax1.set_xticklabels(df["Quality.Label"], rotation=45, ha='right')
@@ -85,6 +99,7 @@ def main(show=False):
     )
     ax1.grid(True, alpha=0.3, linestyle='--')
     ax1.set_ylim(0, 1.0)
+    ax1.legend()
     plt.tight_layout()
     
     output_path_line = OUTPUT_DIR / "accuracy_line.png"
@@ -150,7 +165,6 @@ def main(show=False):
     )
     ax2.grid(True, alpha=0.3, linestyle='--')
     ax2.set_ylim(0, 1.0)
-    ax2.legend(fontsize=10)
     
     # Add overall accuracy as a separate line for comparison
     ax2.plot(
@@ -162,6 +176,13 @@ def main(show=False):
         label='Overall Accuracy',
         alpha=0.7
     )
+    ax2.axhline(
+        experiment_2_original,
+        color="gray",
+        linestyle="--",
+        label="Experiment 2 original overall accuracy",
+    )
+    ax2.legend(fontsize=10)
     
     plt.tight_layout()
     
