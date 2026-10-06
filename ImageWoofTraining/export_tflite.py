@@ -33,7 +33,13 @@ def resolve_config_path(raw_path: str) -> Path:
 
 
 def load_representative_image(path: str, width: int, height: int) -> np.ndarray:
-    image = Image.open(path).convert("RGB").resize((width, height), Image.BILINEAR)
+    image = Image.open(path).convert("RGB")
+    scale = max(width / image.width, height / image.height)
+    resized_size = (round(image.width * scale), round(image.height * scale))
+    image = image.resize(resized_size, Image.BILINEAR)
+    left = round((image.width - width) / 2)
+    top = round((image.height - height) / 2)
+    image = image.crop((left, top, left + width, top + height))
     array = np.asarray(image, dtype=np.float32) / 255.0
     return array.transpose(2, 0, 1)  # HWC -> CHW
 
