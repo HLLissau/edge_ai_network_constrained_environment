@@ -142,6 +142,36 @@ The laptop pipeline in `laptop/` ingests the UART stream, parses incoming messag
 
 ## Quick Start
 
+### Shared Python Environment
+
+Use the repository-root `.venv` for local Python training, laptop tools, and
+compression experiments. The existing environment uses Python 3.12 and includes
+the ROCm PyTorch training packages; do not recreate it or replace those packages
+when installing experiment dependencies. Model export still uses its Linux
+Docker environment as described in the training documentation.
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r laptop/tools/compression_experiment_2/requirements.txt
+python laptop/tools/compression_experiment_2/run_experiment.py
+```
+
+The embedded CNN experiment is documented in
+[laptop/tools/compression_experiment_2/README.md](laptop/tools/compression_experiment_2/README.md).
+Its default evaluates the complete ImageWoof holdout at the same JPEG qualities
+as experiment 1. The duplicate `.venv-1` was removed after validating the
+experiment in `.venv`. TensorBoard was retained in `.venv` and upgraded to 2.21
+to support the existing setuptools version. To restore that optional tool:
+
+```powershell
+python -m pip install "tensorboard>=2.21,<2.22"
+```
+
+Select `.venv/Scripts/python.exe` in VS Code. Open a fresh terminal and activate
+`.venv` rather than reusing a terminal activated against the removed environment.
+
+### Device Workflow
+
 1. Review the active training workflow in `ImageWoofTraining/README.md`.
 2. Build and export the model so the firmware tree receives the generated model files.
 3. Flash the edge firmware from `firmware/edge/`.
