@@ -57,7 +57,7 @@ def main(show=False):
     # Sort by quality descending (Original -> lowest quality left to right)
     df = df.sort_values("Quality.Numeric", ascending=False)
     
-    positions = range(len(df))
+    positions = df["Quality.Numeric"]
     
     # ===== PLOT 1: Original Line Plot (Overall Accuracy) =====
     fig1, ax1 = plt.subplots(figsize=(12, 7))
@@ -74,6 +74,7 @@ def main(show=False):
     
     ax1.set_xticks(positions)
     ax1.set_xticklabels(df["Quality.Label"], rotation=45, ha='right')
+    ax1.invert_xaxis()
     ax1.set_xlabel("JPEG Quality Level", fontsize=12, labelpad=10)
     ax1.set_ylabel("Overall Classification Accuracy", fontsize=12, labelpad=10)
     ax1.set_title(
@@ -138,6 +139,7 @@ def main(show=False):
     # Customize plot
     ax2.set_xticks(positions)
     ax2.set_xticklabels(df["Quality.Label"], rotation=45, ha='right')
+    ax2.invert_xaxis()
     ax2.set_xlabel("JPEG Quality Level", fontsize=12, labelpad=10)
     ax2.set_ylabel("Accuracy", fontsize=12, labelpad=10)
     ax2.set_title(

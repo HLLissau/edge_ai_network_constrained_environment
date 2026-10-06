@@ -15,7 +15,7 @@ COMPRESSED_DIR = BASE / "compressed"
 RESULTS_DIR = BASE / "results"
 
 # JPEG quality levels to test
-QUALITIES = [95, 90, 80, 70, 50,40,30,20,10,8,6,4,2]
+QUALITIES = [95, 90, 80, 70, 60, 50,40,30,20, 15, 10,9,8,7,6,5,4,3,2]
 
 
 def count_images(directory):
