@@ -37,6 +37,12 @@ CLASS_WEIGHT_MODE = os.environ.get("IMAGEWOOF_CLASS_WEIGHT", "off").strip().lowe
 DISTILLATION_WEIGHT = float(os.environ.get("IMAGEWOOF_DISTILLATION_WEIGHT", "0.2"))
 DISTILLATION_TEMPERATURE = float(os.environ.get("IMAGEWOOF_DISTILLATION_TEMPERATURE", "4.0"))
 TEACHER_TARGET_BATCH_SIZE = int(os.environ.get("IMAGEWOOF_TEACHER_BATCH_SIZE", "32"))
+EVALUATE_RESERVED = os.environ.get("IMAGEWOOF_EVALUATE_RESERVED", "true").strip().lower() not in {
+    "0", "false", "no", "off"
+}
+EARLY_STOPPING_ENABLED = os.environ.get("IMAGEWOOF_EARLY_STOPPING", "true").strip().lower() not in {
+    "0", "false", "no", "off"
+}
 EARLY_STOPPING_PATIENCE = 10
 EARLY_STOPPING_MIN_DELTA = 1e-3
 MIN_LEARNING_RATE = 1e-5
@@ -45,8 +51,11 @@ DATASET_ROOT = Path(os.environ.get("IMAGEWOOF_DATASET_ROOT", "../data/imagewoof2
 TRAIN_ROOT = DATASET_ROOT / "train"
 RESERVED_ROOT = DATASET_ROOT / "val"
 
-GEN_DIR = ensure_dir("gen")
-FIRMWARE_DIR = Path("../firmware/edge/components/inference")
+GEN_DIR = ensure_dir(os.environ.get("IMAGEWOOF_OUTPUT_DIR", "gen"))
+TEACHER_TARGET_CACHE = Path(os.environ.get("IMAGEWOOF_TEACHER_CACHE", "gen/teacher_targets.npz"))
+FIRMWARE_DIR = Path(
+    os.environ.get("IMAGEWOOF_FIRMWARE_DIR", "../firmware/edge/components/inference")
+)
 OUTPUT_EDGE_DIR = GEN_DIR / "reserved_edge"
 
 # Standard fast.ai ImageWoof synset -> breed name mapping.
@@ -194,19 +203,20 @@ def main() -> None:
     print(f"Using device: {device}" + (f" ({torch.cuda.get_device_name(0)})" if device.type == "cuda" else ""))
 
     train_class_dirs = discover_class_folders(TRAIN_ROOT)
-    reserved_class_dirs = discover_class_folders(RESERVED_ROOT)
-
     train_class_names = [canonical_class_name(directory.name) for directory in train_class_dirs]
-    reserved_class_names = [canonical_class_name(directory.name) for directory in reserved_class_dirs]
-
-    if train_class_names != reserved_class_names:
-        raise RuntimeError(
-            "Class order mismatch between train and val splits. The extracted ImageWoof dataset must contain the same classes in both splits."
-        )
+    if EVALUATE_RESERVED:
+        reserved_class_dirs = discover_class_folders(RESERVED_ROOT)
+        reserved_class_names = [canonical_class_name(directory.name) for directory in reserved_class_dirs]
+        if train_class_names != reserved_class_names:
+            raise RuntimeError(
+                "Class order mismatch between train and val splits. The extracted ImageWoof dataset must contain the same classes in both splits."
+            )
 
     class_names = train_class_names
     train_paths, train_labels = collect_samples(TRAIN_ROOT, train_class_dirs)
-    reserved_paths, reserved_labels = collect_samples(RESERVED_ROOT, reserved_class_dirs)
+    reserved_paths, reserved_labels = (
+        collect_samples(RESERVED_ROOT, reserved_class_dirs) if EVALUATE_RESERVED else ([], [])
+    )
 
     train_paths, val_paths, train_labels, val_labels = train_test_split(
         train_paths,
@@ -230,7 +240,7 @@ def main() -> None:
             class_indices=teacher_class_indices,
             height=INPUT_HEIGHT,
             width=INPUT_WIDTH,
-            cache_path=GEN_DIR / "teacher_targets.npz",
+            cache_path=TEACHER_TARGET_CACHE,
             batch_size=TEACHER_TARGET_BATCH_SIZE,
         )
 
@@ -244,7 +254,11 @@ def main() -> None:
         teacher_targets=teacher_targets,
     )
     val_dataset = ImageWoofDataset(val_paths, val_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False)
-    reserved_dataset = ImageWoofDataset(reserved_paths, reserved_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False)
+    reserved_dataset = (
+        ImageWoofDataset(reserved_paths, reserved_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False)
+        if EVALUATE_RESERVED
+        else None
+    )
 
     pin_memory = device.type == "cuda"
 
@@ -253,7 +267,7 @@ def main() -> None:
 
     train_loader = make_loader(train_dataset, shuffle=True)
     val_loader = make_loader(val_dataset, shuffle=False)
-    reserved_loader = make_loader(reserved_dataset, shuffle=False)
+    reserved_loader = make_loader(reserved_dataset, shuffle=False) if reserved_dataset is not None else None
 
     class_weight = resolve_class_weight(train_labels)
     class_weight_tensor = torch.tensor(class_weight, dtype=torch.float32).to(device) if class_weight is not None else None
@@ -312,7 +326,7 @@ def main() -> None:
             patience_counter = 0
         else:
             patience_counter += 1
-            if patience_counter >= EARLY_STOPPING_PATIENCE:
+            if EARLY_STOPPING_ENABLED and patience_counter >= EARLY_STOPPING_PATIENCE:
                 print(f"Early stopping at epoch {epoch + 1} (best val_loss={best_val_loss:.4f})")
                 break
 
@@ -322,12 +336,15 @@ def main() -> None:
         f"(val_accuracy={best_val_accuracy:.4f})."
     )
 
-    reserved_loss, reserved_accuracy = run_epoch(model, reserved_loader, device, criterion, optimizer=None)
-    print(f"Reserved holdout accuracy: {reserved_accuracy:.4f}")
+    reserved_loss = None
+    reserved_accuracy = None
+    if reserved_loader is not None:
+        reserved_loss, reserved_accuracy = run_epoch(model, reserved_loader, device, criterion, optimizer=None)
+        print(f"Reserved holdout accuracy: {reserved_accuracy:.4f}")
 
-    y_pred, y_true = predict_all(model, reserved_loader, device)
-    cm = confusion_matrix(y_true, y_pred)
-    plot_confusion_matrix(cm, class_names, title="ImageWoof_Confusion_Matrix")
+        y_pred, y_true = predict_all(model, reserved_loader, device)
+        cm = confusion_matrix(y_true, y_pred)
+        plot_confusion_matrix(cm, class_names, title="ImageWoof_Confusion_Matrix")
 
     save_export_artifacts(
         model=model,
@@ -340,41 +357,51 @@ def main() -> None:
         firmware_dir=FIRMWARE_DIR,
     )
 
-    export_reserved_holdout(
-        image_paths=reserved_paths,
-        labels=reserved_labels,
-        class_names=class_names,
-        output_dir=OUTPUT_EDGE_DIR,
-        model_width=INPUT_WIDTH,
-        model_height=INPUT_HEIGHT,
-        upload_width=UPLOAD_WIDTH,
-        upload_height=UPLOAD_HEIGHT,
-    )
+    if EVALUATE_RESERVED:
+        export_reserved_holdout(
+            image_paths=reserved_paths,
+            labels=reserved_labels,
+            class_names=class_names,
+            output_dir=OUTPUT_EDGE_DIR,
+            model_width=INPUT_WIDTH,
+            model_height=INPUT_HEIGHT,
+            upload_width=UPLOAD_WIDTH,
+            upload_height=UPLOAD_HEIGHT,
+        )
 
     write_json(
         GEN_DIR / "training_metadata.json",
         {
             "dataset_root": str(DATASET_ROOT),
+            "random_seed": RANDOM_SEED,
             "input_width": INPUT_WIDTH,
             "input_height": INPUT_HEIGHT,
             "batch_size": BATCH_SIZE,
+            "validation_split": VALIDATION_SPLIT,
             "epochs": EPOCHS,
             "epochs_completed": len(history["loss"]),
+            "initial_learning_rate": INITIAL_LEARNING_RATE,
+            "weight_decay": WEIGHT_DECAY,
+            "label_smoothing": LABEL_SMOOTHING,
+            "class_weight_mode": CLASS_WEIGHT_MODE,
+            "num_workers": NUM_WORKERS,
+            "reserved_evaluation_enabled": EVALUATE_RESERVED,
+            "early_stopping_enabled": EARLY_STOPPING_ENABLED,
             "class_names": class_names,
             "history": history,
             "checkpoint_selection_metric": "val_accuracy",
             "best_val_accuracy": float(best_val_accuracy),
             "best_val_accuracy_epoch": best_accuracy_epoch,
-            "reserved_accuracy": float(reserved_accuracy),
-            "reserved_loss": float(reserved_loss),
+            "reserved_accuracy": float(reserved_accuracy) if reserved_accuracy is not None else None,
+            "reserved_loss": float(reserved_loss) if reserved_loss is not None else None,
             "distillation_teacher": "keras_resnet50_imagenet" if DISTILLATION_WEIGHT > 0.0 else None,
             "distillation_weight": DISTILLATION_WEIGHT,
             "distillation_temperature": DISTILLATION_TEMPERATURE,
         },
     )
 
-    print("DONE. Model checkpoint saved to gen/model_checkpoint.pt.")
-    print("Run export_tflite.py (Linux/Docker, see README) to produce the quantized .tflite and firmware files.")
+    print(f"DONE. Model checkpoint saved to {GEN_DIR / 'model_checkpoint.pt'}.")
+    print(f"Run export_tflite.py (Linux/Docker, see README) to produce outputs from {GEN_DIR}.")
 
 
 if __name__ == "__main__":

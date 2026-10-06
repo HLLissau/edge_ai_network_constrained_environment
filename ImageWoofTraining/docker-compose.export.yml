@@ -6,7 +6,9 @@ services:
     container_name: imagewoof-export
     volumes:
       - ../firmware:/firmware
-      - ./gen:/workspace/gen
+      - ${IMAGEWOOF_HOST_OUTPUT_DIR:-./gen}:/workspace/gen
       - ../data:/data
+    environment:
+      IMAGEWOOF_OUTPUT_DIR: /workspace/gen
     working_dir: /workspace
     command: python export_tflite.py

@@ -62,9 +62,9 @@ static void rgb_to_int8_quantized(
         int qg = round(g / scale + zero_point);
         int qb = round(b / scale + zero_point);
 
-        output[i * 3 + 0] = clamp_int8(qr);
-        output[i * 3 + 1] = clamp_int8(qg);
-        output[i * 3 + 2] = clamp_int8(qb);
+        output[i] = clamp_int8(qr);
+        output[pixels + i] = clamp_int8(qg);
+        output[2 * pixels + i] = clamp_int8(qb);
     }
 }
 

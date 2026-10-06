@@ -8,6 +8,7 @@ GPU/CPU host of your choice.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +23,7 @@ from litert_torch.quantize.quant_config import QuantConfig
 from model_arch import ImageWoofCNN
 from utils import ensure_dir, write_label_header, write_model_c_file, write_model_h_file
 
-GEN_DIR = Path("gen")
+GEN_DIR = Path(os.environ.get("IMAGEWOOF_OUTPUT_DIR", "gen"))
 IMAGE_NAME = "imagewoof_model"
 
 
