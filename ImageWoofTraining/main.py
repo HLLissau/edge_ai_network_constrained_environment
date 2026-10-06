@@ -15,13 +15,16 @@ from sklearn.utils.class_weight import compute_class_weight
 from torch.utils.data import DataLoader
 
 from dataset import ImageWoofDataset
+from distillation import distillation_loss, load_teacher_targets
 from export_model import export_reserved_holdout, save_export_artifacts
 from model_arch import ImageWoofCNN
 from utils import ensure_dir, plot_confusion_matrix, write_json
 
 RANDOM_SEED = 42
-INPUT_WIDTH = int(os.environ.get("IMAGEWOOF_INPUT_WIDTH", "320"))
-INPUT_HEIGHT = int(os.environ.get("IMAGEWOOF_INPUT_HEIGHT", "240"))
+INPUT_WIDTH = int(os.environ.get("IMAGEWOOF_INPUT_WIDTH", "224"))
+INPUT_HEIGHT = int(os.environ.get("IMAGEWOOF_INPUT_HEIGHT", "224"))
+UPLOAD_WIDTH = 320
+UPLOAD_HEIGHT = 240
 BATCH_SIZE = int(os.environ.get("IMAGEWOOF_BATCH_SIZE", "32"))
 EPOCHS = int(os.environ.get("IMAGEWOOF_EPOCHS", "120"))
 VALIDATION_SPLIT = float(os.environ.get("IMAGEWOOF_VALIDATION_SPLIT", "0.1"))
@@ -31,6 +34,9 @@ INITIAL_LEARNING_RATE = float(os.environ.get("IMAGEWOOF_INITIAL_LR", "0.0008"))
 WEIGHT_DECAY = float(os.environ.get("IMAGEWOOF_WEIGHT_DECAY", "1e-5"))
 LABEL_SMOOTHING = float(os.environ.get("IMAGEWOOF_LABEL_SMOOTHING", "0.02"))
 CLASS_WEIGHT_MODE = os.environ.get("IMAGEWOOF_CLASS_WEIGHT", "off").strip().lower()
+DISTILLATION_WEIGHT = float(os.environ.get("IMAGEWOOF_DISTILLATION_WEIGHT", "0.2"))
+DISTILLATION_TEMPERATURE = float(os.environ.get("IMAGEWOOF_DISTILLATION_TEMPERATURE", "4.0"))
+TEACHER_TARGET_BATCH_SIZE = int(os.environ.get("IMAGEWOOF_TEACHER_BATCH_SIZE", "32"))
 EARLY_STOPPING_PATIENCE = 10
 EARLY_STOPPING_MIN_DELTA = 1e-3
 MIN_LEARNING_RATE = 1e-5
@@ -55,6 +61,18 @@ IMAGEWOOF_SYNSET_NAMES = {
     "n02105641": "Old English Sheepdog",
     "n02111889": "Samoyed",
     "n02115641": "Dingo",
+}
+IMAGEWOOF_TEACHER_INDICES = {
+    "Shih-Tzu": 155,
+    "Rhodesian Ridgeback": 159,
+    "Beagle": 162,
+    "English Foxhound": 167,
+    "Border Terrier": 182,
+    "Australian Terrier": 193,
+    "Golden Retriever": 207,
+    "Old English Sheepdog": 229,
+    "Samoyed": 258,
+    "Dingo": 273,
 }
 
 
@@ -120,15 +138,32 @@ def resolve_class_weight(labels: list[int]) -> np.ndarray | None:
     return None
 
 
-def run_epoch(model, loader, device, criterion, optimizer=None) -> tuple[float, float]:
+def run_epoch(
+    model,
+    loader,
+    device,
+    criterion,
+    optimizer=None,
+    distillation_weight: float = 0.0,
+    temperature: float = 4.0,
+) -> tuple[float, float]:
     training = optimizer is not None
     model.train(training)
     total_loss, correct, total = 0.0, 0, 0
-    for images, labels in loader:
+    for batch in loader:
+        if len(batch) == 3:
+            images, labels, teacher_probabilities = batch
+        else:
+            images, labels = batch
+            teacher_probabilities = None
         images, labels = images.to(device, non_blocking=True), labels.to(device, non_blocking=True)
         with torch.set_grad_enabled(training):
             outputs = model(images)
             loss = criterion(outputs, labels)
+            if training and teacher_probabilities is not None:
+                teacher_probabilities = teacher_probabilities.to(device, non_blocking=True)
+                teacher_loss = distillation_loss(outputs, teacher_probabilities, temperature)
+                loss = (1.0 - distillation_weight) * loss + distillation_weight * teacher_loss
             if training:
                 optimizer.zero_grad()
                 loss.backward()
@@ -181,7 +216,33 @@ def main() -> None:
         stratify=train_labels,
     )
 
-    train_dataset = ImageWoofDataset(train_paths, train_labels, INPUT_HEIGHT, INPUT_WIDTH, training=True, pad=AUGMENTATION_PAD)
+    if not 0.0 <= DISTILLATION_WEIGHT <= 1.0:
+        raise ValueError("IMAGEWOOF_DISTILLATION_WEIGHT must be between 0 and 1.")
+    if DISTILLATION_TEMPERATURE <= 0.0:
+        raise ValueError("IMAGEWOOF_DISTILLATION_TEMPERATURE must be positive.")
+
+    teacher_targets = None
+    if DISTILLATION_WEIGHT > 0.0:
+        teacher_class_indices = [IMAGEWOOF_TEACHER_INDICES[name] for name in class_names]
+        teacher_targets = load_teacher_targets(
+            image_paths=train_paths,
+            labels=train_labels,
+            class_indices=teacher_class_indices,
+            height=INPUT_HEIGHT,
+            width=INPUT_WIDTH,
+            cache_path=GEN_DIR / "teacher_targets.npz",
+            batch_size=TEACHER_TARGET_BATCH_SIZE,
+        )
+
+    train_dataset = ImageWoofDataset(
+        train_paths,
+        train_labels,
+        INPUT_HEIGHT,
+        INPUT_WIDTH,
+        training=True,
+        pad=AUGMENTATION_PAD,
+        teacher_targets=teacher_targets,
+    )
     val_dataset = ImageWoofDataset(val_paths, val_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False)
     reserved_dataset = ImageWoofDataset(reserved_paths, reserved_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False)
 
@@ -199,6 +260,11 @@ def main() -> None:
 
     model = ImageWoofCNN(len(class_names)).to(device)
     print(model)
+    if DISTILLATION_WEIGHT > 0.0:
+        print(
+            f"Distilling from ImageNet ResNet-50 (weight={DISTILLATION_WEIGHT}, "
+            f"temperature={DISTILLATION_TEMPERATURE})."
+        )
 
     if WEIGHT_DECAY > 0.0:
         optimizer = torch.optim.AdamW(model.parameters(), lr=INITIAL_LEARNING_RATE, weight_decay=WEIGHT_DECAY)
@@ -209,11 +275,21 @@ def main() -> None:
 
     history = {"loss": [], "accuracy": [], "val_loss": [], "val_accuracy": []}
     best_val_loss = float("inf")
-    best_state = deepcopy(model.state_dict())
+    best_val_accuracy = float("-inf")
+    best_accuracy_epoch = 0
+    best_accuracy_state = deepcopy(model.state_dict())
     patience_counter = 0
 
     for epoch in range(EPOCHS):
-        train_loss, train_acc = run_epoch(model, train_loader, device, criterion, optimizer)
+        train_loss, train_acc = run_epoch(
+            model,
+            train_loader,
+            device,
+            criterion,
+            optimizer,
+            distillation_weight=DISTILLATION_WEIGHT,
+            temperature=DISTILLATION_TEMPERATURE,
+        )
         val_loss, val_acc = run_epoch(model, val_loader, device, criterion, optimizer=None)
         scheduler.step()
 
@@ -226,9 +302,13 @@ def main() -> None:
             f"- val_loss: {val_loss:.4f} - val_accuracy: {val_acc:.4f}"
         )
 
+        if val_acc > best_val_accuracy:
+            best_val_accuracy = val_acc
+            best_accuracy_epoch = epoch + 1
+            best_accuracy_state = deepcopy(model.state_dict())
+
         if val_loss < best_val_loss - EARLY_STOPPING_MIN_DELTA:
             best_val_loss = val_loss
-            best_state = deepcopy(model.state_dict())
             patience_counter = 0
         else:
             patience_counter += 1
@@ -236,7 +316,11 @@ def main() -> None:
                 print(f"Early stopping at epoch {epoch + 1} (best val_loss={best_val_loss:.4f})")
                 break
 
-    model.load_state_dict(best_state)
+    model.load_state_dict(best_accuracy_state)
+    print(
+        f"Restored best validation-accuracy checkpoint from epoch {best_accuracy_epoch} "
+        f"(val_accuracy={best_val_accuracy:.4f})."
+    )
 
     reserved_loss, reserved_accuracy = run_epoch(model, reserved_loader, device, criterion, optimizer=None)
     print(f"Reserved holdout accuracy: {reserved_accuracy:.4f}")
@@ -263,8 +347,8 @@ def main() -> None:
         output_dir=OUTPUT_EDGE_DIR,
         model_width=INPUT_WIDTH,
         model_height=INPUT_HEIGHT,
-        upload_width=INPUT_WIDTH,
-        upload_height=INPUT_HEIGHT,
+        upload_width=UPLOAD_WIDTH,
+        upload_height=UPLOAD_HEIGHT,
     )
 
     write_json(
@@ -275,10 +359,17 @@ def main() -> None:
             "input_height": INPUT_HEIGHT,
             "batch_size": BATCH_SIZE,
             "epochs": EPOCHS,
+            "epochs_completed": len(history["loss"]),
             "class_names": class_names,
             "history": history,
+            "checkpoint_selection_metric": "val_accuracy",
+            "best_val_accuracy": float(best_val_accuracy),
+            "best_val_accuracy_epoch": best_accuracy_epoch,
             "reserved_accuracy": float(reserved_accuracy),
             "reserved_loss": float(reserved_loss),
+            "distillation_teacher": "keras_resnet50_imagenet" if DISTILLATION_WEIGHT > 0.0 else None,
+            "distillation_weight": DISTILLATION_WEIGHT,
+            "distillation_temperature": DISTILLATION_TEMPERATURE,
         },
     )
 

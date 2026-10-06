@@ -5,8 +5,10 @@ edge vision experiment on the ESP32-S3-Sense.
 
 ## What it does
 
-- Trains a small ImageWoof classifier (PyTorch) on the host machine, with GPU
-  acceleration when available.
+- Distills an ImageNet-pretrained ResNet-50 teacher into a small ImageWoof
+  classifier (PyTorch), with GPU acceleration for student training when available.
+- Caches teacher predictions for training-split images in `gen/teacher_targets.npz`;
+  the official validation split is not used to generate distillation targets.
 - Quantizes the trained model to int8 TFLite in a separate step (`litert-torch`
   is Linux-only, so this runs in Docker regardless of host OS).
 - Exports the model as `models.c` / `models.h` into the ESP32 firmware tree.
@@ -41,9 +43,9 @@ The `val/` split is reserved for the later edge evaluation set.
 
 ## Default experiment setup
 
-- Model input size: `320x240` (full frame)
+- Model input size: `224x224` (center crop, matching the ResNet-50 teacher)
 - Input format: RGB (from the ESP32-S3 camera's RGB565 capture path)
-- Model: small int8 CNN
+- Model: small int8 CNN student distilled from ImageNet ResNet-50
 - Edge output: class name + confidence
 
 ## Run
@@ -134,6 +136,9 @@ Key settings in `.env`:
 - `IMAGEWOOF_WEIGHT_DECAY` (default `1e-5`; set `0` to disable AdamW decay)
 - `IMAGEWOOF_LABEL_SMOOTHING` (default `0.02`)
 - `IMAGEWOOF_CLASS_WEIGHT` (`auto`/`on`/`off`; default `off` for the accuracy experiment)
+- `IMAGEWOOF_DISTILLATION_WEIGHT` (default `0.2`; set `0` to disable distillation)
+- `IMAGEWOOF_DISTILLATION_TEMPERATURE` (default `4.0`)
+- `IMAGEWOOF_TEACHER_BATCH_SIZE` (default `32`; ResNet-50 target-generation batch size)
 
 `IMAGEWOOF_PREFETCH_BUFFER` no longer applies (that was a `tf.data` setting) and is ignored if still present in `.env`.
 
@@ -167,9 +172,9 @@ After training:
 
 - `gen/model_checkpoint.pt`, `gen/export_config.json`
 - `gen/training_metadata.json`
-- `gen/reserved_edge/rgb565_model/` holdout images at model input size (default `320x240`)
-- `gen/reserved_edge/rgb565_upload/` holdout images resized to upload size (default `320x240`)
-- `gen/reserved_edge/manifest.csv` with both file paths and dimensions (`upload_bytes` defaults to `153600`)
+- `gen/reserved_edge/rgb565_model/` holdout images at model input size (default `224x224`)
+- `gen/reserved_edge/rgb565_upload/` full-frame holdout images at the camera upload size (`320x240`)
+- `gen/reserved_edge/manifest.csv` with both file paths and dimensions (`upload_bytes` is `153600`)
 
 After the export stage:
 

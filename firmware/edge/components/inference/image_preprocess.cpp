@@ -74,6 +74,7 @@ static void resize_bilinear_rgb888(
     uint8_t *dst,
     int src_w,
     int src_h,
+    int src_stride,
     int dst_w,
     int dst_h)
 {
@@ -94,10 +95,10 @@ static void resize_bilinear_rgb888(
             int x1 = x0 + 1;
             float wx = gx - x0;
 
-            int idx00 = (y0 * src_w + x0) * 3;
-            int idx01 = (y0 * src_w + x1) * 3;
-            int idx10 = (y1 * src_w + x0) * 3;
-            int idx11 = (y1 * src_w + x1) * 3;
+            int idx00 = (y0 * src_stride + x0) * 3;
+            int idx01 = (y0 * src_stride + x1) * 3;
+            int idx10 = (y1 * src_stride + x0) * 3;
+            int idx11 = (y1 * src_stride + x1) * 3;
 
             int dst_idx = (y * dst_w + x) * 3;
 
@@ -137,10 +138,26 @@ void image_preprocess(const uint8_t *frame_buffer,
         return;
     }
 
-    resize_bilinear_rgb888(rgb_buffer,
+    const float target_aspect = static_cast<float>(IMAGE_WIDTH) / IMAGE_HEIGHT;
+    int crop_width = CAMERA_FRAME_WIDTH;
+    int crop_height = CAMERA_FRAME_HEIGHT;
+    if (static_cast<float>(crop_width) / crop_height > target_aspect)
+    {
+        crop_width = static_cast<int>(std::round(crop_height * target_aspect));
+    }
+    else
+    {
+        crop_height = static_cast<int>(std::round(crop_width / target_aspect));
+    }
+    const int crop_x = (CAMERA_FRAME_WIDTH - crop_width) / 2;
+    const int crop_y = (CAMERA_FRAME_HEIGHT - crop_height) / 2;
+    const uint8_t *cropped_rgb = rgb_buffer + (crop_y * CAMERA_FRAME_WIDTH + crop_x) * 3;
+
+    resize_bilinear_rgb888(cropped_rgb,
                            resized_buffer,
+                           crop_width,
+                           crop_height,
                            CAMERA_FRAME_WIDTH,
-                           CAMERA_FRAME_HEIGHT,
                            IMAGE_WIDTH,
                            IMAGE_HEIGHT);
 

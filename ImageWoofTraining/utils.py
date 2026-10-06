@@ -43,11 +43,10 @@ def write_model_c_file(path: str | Path, model_bytes: bytes, symbol_name: str = 
     path = Path(path)
     ensure_dir(path.parent)
     with path.open("w", encoding="utf-8") as c_file:
-        c_file.write(f"const unsigned char {symbol_name}[] = \n{{")
-        for index, byte in enumerate(model_bytes):
-            c_file.write(f"0x{byte:02x}, ")
-            if (index + 1) % 12 == 0:
-                c_file.write("\n")
+        c_file.write(f"const unsigned char {symbol_name}[] =\n{{\n")
+        for start in range(0, len(model_bytes), 12):
+            row = ", ".join(f"0x{byte:02x}" for byte in model_bytes[start:start + 12])
+            c_file.write(f"{row},\n")
         c_file.write("\n};\n")
 
 

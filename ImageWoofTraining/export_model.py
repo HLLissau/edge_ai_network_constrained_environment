@@ -6,6 +6,7 @@ import numpy as np
 import torch
 from PIL import Image
 
+from dataset import center_crop_image, resize_image_to_cover
 from utils import ensure_dir, save_rgb565_binary, write_json, write_label_header, write_manifest_csv
 
 
@@ -56,7 +57,14 @@ def export_reserved_holdout(
     for index, (path, label) in enumerate(zip(image_paths, labels)):
         image_rgb = Image.open(path).convert("RGB")
 
-        model_image = np.asarray(image_rgb.resize((model_width, model_height), Image.BILINEAR), dtype=np.uint8)
+        model_image = np.asarray(
+            center_crop_image(
+                resize_image_to_cover(image_rgb, model_height, model_width),
+                model_height,
+                model_width,
+            ),
+            dtype=np.uint8,
+        )
         model_rgb565_path = rgb565_model_dir / f"sample_{index:05d}.bin"
         save_rgb565_binary(model_rgb565_path, model_image)
 
