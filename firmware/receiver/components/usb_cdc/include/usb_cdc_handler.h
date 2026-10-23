@@ -37,6 +37,7 @@ bool usb_cdc_init(void);
  * @return true if all bytes were queued and flushed successfully.
  */
 bool usb_cdc_send_bytes(const uint8_t *data, size_t length);
+bool usb_cdc_read_bytes(uint8_t *data, size_t capacity, size_t *length);
 
 /**
  * @brief Flush any buffered output on the binary data CDC-ACM interface.

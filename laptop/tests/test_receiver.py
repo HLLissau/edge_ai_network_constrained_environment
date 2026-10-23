@@ -12,6 +12,7 @@ from src.receiver import (
     IMAGE_HEADER_REST_SIZE,
     RESULT_HEADER_REST_SIZE,
     EXPECTED_IMAGE_BODY_LENGTH,
+    JPEG_QUALITIES,
 )
 from tests.conftest import build_result_bytes, build_image_bytes, IMAGE_BODY_LENGTH
 
@@ -46,6 +47,24 @@ def _mock_record_reads(mock_serial, raw, sizes):
         reads.append(raw[offset:offset + size])
         offset += size
     mock_serial.read.side_effect = reads
+
+
+def _mock_image_record_reads(mock_serial, raw, body_size):
+    """Configure reads for the image header, image body, and its JSON trailer."""
+    metadata_size = struct.unpack(">I", raw[16:20])[0]
+    _mock_record_reads(mock_serial, raw, [IMAGE_HEADER_REST_SIZE, body_size, metadata_size])
+
+def _status_bytes(command_id=42, status=1):
+    return b"LR" + struct.pack(">BBHHHB", 2, 6, command_id, 0, 1, 1) + bytes([status])
+
+
+@pytest.fixture
+def experiment_images():
+    variants = [("RAW", None)] + [("JPEG", quality) for quality in sorted(JPEG_QUALITIES)]
+    return [
+        {"record_type": "image", "message_id": index + 1, "image_type": image_type, "jpeg_quality": quality}
+        for index, (image_type, quality) in enumerate(variants)
+    ]
 
 
 class TestUARTReceiver:
@@ -164,7 +183,7 @@ class TestUARTReceiver:
 
     def test_receive_result_record_bad_version(self, receiver, mock_serial):
         """Test receiving a result record with unsupported protocol version."""
-        raw = build_result_bytes(version=2)
+        raw = build_result_bytes(version=3)
         _mock_record_reads(mock_serial, raw, [RESULT_HEADER_REST_SIZE])
         receiver.serial_conn = mock_serial
 
@@ -190,22 +209,48 @@ class TestUARTReceiver:
         """Test receiving a valid complete raw image record."""
         body = bytes(IMAGE_BODY_LENGTH)
         raw = build_image_bytes(message_id=7, body=body)
-        _mock_record_reads(mock_serial, raw, [IMAGE_HEADER_REST_SIZE, len(body)])
+        _mock_image_record_reads(mock_serial, raw, len(body))
         receiver.serial_conn = mock_serial
 
         result = receiver.receive_message()
 
         assert result["record_type"] == "image"
         assert result["message_id"] == 7
-        assert result["width"] == 320
-        assert result["height"] == 240
+        assert result["width"] == 224
+        assert result["height"] == 224
+        assert result["metadata"]["raw_size_bytes"] == 100352
         assert result["pixel_format"] == 1
+        assert result["image_type"] == "RAW"
+        assert result["metadata"]["transfer_duration_ms"] == 1200
         assert result["body"] == body
 
-    def test_receive_image_record_wrong_dimensions(self, receiver, mock_serial):
+    def test_receive_jpeg_record_and_measurements(self, receiver, mock_serial):
+        """Test parsing JPEG metadata and variable-length image bytes."""
+        body = b"jpeg-data"
+        raw = build_image_bytes(message_id=8, body=body, image_type="JPEG", jpeg_quality=90)
+        _mock_image_record_reads(mock_serial, raw, len(body))
+        receiver.serial_conn = mock_serial
+
+        result = receiver.receive_message()
+
+        assert result["image_type"] == "JPEG"
+        assert result["jpeg_quality"] == 90
+        assert result["metadata"]["image_size_bytes"] == len(body)
+        assert result["body"] == body
+
+    def test_receive_image_rejects_inconsistent_metadata(self, receiver, mock_serial):
+        """Reject a validly framed image if its JSON metadata disagrees with the header."""
+        raw = build_image_bytes(metadata={"image_number": 99})
+        _mock_image_record_reads(mock_serial, raw, IMAGE_BODY_LENGTH)
+        receiver.serial_conn = mock_serial
+
+        assert receiver.receive_message() is None
+
+    @pytest.mark.parametrize("width,height", [(100, 100), (320, 240)])
+    def test_receive_image_record_wrong_dimensions(self, receiver, mock_serial, width, height):
         """Test receiving an image record with unexpected dimensions."""
-        raw = build_image_bytes(width=100, height=100, body=bytes(100 * 100 * 2),
-                                 body_length=100 * 100 * 2)
+        raw = build_image_bytes(width=width, height=height, body=bytes(width * height * 2),
+                                 body_length=width * height * 2)
         _mock_record_reads(mock_serial, raw, [IMAGE_HEADER_REST_SIZE])
         receiver.serial_conn = mock_serial
 
@@ -249,13 +294,26 @@ class TestProcessIncoming:
         assert result is True
         mock_store.assert_called_once()
 
+    @patch('src.receiver.storage.store_result', return_value=False)
+    def test_process_result_storage_failure(self, mock_store, receiver, mock_serial):
+        """Report persistence failures instead of treating records as stored."""
+        raw = build_result_bytes(message_id=3)
+        _mock_record_reads(mock_serial, raw, [
+            RESULT_HEADER_REST_SIZE,
+            len(raw) - 2 - RESULT_HEADER_REST_SIZE,
+        ])
+        receiver.serial_conn = mock_serial
+
+        assert receiver.process_incoming() is False
+        mock_store.assert_called_once()
+
     @patch('src.receiver.storage.store_image')
     @patch('src.receiver.processor.process_image')
     def test_process_image_message(self, mock_process, mock_store, receiver, mock_serial):
         """Test processing an image record end-to-end."""
         body = bytes(IMAGE_BODY_LENGTH)
         raw = build_image_bytes(message_id=2, body=body)
-        _mock_record_reads(mock_serial, raw, [IMAGE_HEADER_REST_SIZE, len(body)])
+        _mock_image_record_reads(mock_serial, raw, len(body))
         receiver.serial_conn = mock_serial
         mock_process.return_value = {"status": "processed"}
 
@@ -307,3 +365,123 @@ class TestMain:
         mock_receiver.assert_called_once_with(port='/dev/ttyUSB1', baudrate=57600)
         assert receiver == mock_instance
 
+
+class TestExperimentControl:
+    @pytest.fixture
+    def experiment_receiver(self, receiver, mock_serial):
+        receiver.serial_conn = mock_serial
+        mock_serial.write.return_value = 11
+        with patch("src.receiver.storage.get_storage") as get_storage, \
+             patch("src.receiver.secrets.randbelow", return_value=42):
+            get_storage.return_value.connection.closed = False
+            yield receiver
+
+    @pytest.mark.parametrize("code,status", [
+        (1, "accepted"), (2, "complete"), (3, "failed"), (4, "busy"), (5, "unreachable"),
+    ])
+    def test_parse_status(self, receiver, mock_serial, code, status):
+        raw = _status_bytes(status=code)
+        _mock_record_reads(mock_serial, raw, [RESULT_HEADER_REST_SIZE, 1])
+        receiver.serial_conn = mock_serial
+        assert receiver.receive_message() == {
+            "record_type": "experiment_status", "message_id": 42, "status": status,
+        }
+
+    @pytest.mark.parametrize("code", [0, 6, 255])
+    def test_reject_invalid_status(self, receiver, mock_serial, code):
+        _mock_record_reads(mock_serial, _status_bytes(status=code), [RESULT_HEADER_REST_SIZE, 1])
+        receiver.serial_conn = mock_serial
+        assert receiver.receive_message() is None
+
+    def test_complete_run_stores_all_variants(self, experiment_receiver, experiment_images):
+        statuses = [
+            {"record_type": "experiment_status", "message_id": 99, "status": "complete"},
+            {"record_type": "experiment_status", "message_id": 42, "status": "accepted"},
+            None,
+            *experiment_images,
+            {"record_type": "experiment_status", "message_id": 42, "status": "complete"},
+        ]
+        with patch.object(experiment_receiver, "receive_message", side_effect=statuses), \
+             patch("src.receiver.processor.process_image", return_value={"status": "processed"}), \
+             patch("src.receiver.storage.store_image", return_value=True) as store_image:
+            assert experiment_receiver.run_experiment()
+        assert store_image.call_count == 15
+        experiment_receiver.serial_conn.write.assert_called_once_with(
+            b"LR" + struct.pack(">BBHHHB", 2, 5, 42, 0, 1, 0)
+        )
+
+    @pytest.mark.parametrize("status", ["failed", "busy", "unreachable", "complete"])
+    def test_terminal_failure_or_missing_images(self, experiment_receiver, status):
+        with patch.object(experiment_receiver, "receive_message", return_value={
+            "record_type": "experiment_status", "message_id": 42, "status": status,
+        }):
+            assert experiment_receiver.run_experiment() is False
+
+    def test_storage_failure_prevents_success(self, experiment_receiver, experiment_images):
+        complete = {"record_type": "experiment_status", "message_id": 42, "status": "complete"}
+        with patch.object(experiment_receiver, "receive_message", side_effect=[*experiment_images, complete]), \
+             patch("src.receiver.processor.process_image", return_value={"status": "processed"}), \
+             patch("src.receiver.storage.store_image", side_effect=[False] + [True] * 14) as store_image:
+            assert experiment_receiver.run_experiment() is False
+        assert store_image.call_count == 15
+
+    def test_duplicate_images_do_not_mask_missing_variant(self, experiment_receiver, experiment_images):
+        experiment_images[-1] = {**experiment_images[0], "message_id": 15}
+        complete = {"record_type": "experiment_status", "message_id": 42, "status": "complete"}
+        with patch.object(experiment_receiver, "receive_message", side_effect=[*experiment_images, complete]), \
+             patch("src.receiver.processor.process_image", return_value={"status": "processed"}), \
+             patch("src.receiver.storage.store_image", return_value=True):
+            assert experiment_receiver.run_experiment() is False
+
+    def test_invalid_processing_prevents_success(self, experiment_receiver, experiment_images):
+        complete = {"record_type": "experiment_status", "message_id": 42, "status": "complete"}
+        with patch.object(experiment_receiver, "receive_message", side_effect=[*experiment_images, complete]), \
+             patch("src.receiver.processor.process_image", return_value={"status": "invalid", "error": "bad JPEG"}), \
+             patch("src.receiver.storage.store_image", return_value=True) as store_image:
+            assert experiment_receiver.run_experiment() is False
+        assert store_image.call_count == 15
+
+    @pytest.mark.parametrize("timeout", [0, -1, float("inf"), float("nan")])
+    def test_invalid_timeout(self, experiment_receiver, timeout):
+        assert experiment_receiver.run_experiment(timeout) is False
+        experiment_receiver.serial_conn.write.assert_not_called()
+
+    def test_timeout(self, experiment_receiver):
+        with patch("src.receiver.time.monotonic", side_effect=[0, 3601]):
+            assert experiment_receiver.run_experiment() is False
+
+    def test_closed_database_prevents_start(self, experiment_receiver):
+        with patch("src.receiver.storage.get_storage") as get_storage:
+            get_storage.return_value.connection.closed = True
+            assert experiment_receiver.run_experiment() is False
+        experiment_receiver.serial_conn.write.assert_not_called()
+
+    def test_partial_write(self, experiment_receiver):
+        experiment_receiver.serial_conn.write.return_value = 5
+        assert experiment_receiver.run_experiment() is False
+
+    def test_serial_write_error(self, experiment_receiver):
+        import serial
+        experiment_receiver.serial_conn.write.side_effect = serial.SerialException("USB disconnected")
+        assert experiment_receiver.run_experiment() is False
+
+    def test_no_serial_connection(self, receiver):
+        assert receiver.run_experiment() is False
+
+    def test_passive_receiver_logs_status(self, receiver):
+        with patch.object(receiver, "receive_message", return_value={
+            "record_type": "experiment_status", "message_id": 42, "status": "complete",
+        }):
+            assert receiver.process_incoming() is True
+
+    @pytest.mark.parametrize("success,exit_code", [(True, 0), (False, 1)])
+    def test_cli_starts_once_and_disconnects(self, success, exit_code):
+        from src.receiver import main
+        with patch("sys.argv", ["receiver", "--start"]), \
+             patch("src.receiver.UARTReceiver") as receiver_class:
+            instance = receiver_class.return_value
+            instance.connect.return_value = True
+            instance.run_experiment.return_value = success
+            assert main() == exit_code
+            instance.run_experiment.assert_called_once_with(timeout=3600.0)
+            instance.disconnect.assert_called_once()

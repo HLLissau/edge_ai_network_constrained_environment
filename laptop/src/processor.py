@@ -71,22 +71,35 @@ class ImageProcessor:
             body = message.get("body", b"")
             width = message.get("width", 0)
             height = message.get("height", 0)
-            pixel_format = message.get("pixel_format")
+            image_type = message.get("image_type", "RAW")
 
             if not body:
                 logger.warning("Empty image body in message")
                 return {"status": "invalid", "error": "empty body"}
 
-            if pixel_format != EXPECTED_PIXEL_FORMAT:
-                logger.warning(f"Unsupported pixel format: {pixel_format}")
-                return {"status": "invalid", "error": "unsupported pixel format"}
+            if image_type == "RAW":
+                if message.get("pixel_format", EXPECTED_PIXEL_FORMAT) != EXPECTED_PIXEL_FORMAT:
+                    logger.warning("Unsupported raw pixel format")
+                    return {"status": "invalid", "error": "unsupported pixel format"}
 
-            expected_length = width * height * BYTES_PER_PIXEL
-            if len(body) != expected_length:
-                logger.warning(f"Body length mismatch: {len(body)} != {expected_length}")
-                return {"status": "invalid", "error": "body length mismatch"}
+                expected_length = width * height * BYTES_PER_PIXEL
+                if len(body) != expected_length:
+                    logger.warning(f"Body length mismatch: {len(body)} != {expected_length}")
+                    return {"status": "invalid", "error": "body length mismatch"}
+                png_bytes = _encode_png(body, width, height)
+            elif image_type == "JPEG":
+                with Image.open(io.BytesIO(body)) as source_image:
+                    if source_image.format != "JPEG" or source_image.size != (width, height):
+                        logger.warning("JPEG format or dimensions do not match the image header")
+                        return {"status": "invalid", "error": "JPEG format or dimensions mismatch"}
+                    converted = source_image.convert("RGB")
+                    buffer = io.BytesIO()
+                    converted.save(buffer, format="PNG")
+                    png_bytes = buffer.getvalue()
+            else:
+                logger.warning(f"Unsupported image type: {image_type}")
+                return {"status": "invalid", "error": "unsupported image type"}
 
-            png_bytes = _encode_png(body, width, height)
             self._save_dev_copy(message.get("message_id"), png_bytes)
 
             processed = {
@@ -126,4 +139,3 @@ def process_image(message: Dict[str, Any]) -> Dict[str, Any]:
     """
     processor = ImageProcessor()
     return processor.process_image(message)
-

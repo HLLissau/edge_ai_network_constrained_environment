@@ -4,7 +4,7 @@
 
 ## Overview
 
-This firmware runs on the **Seed Studio Xiao ESP32S3 Sense** edge device. It performs AI inference (future implementation) on sensor data (camera, microphone) and transmits JSON messages via LoRa (RFM96W 433 MHz) to the receiver device.
+This firmware runs on the **Seed Studio Xiao ESP32S3 Sense** edge device. It captures a QVGA frame, center-crops and resizes it to 224x224, performs ImageWoof inference, and sends the inference result and image benchmark variants over LoRa (RFM96W 433 MHz) to the receiver.
 
 ## Project Structure
 
@@ -19,7 +19,8 @@ firmware/edge/
     ├── config/                 # Configuration headers
     │   ├── CMakeLists.txt
     │   └── include/config.h
-    ├── ai_inference/           # Camera, detection, and face identification
+    ├── camera/                 # Capture, 224x224 resize, and JPEG encoding
+    ├── inference/              # ImageWoof classification (10 dog breeds)
     ├── lora/                   # LoRa handler
     │   ├── CMakeLists.txt
     │   ├── include/lora_handler.h
@@ -38,17 +39,32 @@ firmware/edge/
 - **Statistics**: Tracks messages sent/failed, success rate
 - **LED Feedback**: Visual status indication (GPIO 2)
 
-## Message Types
+## Image Benchmark Sequence
 
-### Results Message
-```json
-{"timestamp": "2026-08-21T12:34:56Z", "result": {"Name": "InferenceClassName", "accuracy": 0.95}}
+The edge waits for a START command relayed from the laptop over USB and LoRa. It captures once per command, sends all variants, reports COMPLETE or FAILED, and returns to idle without another automatic capture. Repeated delivery of the most recent START ID does not rerun the capture. See [experiment control and laptop commands](../../laptop/AGENTS.md#laptop-triggered-experiments).
+
+Status replies and receiver ACKs allow three RTOS ticks for half-duplex radio turnaround (30 ms at 100 Hz). Both directions need this guard because the radio driver polls transmit completion every two ticks.
+
+For each captured frame, the edge sends one uncompressed RGB565 image followed by JPEG encodings at quality `100` (no additional compression), `90`, `80`, `70`, `60`, `50`, `40`, `30`, `20`, `10`, `8`, `6`, `4`, and `2`. The variants are encoded from the same captured frame, and each transmission receives a unique image number.
+
+Images are fragmented and acknowledged over LoRa. After the final image fragment is acknowledged, the edge sends image size, format, JPEG quality, and its elapsed transmission time as a metadata packet. The receiver measures its first-to-last fragment arrival duration and forwards the image followed by a JSON metadata object over USB to the laptop. The laptop stores the original image bytes and measurements in PostgreSQL.
+
+### ImageWoof Resolution and Input
+
+The embedded model and class ordering match `origin/main` at `71182f07`. Its actual TFLite input is int8 `[1, 3, 224, 224]` (NCHW), with 10 output logits. This replaces the old 48x48 face detector / 96x96 face identification path. Input quantization uses the embedded tensor's scale and zero point, and output logits are converted to softmax probabilities before confidence is transmitted.
+
+The camera driver still captures 320x240 RGB565 because it has no native 224x224 preset. The central 240x240 square (columns 40 through 279) is bilinearly resized to 224x224 RGB565. Inference and all 15 transmitted variants use that same resized frame; resizing is not repeated per quality. RAW is now **100352 bytes** (412 LoRa data fragments), 34.7% smaller than the former QVGA RAW image. JPEG quality 100 remains lossy, not equivalent to RAW.
+
+The ImageWoof interpreter requires a 3 MiB PSRAM tensor arena. Its operator resolver includes every operator in the actual model, including transpose, dequantize, and quantize. Preprocessing writes directly into the interpreter input without separate RGB888 buffers. Flash both edge and receiver and update the laptop together: older 320x240 records are rejected by the current laptop parser, while previously stored database rows are retained.
+
+Host regression tests for crop/resize, byte order, dimensions, and NCHW quantization can be run from the repository root with an available native GCC:
+
+```powershell
+gcc -std=c11 -Wall -Wextra -Werror -Ifirmware\edge\components\camera\include -Ifirmware\edge\components\inference\include -Ifirmware\common\message\include firmware\edge\components\camera\image_resize.c firmware\edge\components\inference\image_preprocess.c firmware\edge\components\inference\tests\test_image_pipeline.c -lm -o "$env:TEMP\test_image_pipeline.exe"
+if ($LASTEXITCODE -eq 0) { & "$env:TEMP\test_image_pipeline.exe" }
 ```
 
-### Raw Data Message
-```json
-{"timestamp": "2026-08-21T12:34:56Z", "bitstring": "01010101", "sizeOfBitstring": 8}
-```
+With TensorFlow and NumPy already installed, also run `python firmware\edge\components\inference\tests\test_model_contract.py` from the repository root. These optional CPU tests inspect the actual embedded model's tensor layout, logits, and operator requirements, and invoke it with several inputs. They do not replace on-device testing of PSRAM allocation and TFLite Micro kernels.
 
 ## Prerequisites
 

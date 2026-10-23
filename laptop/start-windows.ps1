@@ -18,6 +18,12 @@
     Optional path to also write all receiver output to (via Tee-Object), for reliable searching later
     (e.g. Select-String -Path <file> -Pattern 'Stored result').
 
+.PARAMETER StartExperiment
+    Trigger one capture and all 15 RAW/JPEG variants, then exit after completion and database storage.
+
+.PARAMETER ExperimentTimeout
+    Maximum experiment duration in seconds. Defaults to 3600.
+
 .EXAMPLE
     .\start-windows.ps1 -SerialPort COM3 -LogLevel DEBUG -LogFile run.log
 #>
@@ -26,7 +32,10 @@ param(
     [int]$SerialBaud = 115200,
     [switch]$SkipDocker,
     [string]$LogLevel = "INFO",
-    [string]$LogFile = ""
+    [string]$LogFile = "",
+    [switch]$StartExperiment,
+    [ValidateRange(1, 86400)]
+    [int]$ExperimentTimeout = 3600
 )
 
 $ErrorActionPreference = "Stop"
@@ -72,13 +81,18 @@ $env:DB_PASSWORD = "edge_password"
 $env:LOG_LEVEL = $LogLevel
 
 Write-Host "Starting UART receiver on $SerialPort at $SerialBaud baud (log level $LogLevel)..." -ForegroundColor Cyan
+$receiverArgs = @("-u", "-m", "src.receiver")
+if ($StartExperiment) {
+    $receiverArgs += @("--start", "--experiment-timeout", "$ExperimentTimeout")
+}
 if ($LogFile) {
     Write-Host "Also logging to $LogFile" -ForegroundColor Cyan
     # Python's logging module writes to stderr; with 2>&1 merged, PowerShell treats each line as an
     # ErrorRecord, which $ErrorActionPreference = "Stop" would turn fatal after the first line.
     $ErrorActionPreference = "Continue"
-    python -u -m src.receiver 2>&1 | Tee-Object -FilePath $LogFile
+    python @receiverArgs 2>&1 | Tee-Object -FilePath $LogFile
     $ErrorActionPreference = "Stop"
 } else {
-    python -m src.receiver
+    python @receiverArgs
 }
+exit $LASTEXITCODE

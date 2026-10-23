@@ -85,7 +85,7 @@ class PostgreSQLStorage:
                     )
                 """)
 
-                # Complete raw image records (protocol type "LU"), stored as PNG
+                # Complete RAW/JPEG image records (protocol type "LU").
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS raw_images (
                         id SERIAL PRIMARY KEY,
@@ -95,9 +95,23 @@ class PostgreSQLStorage:
                         pixel_format SMALLINT NOT NULL,
                         image_data BYTEA NOT NULL,
                         processed_data JSONB,
+                        image_type VARCHAR(8) NOT NULL DEFAULT 'RAW',
+                        image_size_bytes BIGINT NOT NULL DEFAULT 0,
+                        transfer_duration_ms BIGINT,
+                        sender_elapsed_ms BIGINT,
+                        jpeg_quality SMALLINT,
+                        compression_ratio DOUBLE PRECISION,
+                        raw_size_bytes BIGINT,
                         received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
+                cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS image_type VARCHAR(8) NOT NULL DEFAULT 'RAW'")
+                cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS image_size_bytes BIGINT NOT NULL DEFAULT 0")
+                cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS transfer_duration_ms BIGINT")
+                cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS sender_elapsed_ms BIGINT")
+                cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS jpeg_quality SMALLINT")
+                cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS compression_ratio DOUBLE PRECISION")
+                cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS raw_size_bytes BIGINT")
                 
                 # Error log table
                 cursor.execute("""
@@ -151,10 +165,10 @@ class PostgreSQLStorage:
     
     def store_image(self, message: Dict[str, Any], processed: Dict[str, Any]) -> bool:
         """
-        Store a complete raw image record and its processed output.
+        Store the original image bytes, transmission measurements, and processing output.
         
         Args:
-            message: original image record (message_id, width, height, pixel_format, body)
+            message: image record with original body and parsed transmission metadata
             processed: processed data from processor, including PNG-encoded "png_bytes"
             
         Returns:
@@ -162,18 +176,30 @@ class PostgreSQLStorage:
         """
         try:
             with self.connection.cursor() as cursor:
-                image_data = processed.get("png_bytes", message.get("body", b""))
+                image_data = message.get("body", b"")
+                metadata = message.get("metadata", {})
+                processed_data = {k: v for k, v in processed.items() if k != "png_bytes"}
+                processed_data["transmission_metadata"] = metadata
                 cursor.execute("""
                     INSERT INTO raw_images 
-                    (message_id, width, height, pixel_format, image_data, processed_data)
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    (message_id, width, height, pixel_format, image_data, processed_data,
+                     image_type, image_size_bytes, transfer_duration_ms, sender_elapsed_ms,
+                     jpeg_quality, compression_ratio, raw_size_bytes)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """, (
                     message.get("message_id"),
                     message.get("width"),
                     message.get("height"),
                     message.get("pixel_format"),
                     psycopg2.Binary(image_data),
-                    json.dumps({k: v for k, v in processed.items() if k != "png_bytes"}),
+                    json.dumps(processed_data),
+                    message.get("image_type", metadata.get("image_type", "RAW")),
+                    metadata.get("image_size_bytes", len(image_data)),
+                    metadata.get("transfer_duration_ms"),
+                    metadata.get("sender_elapsed_ms"),
+                    message.get("jpeg_quality", metadata.get("jpeg_quality")),
+                    metadata.get("compression_ratio"),
+                    metadata.get("raw_size_bytes"),
                 ))
                 self.connection.commit()
                 logger.info(f"Stored image message_id={message.get('message_id')}")

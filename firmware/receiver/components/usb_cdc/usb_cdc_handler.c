@@ -94,6 +94,19 @@ bool usb_cdc_send_bytes(const uint8_t *data, size_t length) {
     return true;
 }
 
+bool usb_cdc_read_bytes(uint8_t *data, size_t capacity, size_t *length) {
+    if (!s_initialized || data == NULL || capacity == 0 || length == NULL) {
+        ESP_LOGE(TAG_USB_CDC, "Invalid USB data read");
+        return false;
+    }
+    esp_err_t err = tinyusb_cdcacm_read(USB_CDC_DATA_ITF, data, capacity, length);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG_USB_CDC, "Failed to read data CDC interface: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
 void usb_cdc_flush(void) {
     if (!s_initialized) {
         return;

@@ -40,11 +40,9 @@ typedef struct {
 bool inference_wrapper_init(void);
 
 /**
- * @brief Run inference on test/dummy data.
- * 
- * This function runs inference using internally generated test data.
- * For production, this would be replaced with actual sensor data.
- * 
+ * @brief Run ImageWoof inference on a 224x224 big-endian RGB565 frame.
+ *
+ * @param frame_buffer The same cropped/resized frame used for the image experiment.
  * @param result Pointer to store the inference result (class name and accuracy)
  * @return true if inference was successful, false otherwise.
  */

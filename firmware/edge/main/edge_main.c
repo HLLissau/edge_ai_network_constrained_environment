@@ -51,6 +51,9 @@ static uint32_t g_last_activity_time = 0;
 static uint16_t g_message_id = 0;
 static lora_handler_t g_lora = {0};
 static uint8_t *g_frame_buffer = NULL;
+static bool g_has_command = false;
+static uint16_t g_command_id = 0;
+static message_experiment_status_t g_experiment_status = MESSAGE_EXPERIMENT_FAILED;
 
 static const lora_rfm96w_config_t g_lora_config = {
     .spi_host = LORA_SPI_HOST,
@@ -155,6 +158,18 @@ static bool send_packet(const uint8_t *packet, size_t packet_length)
     return true;
 }
 
+static bool send_experiment_status_once(uint16_t command_id, message_experiment_status_t status)
+{
+    uint8_t packet[MESSAGE_HEADER_SIZE + 1];
+    size_t length = 0;
+    if (!message_encode_experiment_status(packet, sizeof(packet), command_id, status, &length)) {
+        return false;
+    }
+    // START's sender also polls TX_DONE every two ticks before switching to RX.
+    vTaskDelay(3);
+    return send_packet(packet, length);
+}
+
 static bool wait_for_fragment_ack(uint16_t image_id, uint16_t fragment_index, uint16_t fragment_count)
 {
     uint8_t received_packet[MESSAGE_MAX_PACKET_SIZE];
@@ -164,10 +179,17 @@ static bool wait_for_fragment_ack(uint16_t image_id, uint16_t fragment_index, ui
         if (lora_available(&g_lora)) {
             int received_length = lora_receive(&g_lora, received_packet, sizeof(received_packet));
             message_packet_t message;
-            if (received_length > 0 && message_decode(received_packet, (size_t)received_length, &message) &&
-                message.type == MESSAGE_TYPE_ACK && message.message_id == image_id &&
-                message.fragment_index == fragment_index && message.fragment_count == fragment_count) {
-                return true;
+            if (received_length > 0 && message_decode(received_packet, (size_t)received_length, &message)) {
+                if (message.type == MESSAGE_TYPE_ACK && message.message_id == image_id &&
+                    message.fragment_index == fragment_index && message.fragment_count == fragment_count) {
+                    return true;
+                }
+                if (message.type == MESSAGE_TYPE_START &&
+                    !send_experiment_status_once(message.message_id,
+                        g_has_command && message.message_id == g_command_id ?
+                        g_experiment_status : MESSAGE_EXPERIMENT_BUSY)) {
+                    ESP_LOGE(TAG, "Failed to respond to START %u during transfer", message.message_id);
+                }
             }
         }
         vTaskDelay(2);
@@ -176,13 +198,34 @@ static bool wait_for_fragment_ack(uint16_t image_id, uint16_t fragment_index, ui
     return false;
 }
 
-static bool send_raw_image(const uint8_t *image_data, size_t image_size)
+static bool send_experiment_status(uint16_t command_id, message_experiment_status_t status)
+{
+    for (uint8_t attempt = 0; attempt < MAX_RETRY_ATTEMPTS; ++attempt) {
+        if (send_experiment_status_once(command_id, status) &&
+            wait_for_fragment_ack(command_id, (uint16_t)status, MESSAGE_CONTROL_ACK_FRAGMENT_COUNT)) {
+            return true;
+        }
+    }
+    ESP_LOGE(TAG, "Experiment %u status %u was not acknowledged", command_id, (unsigned)status);
+    return false;
+}
+
+static bool send_image(uint8_t *image_data, size_t image_size, message_image_format_t image_format,
+                       uint8_t jpeg_quality)
 {
     const uint16_t fragment_count = (uint16_t)((image_size + MESSAGE_MAX_PAYLOAD_SIZE - 1) /
                                                MESSAGE_MAX_PAYLOAD_SIZE);
     const uint16_t image_id = ++g_message_id;
 
-    ESP_LOGI(TAG, "Sending raw image %u in %u fragments", image_id, fragment_count);
+    if (image_size == 0 || image_size > MESSAGE_MAX_IMAGE_SIZE || fragment_count == 0) {
+        ESP_LOGE(TAG, "Invalid image size %u", (unsigned)image_size);
+        return false;
+    }
+
+    const int64_t transfer_start_us = esp_timer_get_time();
+    ESP_LOGI(TAG, "Sending %s image %u (%u bytes) in %u fragments",
+             image_format == MESSAGE_IMAGE_FORMAT_RAW ? "RAW" : "JPEG", image_id,
+             (unsigned)image_size, fragment_count);
     for (uint16_t fragment_index = 0; fragment_index < fragment_count; ++fragment_index) {
         const size_t offset = fragment_index * MESSAGE_MAX_PAYLOAD_SIZE;
         const size_t remaining = image_size - offset;
@@ -194,9 +237,9 @@ static bool send_raw_image(const uint8_t *image_data, size_t image_size)
             ESP_LOGI(TAG, "Sending image %u fragment %u/%u (%u bytes)", image_id, fragment_index + 1,
                      fragment_count, payload_length);
         }
-        if (!message_encode_raw_image_fragment(packet, sizeof(packet), image_id, fragment_index,
-                                               fragment_count, image_data + offset, payload_length,
-                                               &packet_length)) {
+        if (!message_encode_image_fragment(packet, sizeof(packet), image_id, fragment_index,
+                                           fragment_count, image_data + offset, payload_length,
+                                           &packet_length)) {
             ESP_LOGE(TAG, "Failed to encode image %u fragment %u/%u", image_id, fragment_index + 1,
                      fragment_count);
             return false;
@@ -219,73 +262,138 @@ static bool send_raw_image(const uint8_t *image_data, size_t image_size)
         }
     }
 
-    ESP_LOGI(TAG, "Sent raw image %u in %u fragments", image_id, fragment_count);
+    message_image_metadata_t metadata = {
+        .image_size = (uint32_t)image_size,
+        .image_format = image_format,
+        .jpeg_quality = jpeg_quality,
+        .sender_elapsed_ms = (uint32_t)((esp_timer_get_time() - transfer_start_us) / 1000),
+    };
+    uint8_t metadata_packet[MESSAGE_MAX_PACKET_SIZE];
+    size_t metadata_packet_length = 0;
+    if (!message_encode_image_metadata(metadata_packet, sizeof(metadata_packet), image_id, &metadata,
+                                       &metadata_packet_length)) {
+        ESP_LOGE(TAG, "Failed to encode metadata for image %u", image_id);
+        return false;
+    }
+
+    bool metadata_acknowledged = false;
+    for (uint8_t attempt = 0; attempt < MAX_RETRY_ATTEMPTS; ++attempt) {
+        if (send_packet(metadata_packet, metadata_packet_length) &&
+            wait_for_fragment_ack(image_id, 0, 1)) {
+            metadata_acknowledged = true;
+            break;
+        }
+        ESP_LOGW(TAG, "Retrying metadata for image %u (%u/%u)", image_id, attempt + 1,
+                 MAX_RETRY_ATTEMPTS);
+    }
+    if (!metadata_acknowledged) {
+        ESP_LOGE(TAG, "Failed to deliver metadata for image %u", image_id);
+        return false;
+    }
+
+    ESP_LOGI(TAG, "Sent image %u with metadata (sender elapsed %lu ms)", image_id,
+             (unsigned long)metadata.sender_elapsed_ms);
     return true;
 }
 
-/**
- * @brief Main edge device task.
- * 
- * Generates test messages (PoC) or senses data (production)
- * and transmits them via LoRa.
- * 
- * @param pvParameters Task parameters (unused)
- */
+static bool run_experiment(void) {
+    bool success = true;
+    if (!camera_capture_frame(g_frame_buffer)) {
+        ESP_LOGE(TAG, "Failed to capture camera frame");
+        g_messages_failed++;
+        return false;
+    }
+
+    inference_result_t inference_result = {0};
+    bool inference_success = inference_wrapper_run(g_frame_buffer, &inference_result);
+    if (!inference_success) {
+        ESP_LOGE(TAG, "ImageWoof inference failed; continuing image measurements");
+        success = false;
+    }
+    const char *label = inference_success && inference_result.class_name != NULL ?
+                        inference_result.class_name : "InferenceError";
+    float accuracy = inference_success ? inference_result.accuracy : 0.0f;
+    uint8_t result_packet[MESSAGE_MAX_PACKET_SIZE];
+    size_t packet_length = 0;
+    if (!message_encode_result(result_packet, sizeof(result_packet), ++g_message_id, label,
+                               accuracy_to_per_mille(accuracy), &packet_length)) {
+        ESP_LOGE(TAG, "Failed to encode result packet");
+        g_messages_failed++;
+        return false;
+    }
+    ESP_LOGI(TAG, "Sending inference result");
+    if (send_packet(result_packet, packet_length)) {
+        led_blink(1, 50);
+    } else {
+        ESP_LOGE(TAG, "LoRa transmit failed");
+        success = false;
+    }
+
+    if (!send_image(g_frame_buffer, CAMERA_FRAME_SIZE, MESSAGE_IMAGE_FORMAT_RAW, 0)) {
+        ESP_LOGE(TAG, "Raw image transmission failed");
+        success = false;
+    }
+
+    static const uint8_t jpeg_qualities[] = {100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 8, 6, 4, 2};
+    for (size_t i = 0; i < sizeof(jpeg_qualities) / sizeof(jpeg_qualities[0]); ++i) {
+        uint8_t *jpeg_buffer = NULL;
+        size_t jpeg_size = 0;
+        if (!camera_encode_jpeg(g_frame_buffer, jpeg_qualities[i], &jpeg_buffer, &jpeg_size)) {
+            ESP_LOGE(TAG, "JPEG encoding failed at quality %u", jpeg_qualities[i]);
+            success = false;
+            continue;
+        }
+
+        if (!send_image(jpeg_buffer, jpeg_size, MESSAGE_IMAGE_FORMAT_JPEG, jpeg_qualities[i])) {
+            ESP_LOGE(TAG, "JPEG image transmission failed at quality %u", jpeg_qualities[i]);
+            success = false;
+        }
+        camera_free_jpeg(jpeg_buffer);
+    }
+    return success;
+}
+
 static void edge_task(void* pvParameters) {
     (void)pvParameters;
-
-    ESP_LOGI(TAG, "Edge device task started");
-
-    if (!camera_init()) {
-        ESP_LOGE(TAG, "Failed to initialize camera");
+    if (!camera_init() || !inference_wrapper_init()) {
+        ESP_LOGE(TAG, "Failed to initialize experiment hardware");
+        vTaskDelete(NULL);
         return;
     }
-    if (!inference_wrapper_init()) {
-        ESP_LOGE(TAG, "Failed to initialize inference wrapper");
-        return;
-    }
-
     g_frame_buffer = heap_caps_malloc(CAMERA_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (g_frame_buffer == NULL) {
         ESP_LOGE(TAG, "Failed to allocate camera frame buffer");
+        vTaskDelete(NULL);
         return;
     }
 
+    ESP_LOGI(TAG, "Ready; waiting for laptop START");
     while (1) {
-        if (!camera_capture_frame(g_frame_buffer)) {
-            ESP_LOGE(TAG, "Failed to capture camera frame");
-            g_messages_failed++;
-            vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
-            continue;
+        uint8_t packet[MESSAGE_MAX_PACKET_SIZE];
+        if (lora_available(&g_lora)) {
+            int length = lora_receive(&g_lora, packet, sizeof(packet));
+            message_packet_t command;
+            if (length > 0 && message_decode(packet, (size_t)length, &command) &&
+                command.type == MESSAGE_TYPE_START) {
+                if (g_has_command && command.message_id == g_command_id) {
+                    send_experiment_status(g_command_id, g_experiment_status);
+                    continue;
+                }
+                g_has_command = true;
+                g_command_id = command.message_id;
+                g_experiment_status = MESSAGE_EXPERIMENT_ACCEPTED;
+                if (send_experiment_status(g_command_id, g_experiment_status)) {
+                    g_experiment_status = run_experiment() ?
+                        MESSAGE_EXPERIMENT_COMPLETE : MESSAGE_EXPERIMENT_FAILED;
+                } else {
+                    g_experiment_status = MESSAGE_EXPERIMENT_FAILED;
+                }
+                send_experiment_status(g_command_id, g_experiment_status);
+                ESP_LOGI(TAG, "Experiment %u finished with status %u; waiting for START",
+                         g_command_id, (unsigned)g_experiment_status);
+            }
         }
-
-        inference_result_t inference_result = {0};
-        bool inference_success = inference_wrapper_run(g_frame_buffer, &inference_result);
-        const char *label = inference_success && inference_result.class_name != NULL ?
-                            inference_result.class_name : "InferenceError";
-        float accuracy = inference_success ? inference_result.accuracy : 0.0f;
-        uint8_t result_packet[MESSAGE_MAX_PACKET_SIZE];
-        size_t packet_length = 0;
-        if (!message_encode_result(result_packet, sizeof(result_packet), ++g_message_id, label,
-                                   accuracy_to_per_mille(accuracy), &packet_length)) {
-            ESP_LOGE(TAG, "Failed to encode result packet");
-            g_messages_failed++;
-            vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
-            continue;
-        }
-        const uint8_t *packet = result_packet;
-        ESP_LOGI(TAG, "Sending inference result");
-        if (send_packet(packet, packet_length)) {
-            led_blink(1, 50);
-        } else {
-            ESP_LOGE(TAG, "LoRa transmit failed");
-        }
-
-        if (!send_raw_image(g_frame_buffer, CAMERA_FRAME_SIZE)) {
-            ESP_LOGE(TAG, "Raw image transmission failed");
-        }
-        
-        vTaskDelay(pdMS_TO_TICKS(TEST_MESSAGE_INTERVAL_MS));
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
 
@@ -369,7 +477,7 @@ void app_main(void) {
     }
     
     ESP_LOGI(TAG, "All subsystems initialized");
-    ESP_LOGI(TAG, "Starting message transmission...");
+    ESP_LOGI(TAG, "Waiting for laptop-triggered experiments...");
     ESP_LOGI(TAG, "");
     
     // Signal ready with LED

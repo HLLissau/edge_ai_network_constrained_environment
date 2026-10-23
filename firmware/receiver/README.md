@@ -4,7 +4,7 @@
 
 ## Overview
 
-This firmware runs on the **ESP32S3 receiver device** using **ESP-IDF** (Espressif IoT Development Framework). It receives JSON messages from the edge device via LoRa (RFM96W 433 MHz) and forwards them to the laptop via UART-over-USB for processing and storage in PostgreSQL.
+This firmware runs on the **ESP32S3 receiver device** using **ESP-IDF** (Espressif IoT Development Framework). It receives inference results and fragmented RAW/JPEG image benchmark variants from the edge device via LoRa (RFM96W 433 MHz), then forwards complete images and JSON measurements over USB to the laptop for processing and storage in PostgreSQL.
 
 **✅ Status: Built, flashed, and transmitting test messages**
 - Hardware: ESP32S3 receiver connected on COM6
@@ -52,8 +52,7 @@ firmware/receiver/
 - **Test Mode**: Generates test messages when `CONFIG_TEST_MODE=y` for pipeline validation
 - **Centralized Statistics**: Thread-safe statistics tracking with mutex protection
 - **LED Feedback**: Visual status indication (GPIO 2)
-- **JSON Validation**: Efficient single-parse validation with `message_validate_and_detect()`
-- **Line-delimited JSON**: Matches laptop receiver expectations
+- **Binary UART Records**: Result records remain binary; complete image records carry a JSON measurements trailer
 - **Message Queue**: Decouples receiver and forwarder tasks for better modularity
 
 ## Architecture Improvements
@@ -83,14 +82,17 @@ firmware/receiver/
 ## Message Types
 
 ### Results Message
-```json
-{"timestamp": "2026-08-21T12:34:56Z", "result": {"Name": "InferenceClassName", "accuracy": 0.95}}
-```
+Inference results use the binary `LR` record and are forwarded immediately. Complete image records use `LU` and include JSON measurements after their image bytes; the record format is documented in [the laptop UART protocol](../../laptop/AGENTS.md).
 
-### Raw Data Message
-```json
-{"timestamp": "2026-08-21T12:34:56Z", "bitstring": "01010101", "sizeOfBitstring": 8}
-```
+### Image Benchmark
+
+The laptop initiates each single-capture experiment through the binary data USB CDC interface. The receiver relays START over LoRa with bounded retries and forwards ACCEPTED, COMPLETE, FAILED, BUSY, or UNREACHABLE status records to the laptop. The edge remains idle until START and returns to idle after the run. See [laptop experiment control](../../laptop/AGENTS.md#laptop-triggered-experiments).
+
+Image data uses acknowledged LoRa fragments. A metadata packet follows the final fragment and identifies the image size, image type, quality and sender-side elapsed time. The receiver measures the time between arrival of the first and last image fragments, then emits the image body followed by a JSON metadata object over USB. See [the laptop UART protocol](../../laptop/AGENTS.md) for the binary record layout.
+
+Current experiment images are 224x224, matching the main-branch ImageWoof input resolution. RAW RGB565 is 100352 bytes; the maximum accepted image body is 200704 bytes. Compression ratios use this 100352-byte RAW baseline. Update both firmware endpoints and the laptop together when changing resolution.
+
+Image and experiment-status ACKs share a three-RTOS-tick turnaround guard (30 ms at the current 100 Hz tick rate). The edge radio polls transmit completion every two ticks; replying immediately can put the ACK on air before the edge switches from transmit to receive. This guard is included in sender elapsed time and inter-fragment receiver timing.
 
 ## Prerequisites
 

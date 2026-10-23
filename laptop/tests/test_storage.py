@@ -16,8 +16,8 @@ from src.storage import (
     log_error
 )
 
-WIDTH = 320
-HEIGHT = 240
+WIDTH = 224
+HEIGHT = 224
 BODY_LENGTH = WIDTH * HEIGHT * 2
 
 
@@ -124,7 +124,19 @@ class TestPostgreSQLStorage:
             "width": WIDTH,
             "height": HEIGHT,
             "pixel_format": 1,
+            "image_type": "JPEG",
+            "jpeg_quality": 90,
             "body": bytes(BODY_LENGTH),
+            "metadata": {
+                "image_number": 1,
+                "image_size_bytes": BODY_LENGTH,
+                "transfer_duration_ms": 4567,
+                "sender_elapsed_ms": 4600,
+                "image_type": "JPEG",
+                "jpeg_quality": 90,
+                "compression_ratio": 1.0,
+                "raw_size_bytes": BODY_LENGTH,
+            },
         }
         processed = {"status": "processed", "body_length": BODY_LENGTH, "png_bytes": b"\x89PNG..."}
         
@@ -132,6 +144,16 @@ class TestPostgreSQLStorage:
         
         assert result is True
         mock_storage.connection.commit.assert_called_once()
+        query, values = mock_cursor.return_value.execute.call_args.args
+        assert "transfer_duration_ms" in query
+        assert values[0] == 1
+        assert values[6] == "JPEG"
+        assert values[8] == 4567
+        assert values[10] == 90
+        assert values[11] == 1.0
+        assert bytes(values[4].adapted) == message["body"]
+        saved_processing = json.loads(values[5])
+        assert saved_processing["transmission_metadata"]["image_number"] == 1
     
     def test_store_image_failure(self):
         """Test storing an image with database error."""

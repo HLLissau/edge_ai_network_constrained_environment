@@ -7,8 +7,8 @@ them to processing and storage.
 
 The stream is binary (not JSON, not line-delimited). Two record types are
 supported, identified by a 2-byte magic:
-  - b"LR": inference result record (forwarded immediately per LoRa packet)
-  - b"LU": complete raw image record (emitted once fully reassembled)
+  - b"LR": inference result or experiment status
+  - b"LU": complete RAW/JPEG image followed by JSON measurements
 All multi-byte integer fields are unsigned big-endian.
 """
 
@@ -16,8 +16,12 @@ import sys
 import os
 import re
 import struct
+import json
+import math
 import serial
 import logging
+import secrets
+import time
 from typing import Dict, Any, Optional
 
 # Handle direct execution vs module import
@@ -32,22 +36,30 @@ logger = logging.getLogger(__name__)
 # Protocol constants (see AGENTS.md)
 MAGIC_RESULT = b"LR"
 MAGIC_IMAGE = b"LU"
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 TYPE_RESULT = 1
 TYPE_IMAGE = 2
+TYPE_START = 5
+TYPE_EXPERIMENT_STATUS = 6
+EXPERIMENT_STATUSES = {1: "accepted", 2: "complete", 3: "failed", 4: "busy", 5: "unreachable"}
+IMAGE_FORMAT_RAW = 1
+IMAGE_FORMAT_JPEG = 2
+JPEG_QUALITIES = frozenset((100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 8, 6, 4, 2))
 
 # Bytes remaining in each header after the 2-byte magic
 RESULT_HEADER_REST_SIZE = 9   # version, type, msg id, frag idx, frag count, payload len
-IMAGE_HEADER_REST_SIZE = 14   # version, type, msg id, width, height, pixel fmt, reserved, body len
+IMAGE_HEADER_REST_SIZE = 18   # version, type, id, dimensions, image format, quality, body and JSON lengths
 
-EXPECTED_IMAGE_WIDTH = 320
-EXPECTED_IMAGE_HEIGHT = 240
-EXPECTED_PIXEL_FORMAT = 1
-EXPECTED_IMAGE_BODY_LENGTH = EXPECTED_IMAGE_WIDTH * EXPECTED_IMAGE_HEIGHT * 2
+EXPECTED_IMAGE_WIDTH = 224
+EXPECTED_IMAGE_HEIGHT = 224
+EXPECTED_RAW_IMAGE_LENGTH = EXPECTED_IMAGE_WIDTH * EXPECTED_IMAGE_HEIGHT * 2
+EXPECTED_IMAGE_BODY_LENGTH = EXPECTED_RAW_IMAGE_LENGTH
+MAX_IMAGE_BODY_LENGTH = EXPECTED_RAW_IMAGE_LENGTH * 2
+MAX_IMAGE_METADATA_LENGTH = 256
 
 MAX_CONFIDENCE = 1000
 
-# At 115200 baud a full image record takes ~13.3s; keep timeout comfortably above that.
+# At 115200 baud a RAW image record takes ~8.8s; allow extra time for larger JPEGs.
 DEFAULT_READ_TIMEOUT = 20.0
 
 # Flush buffered non-protocol bytes as a log line at this size even without a newline.
@@ -80,7 +92,8 @@ class UARTReceiver:
             self.serial_conn = serial.Serial(
                 port=self.port,
                 baudrate=self.baudrate,
-                timeout=self.timeout
+                timeout=self.timeout,
+                write_timeout=self.timeout,
             )
             logger.info(f"Connected to {self.port}")
             return True
@@ -176,7 +189,7 @@ class UARTReceiver:
             return None
 
     def _read_result_record(self) -> Optional[Dict[str, Any]]:
-        """Parse an inference result record (magic already consumed)."""
+        """Parse an inference result or experiment status (magic already consumed)."""
         rest = self._read_exact(RESULT_HEADER_REST_SIZE, "result header")
         if rest is None:
             return None
@@ -186,13 +199,22 @@ class UARTReceiver:
         if version != PROTOCOL_VERSION:
             logger.error(f"Unsupported protocol version in result record: {version}")
             return None
-        if rtype != TYPE_RESULT:
+        if rtype not in (TYPE_RESULT, TYPE_EXPERIMENT_STATUS):
             logger.error(f"Unexpected type in result record: {rtype}")
             return None
 
         payload = self._read_exact(payload_len, "result payload")
         if payload is None:
             return None
+        if rtype == TYPE_EXPERIMENT_STATUS:
+            if frag_idx != 0 or frag_count != 1 or len(payload) != 1 or payload[0] not in EXPERIMENT_STATUSES:
+                logger.error("Invalid experiment status record")
+                return None
+            return {
+                "record_type": "experiment_status",
+                "message_id": message_id,
+                "status": EXPERIMENT_STATUSES[payload[0]],
+            }
         if len(payload) < 1:
             logger.error("Result payload missing label length byte")
             return None
@@ -229,8 +251,8 @@ class UARTReceiver:
         if rest is None:
             return None
 
-        version, itype, message_id, width, height, pixel_format, _reserved, body_length = \
-            struct.unpack(">BBHHHBBI", rest)
+        version, itype, message_id, width, height, image_format, jpeg_quality, body_length, metadata_length = \
+            struct.unpack(">BBHHHBBII", rest)
 
         if version != PROTOCOL_VERSION:
             logger.error(f"Unsupported protocol version in image record: {version}")
@@ -241,15 +263,54 @@ class UARTReceiver:
         if width != EXPECTED_IMAGE_WIDTH or height != EXPECTED_IMAGE_HEIGHT:
             logger.error(f"Unexpected image dimensions: {width}x{height}")
             return None
-        if pixel_format != EXPECTED_PIXEL_FORMAT:
-            logger.error(f"Unsupported pixel format: {pixel_format}")
+        if image_format not in (IMAGE_FORMAT_RAW, IMAGE_FORMAT_JPEG):
+            logger.error(f"Unsupported image format: {image_format}")
             return None
-        if body_length != EXPECTED_IMAGE_BODY_LENGTH:
+        if image_format == IMAGE_FORMAT_RAW and (
+                body_length != EXPECTED_RAW_IMAGE_LENGTH or jpeg_quality != 0):
+            logger.error(f"Invalid raw image size or quality: {body_length}, {jpeg_quality}")
+            return None
+        if image_format == IMAGE_FORMAT_JPEG and jpeg_quality not in JPEG_QUALITIES:
+            logger.error(f"Unsupported JPEG quality: {jpeg_quality}")
+            return None
+        if body_length == 0 or body_length > MAX_IMAGE_BODY_LENGTH:
             logger.error(f"Unexpected image body length: {body_length}")
+            return None
+        if metadata_length == 0 or metadata_length > MAX_IMAGE_METADATA_LENGTH:
+            logger.error(f"Unexpected image metadata length: {metadata_length}")
             return None
 
         body = self._read_exact(body_length, "image body")
         if body is None:
+            return None
+        metadata_bytes = self._read_exact(metadata_length, "image metadata JSON")
+        if metadata_bytes is None:
+            return None
+
+        try:
+            metadata = json.loads(metadata_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+            logger.error(f"Invalid image metadata JSON: {e}")
+            return None
+        expected_image_type = "RAW" if image_format == IMAGE_FORMAT_RAW else "JPEG"
+        expected_quality = None if image_format == IMAGE_FORMAT_RAW else jpeg_quality
+        expected_ratio = EXPECTED_RAW_IMAGE_LENGTH / body_length
+        if not isinstance(metadata, dict):
+            logger.error("Image metadata JSON must be an object")
+            return None
+        if (type(metadata.get("image_number")) is not int or metadata["image_number"] != message_id or
+                type(metadata.get("image_size_bytes")) is not int or metadata["image_size_bytes"] != body_length or
+                metadata.get("image_type") != expected_image_type or
+                metadata.get("jpeg_quality") != expected_quality or
+                type(metadata.get("raw_size_bytes")) is not int or metadata["raw_size_bytes"] != EXPECTED_RAW_IMAGE_LENGTH or
+                type(metadata.get("transfer_duration_ms")) is not int or
+                metadata["transfer_duration_ms"] < 0 or
+                type(metadata.get("sender_elapsed_ms")) is not int or
+                metadata["sender_elapsed_ms"] < 0 or
+                not isinstance(metadata.get("compression_ratio"), (int, float)) or
+                not math.isfinite(metadata["compression_ratio"]) or
+                not math.isclose(metadata["compression_ratio"], expected_ratio, rel_tol=1e-5)):
+            logger.error("Image metadata does not match the image header or has invalid measurements")
             return None
 
         return {
@@ -257,7 +318,10 @@ class UARTReceiver:
             "message_id": message_id,
             "width": width,
             "height": height,
-            "pixel_format": pixel_format,
+            "pixel_format": image_format,
+            "image_type": expected_image_type,
+            "jpeg_quality": expected_quality,
+            "metadata": metadata,
             "body": body,
         }
 
@@ -269,18 +333,31 @@ class UARTReceiver:
         record = self.receive_message()
         if record is None:
             return False
+        return self._process_record(record)
 
+    def _process_record(self, record: Dict[str, Any]) -> bool:
         try:
             if record["record_type"] == "result":
-                storage.store_result(record)
+                if not storage.store_result(record):
+                    logger.error(f"Failed to store result message_id={record['message_id']}")
+                    return False
                 logger.info(f"Stored result message_id={record['message_id']} "
                             f"label={record['label']} confidence={record['confidence']}")
                 return True
 
             elif record["record_type"] == "image":
                 processed = processor.process_image(record)
-                storage.store_image(record, processed)
+                if not storage.store_image(record, processed):
+                    logger.error(f"Failed to store image message_id={record['message_id']}")
+                    return False
+                if processed.get("status") != "processed":
+                    logger.error(f"Image processing failed for message_id={record['message_id']}: {processed.get('error')}")
+                    return False
                 logger.info(f"Processed and stored image message_id={record['message_id']}")
+                return True
+
+            elif record["record_type"] == "experiment_status":
+                logger.info(f"Experiment {record['message_id']}: {record['status']}")
                 return True
 
             else:
@@ -291,13 +368,77 @@ class UARTReceiver:
             storage.log_error(record, f"Unexpected error: {e}")
             return False
 
+    def run_experiment(self, timeout: float = 3600.0) -> bool:
+        """Start one capture and wait until all variants are stored and the edge reports completion."""
+        if not math.isfinite(timeout) or timeout <= 0:
+            logger.error("Experiment timeout must be a positive, finite number")
+            return False
+        if not self.serial_conn or not self.serial_conn.is_open:
+            logger.error("Cannot start experiment without an open serial connection")
+            return False
+        database = storage.get_storage()
+        if database.connection is None or database.connection.closed:
+            logger.error("Cannot start experiment without a database connection")
+            return False
 
-def main():
+        command_id = secrets.randbelow(65536)
+        packet = MAGIC_RESULT + struct.pack(">BBHHHB", PROTOCOL_VERSION, TYPE_START, command_id, 0, 1, 0)
+        try:
+            if self.serial_conn.write(packet) != len(packet):
+                logger.error("Incomplete serial write for START command")
+                return False
+            self.serial_conn.flush()
+        except serial.SerialException as e:
+            logger.error(f"Failed to send START command: {e}")
+            return False
+
+        logger.info(f"Sent START {command_id}; waiting for all 15 image variants")
+        deadline = time.monotonic() + timeout
+        variants = set()
+        stored_image_ids = set()
+        records_ok = True
+        while time.monotonic() < deadline:
+            record = self.receive_message()
+            if record is None:
+                continue
+            if record["record_type"] == "experiment_status":
+                if record["message_id"] != command_id:
+                    logger.warning(f"Ignoring status for another experiment: {record['message_id']}")
+                    continue
+                status = record["status"]
+                logger.info(f"Experiment {command_id}: {status}")
+                if status == "accepted":
+                    continue
+                if status != "complete":
+                    logger.error(f"Experiment {command_id} ended with status: {status}")
+                    return False
+                expected_variants = {("RAW", None)} | {("JPEG", quality) for quality in JPEG_QUALITIES}
+                if not records_ok or variants != expected_variants or len(stored_image_ids) != 15:
+                    logger.error(f"Experiment {command_id} completed but not all 15 variants were processed and stored")
+                    return False
+                logger.info(f"Experiment {command_id} complete: all 15 variants saved to PostgreSQL")
+                return True
+            if not self._process_record(record):
+                records_ok = False
+            elif record["record_type"] == "image":
+                variants.add((record["image_type"], record["jpeg_quality"]))
+                stored_image_ids.add(record["message_id"])
+
+        logger.error(f"Timed out waiting for experiment {command_id}; the edge may still be running")
+        return False
+
+
+def main() -> int:
     """Main entry point for UART receiver."""
     import os
+    import argparse
     from dotenv import load_dotenv
     
     load_dotenv()
+    parser = argparse.ArgumentParser(description="Receive LoRa images or start one complete image experiment.")
+    parser.add_argument("--start", action="store_true", help="Capture once, send all 15 variants, and exit on completion.")
+    parser.add_argument("--experiment-timeout", type=float, default=3600.0, help="Maximum run duration in seconds (default: 3600).")
+    args = parser.parse_args()
     
     # Configure logging; set LOG_LEVEL=DEBUG to see resync/discard activity on the wire.
     logging.basicConfig(
@@ -312,14 +453,17 @@ def main():
     
     if not receiver.connect():
         logger.error("Failed to connect to serial port. Exiting.")
-        return
+        return 1
     
     try:
+        if args.start:
+            return 0 if receiver.run_experiment(timeout=args.experiment_timeout) else 1
         logger.info("Starting UART receiver... Press Ctrl+C to stop")
         while True:
             receiver.process_incoming()
     except KeyboardInterrupt:
         logger.info("Shutting down...")
+        return 130
     finally:
         receiver.disconnect()
 
@@ -350,4 +494,4 @@ def create_receiver(port: str = None, baudrate: int = None) -> UARTReceiver:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
