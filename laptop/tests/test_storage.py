@@ -136,6 +136,10 @@ class TestPostgreSQLStorage:
                 "jpeg_quality": 90,
                 "compression_ratio": 1.0,
                 "raw_size_bytes": BODY_LENGTH,
+                "data_retries": 2,
+                "data_ack_timeouts": 1,
+                "ack_timeout_ms": 5000,
+                "expected_retry_delay_ms": 5000,
             },
         }
         processed = {"status": "processed", "body_length": BODY_LENGTH, "png_bytes": b"\x89PNG..."}
@@ -154,6 +158,23 @@ class TestPostgreSQLStorage:
         assert bytes(values[4].adapted) == message["body"]
         saved_processing = json.loads(values[5])
         assert saved_processing["transmission_metadata"]["image_number"] == 1
+        assert values[13:] == (2, 1, 5000, 5000)
+        assert saved_processing["transmission_metadata"]["data_retries"] == 2
+
+    def test_legacy_retry_metrics_are_null(self, mock_storage, sample_image_message):
+        message = dict(sample_image_message, metadata={})
+        assert mock_storage.store_image(message, {"status": "processed"})
+        cursor = mock_storage.connection.cursor.return_value.__enter__.return_value
+        _, values = cursor.execute.call_args.args
+        assert values[13:] == (None, None, None, None)
+
+    def test_retry_schema_migration(self, mock_storage):
+        mock_storage._initialize_database()
+        cursor = mock_storage.connection.cursor.return_value.__enter__.return_value
+        queries = [args.args[0] for args in cursor.execute.call_args_list]
+        for field, sql_type in (("data_retries", "INTEGER"), ("data_ack_timeouts", "INTEGER"),
+                                ("ack_timeout_ms", "BIGINT"), ("expected_retry_delay_ms", "BIGINT")):
+            assert f"ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS {field} {sql_type}" in queries
     
     def test_store_image_failure(self):
         """Test storing an image with database error."""

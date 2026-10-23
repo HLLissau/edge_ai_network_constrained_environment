@@ -121,11 +121,11 @@
 // LoRa PARAMETERS
 // ============================================================================
 
-#define LORA_FREQUENCY       433.0f
+#define LORA_FREQUENCY       433.92f
 #define LORA_SPREADING_FACTOR 7
 #define LORA_BANDWIDTH       500.0f
 #define LORA_CODING_RATE     5
-#define LORA_TX_POWER        20
+#define LORA_TX_POWER        2
 #define LORA_SYNC_WORD       0x12
 #define LORA_PREAMBLE_LENGTH 8
 

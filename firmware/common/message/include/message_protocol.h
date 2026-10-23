@@ -13,9 +13,10 @@
 #define MESSAGE_RAW_IMAGE_BYTES_PER_PIXEL 2
 #define MESSAGE_RAW_IMAGE_SIZE (MESSAGE_RAW_IMAGE_WIDTH * MESSAGE_RAW_IMAGE_HEIGHT * MESSAGE_RAW_IMAGE_BYTES_PER_PIXEL)
 #define MESSAGE_MAX_IMAGE_SIZE (MESSAGE_RAW_IMAGE_SIZE * 2)
-#define MESSAGE_MAX_METADATA_SIZE 256
+#define MESSAGE_MAX_METADATA_SIZE 512
 #define MESSAGE_UART_IMAGE_HEADER_SIZE 20
-#define MESSAGE_IMAGE_METADATA_SIZE 10
+#define MESSAGE_IMAGE_METADATA_LEGACY_SIZE 10
+#define MESSAGE_IMAGE_METADATA_SIZE 18
 #define MESSAGE_CONTROL_ACK_FRAGMENT_COUNT UINT16_MAX
 
 typedef enum {
@@ -54,6 +55,10 @@ typedef struct {
     message_image_format_t image_format;
     uint8_t jpeg_quality;
     uint32_t sender_elapsed_ms;
+    bool has_retry_metrics;
+    uint16_t data_retries;
+    uint16_t data_ack_timeouts;
+    uint32_t ack_timeout_ms;
 } message_image_metadata_t;
 
 bool message_encode_result(uint8_t *packet, size_t packet_size, uint16_t message_id,

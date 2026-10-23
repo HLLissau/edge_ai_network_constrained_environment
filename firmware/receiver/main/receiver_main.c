@@ -313,6 +313,21 @@ static bool receive_image_metadata(const message_packet_t *message)
                                (unsigned long)metadata.sender_elapsed_ms);
     }
 
+    if (metadata.has_retry_metrics && json_length > 0 && json_length < sizeof(json)) {
+        const int retry_length = snprintf(json + json_length - 1, sizeof(json) - json_length + 1,
+                                         ",\"data_retries\":%u,\"data_ack_timeouts\":%u,"
+                                         "\"ack_timeout_ms\":%lu,\"expected_retry_delay_ms\":%llu}",
+                                         metadata.data_retries, metadata.data_ack_timeouts,
+                                         (unsigned long)metadata.ack_timeout_ms,
+                                         (unsigned long long)metadata.data_ack_timeouts *
+                                             metadata.ack_timeout_ms);
+        if (retry_length < 0) {
+            ESP_LOGE(TAG, "Failed to format retry measurements for image %u", message->message_id);
+            return false;
+        }
+        json_length += retry_length - 1;
+    }
+
     uint8_t uart_header[MESSAGE_UART_IMAGE_HEADER_SIZE];
     bool forwarded = json_length > 0 && json_length < sizeof(json) &&
                      message_encode_uart_image_header(uart_header, g_image_transfer.message_id,
@@ -413,7 +428,7 @@ static void retry_start_command(void)
         ESP_LOGE(TAG, "Failed to transmit START %u", g_command_id);
     }
     g_start_attempts++;
-    g_start_retry_us = esp_timer_get_time() + 1000000;
+    g_start_retry_us = esp_timer_get_time() + LORA_START_RESPONSE_TIMEOUT_US;
 }
 
 static bool forward_packet(const uint8_t* packet, size_t packet_length) {

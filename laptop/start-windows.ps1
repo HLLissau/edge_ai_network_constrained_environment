@@ -22,7 +22,7 @@
     Trigger one capture and all 15 RAW/JPEG variants, then exit after completion and database storage.
 
 .PARAMETER ExperimentTimeout
-    Maximum experiment duration in seconds. Defaults to 3600.
+    Maximum experiment duration in seconds. Defaults to 43200 for SF12 with duty-cycle pacing.
 
 .EXAMPLE
     .\start-windows.ps1 -SerialPort COM3 -LogLevel DEBUG -LogFile run.log
@@ -35,7 +35,7 @@ param(
     [string]$LogFile = "",
     [switch]$StartExperiment,
     [ValidateRange(1, 86400)]
-    [int]$ExperimentTimeout = 3600
+    [int]$ExperimentTimeout = 43200
 )
 
 $ErrorActionPreference = "Stop"

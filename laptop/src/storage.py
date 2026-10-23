@@ -102,6 +102,10 @@ class PostgreSQLStorage:
                         jpeg_quality SMALLINT,
                         compression_ratio DOUBLE PRECISION,
                         raw_size_bytes BIGINT,
+                        data_retries INTEGER,
+                        data_ack_timeouts INTEGER,
+                        ack_timeout_ms BIGINT,
+                        expected_retry_delay_ms BIGINT,
                         received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
@@ -112,6 +116,10 @@ class PostgreSQLStorage:
                 cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS jpeg_quality SMALLINT")
                 cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS compression_ratio DOUBLE PRECISION")
                 cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS raw_size_bytes BIGINT")
+                cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS data_retries INTEGER")
+                cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS data_ack_timeouts INTEGER")
+                cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS ack_timeout_ms BIGINT")
+                cursor.execute("ALTER TABLE raw_images ADD COLUMN IF NOT EXISTS expected_retry_delay_ms BIGINT")
                 
                 # Error log table
                 cursor.execute("""
@@ -184,8 +192,9 @@ class PostgreSQLStorage:
                     INSERT INTO raw_images 
                     (message_id, width, height, pixel_format, image_data, processed_data,
                      image_type, image_size_bytes, transfer_duration_ms, sender_elapsed_ms,
-                     jpeg_quality, compression_ratio, raw_size_bytes)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     jpeg_quality, compression_ratio, raw_size_bytes,
+                     data_retries, data_ack_timeouts, ack_timeout_ms, expected_retry_delay_ms)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """, (
                     message.get("message_id"),
                     message.get("width"),
@@ -200,6 +209,10 @@ class PostgreSQLStorage:
                     message.get("jpeg_quality", metadata.get("jpeg_quality")),
                     metadata.get("compression_ratio"),
                     metadata.get("raw_size_bytes"),
+                    metadata.get("data_retries"),
+                    metadata.get("data_ack_timeouts"),
+                    metadata.get("ack_timeout_ms"),
+                    metadata.get("expected_retry_delay_ms"),
                 ))
                 self.connection.commit()
                 logger.info(f"Stored image message_id={message.get('message_id')}")

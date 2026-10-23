@@ -61,11 +61,41 @@ The JSON object contains:
   "jpeg_quality": null,
   "compression_ratio": 1.0,
   "raw_size_bytes": 100352,
-  "sender_elapsed_ms": 45120
+  "sender_elapsed_ms": 45120,
+  "data_retries": 1,
+  "data_ack_timeouts": 1,
+  "ack_timeout_ms": 5000,
+  "expected_retry_delay_ms": 5000
 }
 ```
 
 `transfer_duration_ms` is measured by the receiver from arrival of the first image fragment through arrival of the final fragment. It includes time spent retrying fragments. `sender_elapsed_ms` is the edge's separate elapsed measurement from first transmission until the final fragment ACK. Clocks are not synchronized, so keep these measurements distinct. `compression_ratio` is uncompressed RGB565 size divided by transmitted body size (RAW is `1.0`).
+
+`data_retries` counts additional data-fragment send attempts; `data_ack_timeouts`
+counts completed data transmissions whose ACK wait expired. A failed radio send
+can cause a retry without an ACK timeout. Metadata/control retries are excluded
+because these happen outside the image timing interval. `ack_timeout_ms` is the
+edge's configured per-attempt ACK deadline. `expected_retry_delay_ms` equals
+`data_ack_timeouts * ack_timeout_ms`: a nominal timeout contribution, not a
+measured total retry penalty or a correction to transfer duration. Additional
+airtime, driver delays, duty pacing, and successful ACK turnaround also affect
+elapsed time.
+
+All four retry fields must be present together with nonnegative integer counts,
+`data_ack_timeouts <= data_retries <= 65535`, and a positive uint32 ACK timeout.
+Reject inconsistent products and partial/invalid retry metrics. Legacy records
+without any retry fields remain accepted with a warning; their database columns
+remain SQL NULL, not zero. New retry-free images explicitly report zero counts.
+The laptop migrates `raw_images` with four matching nullable columns and preserves
+the JSON in `processed_data.transmission_metadata`. Historical rows are not
+backfilled from inferred timing.
+
+LoRa image metadata now supports an 18-byte payload: the original 10 bytes
+(size uint32, format uint8, quality uint8, sender elapsed uint32), followed by
+data retries uint16, data ACK timeouts uint16, and ACK timeout uint32.
+The updated receiver also accepts the legacy 10-byte payload.
+The UART JSON maximum is 512 bytes; both firmware endpoints and the laptop must
+be updated together before collecting new retry-aware experiments.
 
 The edge sends one RAW image and JPEG images at quality `100` (no additional compression), `90, 80, 70, 60, 50, 40, 30, 20, 10, 8, 6, 4, 2` for each captured frame. Each transmission has a unique image number.
 
@@ -89,11 +119,11 @@ Use the receiver's **data** CDC COM port (interface 1), not its console port. If
 
 Without `-StartExperiment` / `--start`, the laptop only listens; it does not trigger a capture. Only one process may open the data COM port at a time. The launcher checks database connectivity before sending START. Success requires a COMPLETE status and all 15 distinct variants successfully processed and committed. Failure returns a nonzero exit code; already stored records are retained.
 
-The default experiment timeout is 3600 seconds (`-ExperimentTimeout` or `--experiment-timeout`). Timeout or Ctrl+C stops the laptop listener, **not** the edge experiment. Allow the edge to finish before attempting another run.
+The default experiment timeout is 43200 seconds (12 hours, `-ExperimentTimeout` or `--experiment-timeout`) to allow SF12 duty-cycle pacing. Timeout or Ctrl+C stops the laptop listener, **not** the edge experiment. Allow the edge to finish before attempting another run. The prepared firmware uses 433.92 MHz, BW500, CR4/5, preamble8, configured PA_BOOST 2 dBm and conservative 9% per-device duty pacing under Denmark's 10% ceiling. Antenna gain/ERP verification is required before RF tests; see [the firmware SRD profile](../firmware/edge/README.md#danish-srd-profile-hardware-verification-required). A fresh SF7 baseline must use these same settings except SF.
 
 ### Control Records
 
-START uses the same 11-byte `LR` header as a result, with type `5`, a laptop-generated 16-bit command ID, fragment index `0`, fragment count `1`, and payload length `0`. The receiver parses partial USB writes and relays START over LoRa, retrying up to three times with a one-second acknowledgement wait.
+START uses the same 11-byte `LR` header as a result, with type `5`, a laptop-generated 16-bit command ID, fragment index `0`, fragment count `1`, and payload length `0`. The receiver parses partial USB writes and relays START over LoRa, retrying up to three times with a ten-second response wait after transmission. The driver may delay a transmission to satisfy its per-device duty budget.
 
 Status uses an `LR` header with type `6`, the START command ID, fragment index `0`, fragment count `1`, and a one-byte payload:
 

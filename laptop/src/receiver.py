@@ -55,7 +55,7 @@ EXPECTED_IMAGE_HEIGHT = 224
 EXPECTED_RAW_IMAGE_LENGTH = EXPECTED_IMAGE_WIDTH * EXPECTED_IMAGE_HEIGHT * 2
 EXPECTED_IMAGE_BODY_LENGTH = EXPECTED_RAW_IMAGE_LENGTH
 MAX_IMAGE_BODY_LENGTH = EXPECTED_RAW_IMAGE_LENGTH * 2
-MAX_IMAGE_METADATA_LENGTH = 256
+MAX_IMAGE_METADATA_LENGTH = 512
 
 MAX_CONFIDENCE = 1000
 
@@ -313,6 +313,18 @@ class UARTReceiver:
             logger.error("Image metadata does not match the image header or has invalid measurements")
             return None
 
+        retry_fields = ("data_retries", "data_ack_timeouts", "ack_timeout_ms", "expected_retry_delay_ms")
+        if any(field in metadata for field in retry_fields):
+            if (any(type(metadata.get(field)) is not int for field in retry_fields) or
+                    not 0 <= metadata["data_ack_timeouts"] <= metadata["data_retries"] <= 65535 or
+                    not 0 < metadata["ack_timeout_ms"] <= 4294967295 or
+                    metadata["expected_retry_delay_ms"] !=
+                    metadata["data_ack_timeouts"] * metadata["ack_timeout_ms"]):
+                logger.error("Invalid or inconsistent image retry measurements")
+                return None
+        else:
+            logger.warning("Image %s has no retry measurements (legacy firmware)", message_id)
+
         return {
             "record_type": "image",
             "message_id": message_id,
@@ -368,7 +380,7 @@ class UARTReceiver:
             storage.log_error(record, f"Unexpected error: {e}")
             return False
 
-    def run_experiment(self, timeout: float = 3600.0) -> bool:
+    def run_experiment(self, timeout: float = 43200.0) -> bool:
         """Start one capture and wait until all variants are stored and the edge reports completion."""
         if not math.isfinite(timeout) or timeout <= 0:
             logger.error("Experiment timeout must be a positive, finite number")
@@ -437,7 +449,7 @@ def main() -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(description="Receive LoRa images or start one complete image experiment.")
     parser.add_argument("--start", action="store_true", help="Capture once, send all 15 variants, and exit on completion.")
-    parser.add_argument("--experiment-timeout", type=float, default=3600.0, help="Maximum run duration in seconds (default: 3600).")
+    parser.add_argument("--experiment-timeout", type=float, default=43200.0, help="Maximum run duration in seconds (default: 43200, allowing for SF12 duty-cycle pacing).")
     args = parser.parse_args()
     
     # Configure logging; set LOG_LEVEL=DEBUG to see resync/discard activity on the wire.

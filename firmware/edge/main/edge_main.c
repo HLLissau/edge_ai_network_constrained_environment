@@ -173,7 +173,7 @@ static bool send_experiment_status_once(uint16_t command_id, message_experiment_
 static bool wait_for_fragment_ack(uint16_t image_id, uint16_t fragment_index, uint16_t fragment_count)
 {
     uint8_t received_packet[MESSAGE_MAX_PACKET_SIZE];
-    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(LORA_ACK_TIMEOUT_MS);
 
     while (xTaskGetTickCount() < deadline) {
         if (lora_available(&g_lora)) {
@@ -222,7 +222,10 @@ static bool send_image(uint8_t *image_data, size_t image_size, message_image_for
         return false;
     }
 
-    const int64_t transfer_start_us = esp_timer_get_time();
+    const int64_t image_prepared_us = esp_timer_get_time();
+    int64_t transfer_start_us = 0;
+    uint16_t data_retries = 0;
+    uint16_t data_ack_timeouts = 0;
     ESP_LOGI(TAG, "Sending %s image %u (%u bytes) in %u fragments",
              image_format == MESSAGE_IMAGE_FORMAT_RAW ? "RAW" : "JPEG", image_id,
              (unsigned)image_size, fragment_count);
@@ -247,10 +250,19 @@ static bool send_image(uint8_t *image_data, size_t image_size, message_image_for
 
         bool acknowledged = false;
         for (uint8_t attempt = 0; attempt < MAX_RETRY_ATTEMPTS; ++attempt) {
-            if (send_packet(packet, packet_length) &&
-                wait_for_fragment_ack(image_id, fragment_index, fragment_count)) {
-                acknowledged = true;
-                break;
+            if (attempt > 0) {
+                data_retries++;
+            }
+            const bool transmitted = send_packet(packet, packet_length);
+            if (transfer_start_us == 0 && g_lora.radio.last_tx_started_us >= image_prepared_us) {
+                transfer_start_us = g_lora.radio.last_tx_started_us;
+            }
+            if (transmitted) {
+                if (wait_for_fragment_ack(image_id, fragment_index, fragment_count)) {
+                    acknowledged = true;
+                    break;
+                }
+                data_ack_timeouts++;
             }
             ESP_LOGW(TAG, "Retrying image %u fragment %u/%u (%u/%u)", image_id, fragment_index + 1,
                      fragment_count, attempt + 1, MAX_RETRY_ATTEMPTS);
@@ -267,6 +279,10 @@ static bool send_image(uint8_t *image_data, size_t image_size, message_image_for
         .image_format = image_format,
         .jpeg_quality = jpeg_quality,
         .sender_elapsed_ms = (uint32_t)((esp_timer_get_time() - transfer_start_us) / 1000),
+        .has_retry_metrics = true,
+        .data_retries = data_retries,
+        .data_ack_timeouts = data_ack_timeouts,
+        .ack_timeout_ms = LORA_ACK_TIMEOUT_MS,
     };
     uint8_t metadata_packet[MESSAGE_MAX_PACKET_SIZE];
     size_t metadata_packet_length = 0;
@@ -291,8 +307,10 @@ static bool send_image(uint8_t *image_data, size_t image_size, message_image_for
         return false;
     }
 
-    ESP_LOGI(TAG, "Sent image %u with metadata (sender elapsed %lu ms)", image_id,
-             (unsigned long)metadata.sender_elapsed_ms);
+    ESP_LOGI(TAG, "Sent image %u with metadata (sender elapsed %lu ms, data retries %u, "
+             "ACK timeouts %u, nominal timeout contribution %llu ms)", image_id,
+             (unsigned long)metadata.sender_elapsed_ms, data_retries, data_ack_timeouts,
+             (unsigned long long)data_ack_timeouts * LORA_ACK_TIMEOUT_MS);
     return true;
 }
 

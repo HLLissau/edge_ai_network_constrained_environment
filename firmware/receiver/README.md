@@ -90,7 +90,25 @@ The laptop initiates each single-capture experiment through the binary data USB 
 
 Image data uses acknowledged LoRa fragments. A metadata packet follows the final fragment and identifies the image size, image type, quality and sender-side elapsed time. The receiver measures the time between arrival of the first and last image fragments, then emits the image body followed by a JSON metadata object over USB. See [the laptop UART protocol](../../laptop/AGENTS.md) for the binary record layout.
 
+New metadata also carries data-fragment retry attempts, data ACK timeouts, and
+the sender's configured ACK timeout. USB JSON includes `data_retries`,
+`data_ack_timeouts`, `ack_timeout_ms`, and `expected_retry_delay_ms`
+(`data_ack_timeouts * ack_timeout_ms`). PostgreSQL stores all four as dedicated
+nullable columns in `raw_images`, as well as preserving them in
+`processed_data.transmission_metadata`. The nominal timeout contribution explains
+retry-related outliers; it is not the measured total retry penalty and does not
+include retransmission airtime or duty-cycle waits. Metadata/control retries are
+excluded. See [the edge measurement definitions](../edge/README.md) for details.
+
+The JSON size limit is now 512 bytes. Old 10-byte LoRa metadata is still accepted
+without retry fields; old database rows remain NULL for these fields. New images
+with no retries explicitly store zero counts and zero expected delay. The laptop
+adds missing columns automatically when connecting to PostgreSQL; no historical
+retry counts are inferred from transfer times.
+
 Current experiment images are 224x224, matching the main-branch ImageWoof input resolution. RAW RGB565 is 100352 bytes; the maximum accepted image body is 200704 bytes. Compression ratios use this 100352-byte RAW baseline. Update both firmware endpoints and the laptop together when changing resolution.
+
+The prepared Danish SRD baseline profile uses SF7, 500 kHz bandwidth, coding rate 4/5, and an eight-symbol preamble at 433.92 MHz on both endpoints. PA_BOOST output is configured to 2 dBm, with conservative 9% duty pacing independently applied to both data and ACK transmitters. Antenna gain and actual ERP still require verification before any further over-air tests. See [the edge SRD profile](../edge/README.md#danish-srd-profile-hardware-verification-required) for current Danish sources, limits, restart precautions, and timing details. RFM96W supports SF6 through SF12, not SF13; this driver's supported explicit-header profiles are SF7-SF12. A new SF7 baseline must use the same corrected frequency, power and duty pacing; the old unrestricted run is not directly comparable.
 
 Image and experiment-status ACKs share a three-RTOS-tick turnaround guard (30 ms at the current 100 Hz tick rate). The edge radio polls transmit completion every two ticks; replying immediately can put the ACK on air before the edge switches from transmit to receive. This guard is included in sender elapsed time and inter-fragment receiver timing.
 

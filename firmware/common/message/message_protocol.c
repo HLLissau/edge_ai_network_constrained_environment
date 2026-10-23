@@ -93,6 +93,8 @@ bool message_encode_image_metadata(uint8_t *packet, size_t packet_size, uint16_t
         (metadata->image_format != MESSAGE_IMAGE_FORMAT_RAW &&
          metadata->image_format != MESSAGE_IMAGE_FORMAT_JPEG) ||
         (metadata->image_format == MESSAGE_IMAGE_FORMAT_RAW && metadata->jpeg_quality != 0) ||
+        (metadata->has_retry_metrics &&
+         (metadata->ack_timeout_ms == 0 || metadata->data_ack_timeouts > metadata->data_retries)) ||
         (metadata->image_format == MESSAGE_IMAGE_FORMAT_JPEG &&
          (metadata->jpeg_quality < 2 || metadata->jpeg_quality > 100))) {
         return false;
@@ -103,8 +105,12 @@ bool message_encode_image_metadata(uint8_t *packet, size_t packet_size, uint16_t
     payload[4] = (uint8_t)metadata->image_format;
     payload[5] = metadata->jpeg_quality;
     write_u32(&payload[6], metadata->sender_elapsed_ms);
+    write_u16(&payload[10], metadata->data_retries);
+    write_u16(&payload[12], metadata->data_ack_timeouts);
+    write_u32(&payload[14], metadata->ack_timeout_ms);
     return encode_packet(packet, packet_size, MESSAGE_TYPE_IMAGE_METADATA, message_id, 0, 1, payload,
-                         sizeof(payload), encoded_length);
+                         metadata->has_retry_metrics ? sizeof(payload) : MESSAGE_IMAGE_METADATA_LEGACY_SIZE,
+                         encoded_length);
 }
 
 bool message_encode_ack(uint8_t *packet, size_t packet_size, uint16_t message_id,
@@ -170,7 +176,8 @@ bool message_decode_image_metadata(const message_packet_t *message, message_imag
 {
     if (message == NULL || metadata == NULL || message->type != MESSAGE_TYPE_IMAGE_METADATA ||
         message->fragment_index != 0 || message->fragment_count != 1 ||
-        message->payload_length != MESSAGE_IMAGE_METADATA_SIZE) {
+        (message->payload_length != MESSAGE_IMAGE_METADATA_SIZE &&
+         message->payload_length != MESSAGE_IMAGE_METADATA_LEGACY_SIZE)) {
         return false;
     }
 
@@ -178,6 +185,14 @@ bool message_decode_image_metadata(const message_packet_t *message, message_imag
     metadata->image_format = (message_image_format_t)message->payload[4];
     metadata->jpeg_quality = message->payload[5];
     metadata->sender_elapsed_ms = read_u32(&message->payload[6]);
+    metadata->has_retry_metrics = message->payload_length == MESSAGE_IMAGE_METADATA_SIZE;
+    metadata->data_retries = metadata->has_retry_metrics ? read_u16(&message->payload[10]) : 0;
+    metadata->data_ack_timeouts = metadata->has_retry_metrics ? read_u16(&message->payload[12]) : 0;
+    metadata->ack_timeout_ms = metadata->has_retry_metrics ? read_u32(&message->payload[14]) : 0;
+    if (metadata->has_retry_metrics &&
+        (metadata->ack_timeout_ms == 0 || metadata->data_ack_timeouts > metadata->data_retries)) {
+        return false;
+    }
     return metadata->image_size > 0 && metadata->image_size <= MESSAGE_MAX_IMAGE_SIZE &&
            ((metadata->image_format == MESSAGE_IMAGE_FORMAT_RAW && metadata->jpeg_quality == 0) ||
             (metadata->image_format == MESSAGE_IMAGE_FORMAT_JPEG &&

@@ -4,6 +4,8 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_log.h"
+#include "esp_timer.h"
 
 #define RFM96W_REG_FIFO 0x00
 #define RFM96W_REG_OP_MODE 0x01
@@ -35,7 +37,7 @@
 
 #define RFM96W_IRQ_RX_DONE 0x40
 #define RFM96W_IRQ_TX_DONE 0x08
-#define RFM96W_TX_TIMEOUT_MS 12000
+static const char *TAG = "RFM96W";
 
 static uint8_t read_register(lora_rfm96w_t *radio, uint8_t reg)
 {
@@ -75,9 +77,11 @@ static void configure_radio(lora_rfm96w_t *radio, const lora_rfm96w_config_t *co
     write_register(radio, RFM96W_REG_FRF_LSB, frequency & 0xFF);
 
     uint8_t modulation_config_2 = read_register(radio, RFM96W_REG_MODULATION_CONFIG2);
-    modulation_config_2 = (modulation_config_2 & 0x0F) | ((config->spreading_factor << 4) & 0xF0);
+    modulation_config_2 = (modulation_config_2 & 0x0B) | ((config->spreading_factor << 4) & 0xF0);
     write_register(radio, RFM96W_REG_MODULATION_CONFIG2, modulation_config_2);
-    write_register(radio, 0x26, config->spreading_factor > 6 ? 0x0C : 0x04);
+    const bool low_rate = (1U << config->spreading_factor) * 1000.0f /
+                           config->bandwidth_khz >= 16000.0f;
+    write_register(radio, 0x26, low_rate ? 0x0C : 0x04);
 
     uint8_t bandwidth = config->bandwidth_khz <= 7.8f ? 0 : config->bandwidth_khz <= 10.4f ? 1 :
                         config->bandwidth_khz <= 15.6f ? 2 : config->bandwidth_khz <= 20.8f ? 3 :
@@ -87,18 +91,13 @@ static void configure_radio(lora_rfm96w_t *radio, const lora_rfm96w_config_t *co
     uint8_t modulation_config_1 = read_register(radio, RFM96W_REG_MODULATION_CONFIG1);
     modulation_config_1 = (modulation_config_1 & 0x0F) | (bandwidth << 4);
     write_register(radio, RFM96W_REG_MODULATION_CONFIG1, modulation_config_1);
-    modulation_config_1 = (modulation_config_1 & 0xF1) | (((config->coding_rate - 4) << 1) & 0x0E);
+    modulation_config_1 = (modulation_config_1 & 0xF0) | (((config->coding_rate - 4) << 1) & 0x0E);
     write_register(radio, RFM96W_REG_MODULATION_CONFIG1, modulation_config_1);
 
-    uint8_t pa_config = read_register(radio, RFM96W_REG_PA_CONFIG);
-    int8_t power = config->tx_power;
-    if (power > 17) {
-        pa_config |= 0x80;
-        power = 17;
-    } else {
-        pa_config &= 0x7F;
-    }
-    write_register(radio, RFM96W_REG_PA_CONFIG, (pa_config & 0xF0) | (power & 0x0F));
+    uint8_t pa_config = 0;
+    lora_pa_boost_register(config->tx_power, &pa_config);
+    write_register(radio, 0x4D, 0x84);
+    write_register(radio, RFM96W_REG_PA_CONFIG, pa_config);
     write_register(radio, RFM96W_REG_SYNC_WORD, config->sync_word);
     write_register(radio, RFM96W_REG_PREAMBLE_MSB, (config->preamble_length >> 8) & 0xFF);
     write_register(radio, RFM96W_REG_PREAMBLE_LSB, config->preamble_length & 0xFF);
@@ -111,8 +110,20 @@ bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
     if (radio == NULL || config == NULL) {
         return false;
     }
+    uint8_t pa_config;
+    const uint32_t bandwidth_hz = (uint32_t)(config->bandwidth_khz * 1000.0f);
+    const int64_t maximum_airtime = lora_airtime_us(config->spreading_factor, bandwidth_hz,
+                                                  config->coding_rate, config->preamble_length, 255);
+    if (!lora_pa_boost_register(config->tx_power, &pa_config) ||
+        config->bandwidth_khz != 500.0f ||
+        config->frequency_mhz != 433.92f || config->tx_power != 2 ||
+        maximum_airtime <= 0 || maximum_airtime >= LORA_TX_TIMEOUT_MS * 1000LL) {
+        ESP_LOGE(TAG, "Unsupported SRD profile: require 433.92 MHz, BW500, PA_BOOST 2 dBm, SF7-12");
+        return false;
+    }
 
     memset(radio, 0, sizeof(*radio));
+    radio->config = *config;
     radio->spi_host = config->spi_host;
     radio->rst_pin = config->rst_pin;
     gpio_reset_pin(config->rst_pin);
@@ -155,7 +166,28 @@ bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
 
     set_mode(radio, RFM96W_MODE_SLEEP);
     configure_radio(radio, config);
+    const uint8_t expected_modem_1 = 0x90 | ((config->coding_rate - 4) << 1);
+    const uint8_t expected_modem_2 = config->spreading_factor << 4;
+    const uint8_t expected_modem_3 =
+        (1U << config->spreading_factor) * 1000.0f / config->bandwidth_khz >= 16000.0f ?
+        0x0C : 0x04;
+    const uint32_t frequency = (uint32_t)((config->frequency_mhz * 1000000.0f) / 61.03515625f);
+    if (read_register(radio, RFM96W_REG_PA_CONFIG) != pa_config ||
+        read_register(radio, 0x4D) != 0x84 ||
+        read_register(radio, RFM96W_REG_MODULATION_CONFIG1) != expected_modem_1 ||
+        (read_register(radio, RFM96W_REG_MODULATION_CONFIG2) & 0xF4) != expected_modem_2 ||
+        read_register(radio, 0x26) != expected_modem_3 ||
+        read_register(radio, RFM96W_REG_FRF_MSB) != ((frequency >> 16) & 0xFF) ||
+        read_register(radio, RFM96W_REG_FRF_MID) != ((frequency >> 8) & 0xFF) ||
+        read_register(radio, RFM96W_REG_FRF_LSB) != (frequency & 0xFF)) {
+        ESP_LOGE(TAG, "Radio configuration readback mismatch; refusing to transmit");
+        lora_rfm96w_deinit(radio);
+        return false;
+    }
     set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
+    ESP_LOGI(TAG, "SRD profile: %.2f MHz, SF%u, BW%.0f kHz, CR4/%u, preamble %u, PA_BOOST %d dBm, duty %u%%",
+             config->frequency_mhz, config->spreading_factor, config->bandwidth_khz,
+             config->coding_rate, config->preamble_length, config->tx_power, LORA_DUTY_PERCENT);
     return true;
 }
 
@@ -180,6 +212,17 @@ bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const uint8_t *data, size_t leng
         read_register(radio, RFM96W_REG_VERSION) != 0x12) {
         return false;
     }
+    const int64_t airtime = lora_airtime_us(radio->config.spreading_factor,
+        (uint32_t)(radio->config.bandwidth_khz * 1000.0f), radio->config.coding_rate,
+        radio->config.preamble_length, length);
+    while (esp_timer_get_time() < radio->next_tx_us) {
+        const int64_t remaining = radio->next_tx_us - esp_timer_get_time();
+        if (remaining <= 0) {
+            break;
+        }
+        const uint32_t wait_ms = (uint32_t)((remaining + 999) / 1000);
+        vTaskDelay(pdMS_TO_TICKS(wait_ms) + 1);
+    }
 
     set_mode(radio, RFM96W_MODE_STDBY);
     write_register(radio, RFM96W_REG_IRQ_FLAGS, 0xFF);
@@ -193,17 +236,26 @@ bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const uint8_t *data, size_t leng
         return false;
     }
 
+    const int64_t tx_start_us = esp_timer_get_time();
+    radio->last_tx_started_us = tx_start_us;
     set_mode(radio, RFM96W_MODE_TX);
-    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(RFM96W_TX_TIMEOUT_MS);
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(LORA_TX_TIMEOUT_MS);
     while (!(read_register(radio, RFM96W_REG_IRQ_FLAGS) & RFM96W_IRQ_TX_DONE)) {
         if (xTaskGetTickCount() >= deadline) {
             set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
+            const int64_t tx_end_us = esp_timer_get_time();
+            const int64_t elapsed = tx_end_us - tx_start_us;
+            radio->next_tx_us = lora_next_tx_us(tx_end_us, elapsed > airtime ? elapsed : airtime);
+            ESP_LOGE(TAG, "Transmit timed out; airtime charged to duty scheduler");
             return false;
         }
         vTaskDelay(2);
     }
     write_register(radio, RFM96W_REG_IRQ_FLAGS, RFM96W_IRQ_TX_DONE);
     set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
+    const int64_t tx_end_us = esp_timer_get_time();
+    const int64_t elapsed = tx_end_us - tx_start_us;
+    radio->next_tx_us = lora_next_tx_us(tx_end_us, elapsed > airtime ? elapsed : airtime);
     return true;
 }
 
@@ -225,7 +277,7 @@ bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length)
         return false;
     }
     write_register(radio, RFM96W_REG_FIFO_ADDR_PTR, read_register(radio, RFM96W_REG_FIFO_RX_CURRENT_ADDR));
-    uint8_t tx_buffer[1] = {RFM96W_REG_FIFO};
+    uint8_t tx_buffer[256] = {RFM96W_REG_FIFO};
     uint8_t rx_buffer[256] = {0};
     spi_transaction_t transaction = {
         .length = (received_length + 1) * 8,

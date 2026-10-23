@@ -42,6 +42,10 @@ def build_image_bytes(message_id=1, body=None, width=IMAGE_WIDTH, height=IMAGE_H
         "compression_ratio": IMAGE_BODY_LENGTH / body_length,
         "raw_size_bytes": IMAGE_BODY_LENGTH,
         "sender_elapsed_ms": 1300,
+        "data_retries": 0,
+        "data_ack_timeouts": 0,
+        "ack_timeout_ms": 5000,
+        "expected_retry_delay_ms": 0,
     }
     metadata_bytes = json.dumps(metadata, separators=(",", ":")).encode("utf-8")
     header = b"LU" + struct.pack(">BBHHHBBII", version, itype, message_id,
@@ -82,6 +86,10 @@ def sample_image_message():
             "compression_ratio": 1.0,
             "raw_size_bytes": IMAGE_BODY_LENGTH,
             "sender_elapsed_ms": 1300,
+            "data_retries": 0,
+            "data_ack_timeouts": 0,
+            "ack_timeout_ms": 5000,
+            "expected_retry_delay_ms": 0,
         },
         "body": bytes(IMAGE_BODY_LENGTH),
     }

@@ -49,6 +49,24 @@ For each captured frame, the edge sends one uncompressed RGB565 image followed b
 
 Images are fragmented and acknowledged over LoRa. After the final image fragment is acknowledged, the edge sends image size, format, JPEG quality, and its elapsed transmission time as a metadata packet. The receiver measures its first-to-last fragment arrival duration and forwards the image followed by a JSON metadata object over USB to the laptop. The laptop stores the original image bytes and measurements in PostgreSQL.
 
+Each new image also reports `data_retries` (additional data-fragment send attempts),
+`data_ack_timeouts` (completed data transmissions for which no valid ACK arrived
+before the deadline), and `ack_timeout_ms`. The receiver adds
+`expected_retry_delay_ms = data_ack_timeouts * ack_timeout_ms` to the USB JSON.
+This is a nominal ACK-timeout contribution, not a measured total retry penalty:
+retransmission airtime, driver delays and duty-cycle waits can add time, while
+successful attempts also have ACK turnaround time. A failed radio send can cause
+a retry without an ACK timeout. Counts exclude metadata/control retries because
+the image transfer timer ends at the final data ACK. Measured transfer times and
+goodput must not be silently corrected by subtracting this estimate.
+
+The version-2 metadata payload is extended from 10 to 18 bytes: the existing
+size/format/quality/sender-time fields followed by big-endian data retries
+(uint16), data ACK timeouts (uint16), and ACK timeout milliseconds (uint32).
+Update both firmware endpoints and the laptop before new experiments. The new
+receiver also accepts legacy 10-byte metadata and omits unknown retry fields;
+the laptop warns and stores SQL NULL, not zero, for those measurements.
+
 ### ImageWoof Resolution and Input
 
 The embedded model and class ordering match `origin/main` at `71182f07`. Its actual TFLite input is int8 `[1, 3, 224, 224]` (NCHW), with 10 output logits. This replaces the old 48x48 face detector / 96x96 face identification path. Input quantization uses the embedded tensor's scale and zero point, and output logits are converted to softmax probabilities before confidence is transmitted.
@@ -128,13 +146,33 @@ idf.py menuconfig
 
 | Parameter | Value |
 |-----------|-------|
-| Frequency | 433.0 MHz |
-| Bandwidth | 125.0 kHz |
-| Spreading Factor | 12 |
-| Coding Rate | 8 |
+| Frequency | 433.92 MHz |
+| Bandwidth | 500.0 kHz |
+| Spreading Factor | 7 |
+| Coding Rate | 4/5 |
 | Sync Word | 0x12 |
-| TX Power | 20 dBm |
+| TX Power | 2 dBm conducted, PA_BOOST |
 | Preamble Length | 8 |
+| Duty pacing | 9% per device, below the 10% regulatory ceiling |
+
+### Danish SRD Profile: Hardware Verification Required
+
+Denmark's [radio-interface order BEK 501 of 29 May 2026](https://www.retsinformation.dk/eli/lta/2026/501), general SRD entry 17, specifies 433.050-434.790 MHz, 10 mW ERP and a 10% duty-cycle limit. Entry 18 lists 1 mW ERP without a duty-cycle restriction. Neither entry lists a bandwidth cap. The [license-exemption order BEK 499](https://www.retsinformation.dk/eli/lta/2026/499) and applicable equipment standards also apply; firmware settings alone do not certify compliance.
+
+At 433.92 MHz, the nominal 500 kHz occupied band is 433.67-434.17 MHz. Emissions outside this nominal band still require hardware verification. Normal PA_BOOST is explicitly programmed as `Pout = 2 + OutputPower`, using its lowest setting of 2 dBm. The former configured 20 dBm was not a verified radiated-power measurement, and the old register calculation did not correctly implement that setting.
+
+ERP is approximately `conducted dBm + antenna gain dBi - cable loss dB - 2.15`. At nominal 2 dBm, net antenna gain must be no more than 10.15 dBi to meet 10 dBm ERP; power tolerance needs additional margin. Antenna gain/loss and actual output have **not** been verified. Do not start further over-air experiments until this is established, or use an appropriately shielded/conducted test setup.
+
+The shared driver accounts for every transmission, including START, statuses, ACKs, results, data, metadata and retries, independently on each device. After each TX it keeps the radio receiving and waits at least `charged airtime * 91/9` before the next TX. Charged airtime is the larger of calculated packet airtime and measured TX elapsed time; timeouts are charged too. This conservative 9% schedule leaves margin below 10% over a one-hour window. The scheduler is RAM-only: do not bypass cooldown by rebooting or reinitializing; after an interrupted run allow one hour without transmission before another test.
+
+Both profiles use explicit headers, payload CRC disabled, CR4/5 and eight preamble symbols. Low-data-rate optimization is enabled only when symbol duration is at least 16 ms (off at SF7/BW500 and SF12/BW500). The hardware driver rejects SF13 and unsupported profile settings instead of silently programming them. ACK timeout is 5 seconds; START response timeout is 10 seconds. Laptop experiment timeout defaults to 12 hours to allow SF12 duty pacing. The compliant SF7 baseline must be remeasured with the same power, frequency, pacing and other parameters before comparison; old measurements are not directly comparable.
+
+Native airtime/power/scheduler regression tests, from the repository root:
+
+```powershell
+gcc -std=c11 -Wall -Wextra -Werror -Ifirmware\common\lora\include firmware\common\lora\lora_airtime.c firmware\common\lora\tests\test_lora_airtime.c -o "$env:TEMP\test_lora_airtime.exe"
+if ($LASTEXITCODE -eq 0) { & "$env:TEMP\test_lora_airtime.exe" }
+```
 
 ## Build & Flash
 

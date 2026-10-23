@@ -40,6 +40,50 @@ int main(void)
     assert(message_encode_experiment_status(packet, sizeof(packet), 42, MESSAGE_EXPERIMENT_COMPLETE, &length));
     packet[MESSAGE_HEADER_SIZE] = 255;
     assert(!message_decode(packet, length, &decoded));
+
+    message_image_metadata_t metadata = {
+        .image_size = 1745,
+        .image_format = MESSAGE_IMAGE_FORMAT_JPEG,
+        .jpeg_quality = 10,
+        .sender_elapsed_ms = 2534,
+        .has_retry_metrics = true,
+        .data_retries = 1,
+        .data_ack_timeouts = 1,
+        .ack_timeout_ms = 5000,
+    };
+    message_image_metadata_t round_trip;
+    assert(message_encode_image_metadata(packet, sizeof(packet), 12, &metadata, &length));
+    assert(length == MESSAGE_HEADER_SIZE + MESSAGE_IMAGE_METADATA_SIZE);
+    assert(packet[MESSAGE_HEADER_SIZE + 11] == 1);
+    assert(packet[MESSAGE_HEADER_SIZE + 13] == 1);
+    assert(packet[MESSAGE_HEADER_SIZE + 16] == 0x13 && packet[MESSAGE_HEADER_SIZE + 17] == 0x88);
+    assert(message_decode(packet, length, &decoded));
+    assert(message_decode_image_metadata(&decoded, &round_trip));
+    assert(round_trip.image_size == 1745 && round_trip.sender_elapsed_ms == 2534);
+    assert(round_trip.has_retry_metrics && round_trip.data_retries == 1);
+    assert(round_trip.data_ack_timeouts == 1 && round_trip.ack_timeout_ms == 5000);
+
+    metadata.data_retries = 0;
+    assert(!message_encode_image_metadata(packet, sizeof(packet), 12, &metadata, &length));
+    packet[MESSAGE_HEADER_SIZE + 11] = 0;
+    assert(!message_decode_image_metadata(&decoded, &round_trip));
+    metadata.data_ack_timeouts = 0;
+    assert(message_encode_image_metadata(packet, sizeof(packet), 12, &metadata, &length));
+    assert(message_decode(packet, length, &decoded));
+    assert(message_decode_image_metadata(&decoded, &round_trip));
+    assert(round_trip.has_retry_metrics && round_trip.data_retries == 0);
+    assert(round_trip.data_ack_timeouts == 0);
+    metadata.ack_timeout_ms = 0;
+    assert(!message_encode_image_metadata(packet, sizeof(packet), 12, &metadata, &length));
+
+    metadata.has_retry_metrics = false;
+    assert(message_encode_image_metadata(packet, sizeof(packet), 12, &metadata, &length));
+    assert(length == MESSAGE_HEADER_SIZE + MESSAGE_IMAGE_METADATA_LEGACY_SIZE);
+    assert(message_decode(packet, length, &decoded));
+    assert(message_decode_image_metadata(&decoded, &round_trip));
+    assert(!round_trip.has_retry_metrics && round_trip.ack_timeout_ms == 0);
+    decoded.payload_length = MESSAGE_IMAGE_METADATA_LEGACY_SIZE + 1;
+    assert(!message_decode_image_metadata(&decoded, &round_trip));
     puts("Experiment protocol tests passed");
     return 0;
 }

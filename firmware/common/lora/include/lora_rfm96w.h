@@ -6,6 +6,7 @@
 
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
+#include "lora_airtime.h"
 
 typedef struct {
     spi_host_device_t spi_host;
@@ -31,6 +32,9 @@ typedef struct {
     spi_host_device_t spi_host;
     gpio_num_t rst_pin;
     bool bus_initialized;
+    lora_rfm96w_config_t config;
+    int64_t next_tx_us;
+    int64_t last_tx_started_us;
 } lora_rfm96w_t;
 
 bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config);

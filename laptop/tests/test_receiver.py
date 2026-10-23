@@ -58,6 +58,54 @@ def _status_bytes(command_id=42, status=1):
     return b"LR" + struct.pack(">BBHHHB", 2, 6, command_id, 0, 1, 1) + bytes([status])
 
 
+@pytest.mark.parametrize("retries,timeouts", [(0, 0), (1, 1), (2, 1), (65535, 65535)])
+def test_receive_retry_measurements(receiver, mock_serial, sample_image_message, retries, timeouts):
+    metadata = dict(sample_image_message["metadata"], data_retries=retries,
+                    data_ack_timeouts=timeouts, ack_timeout_ms=5000,
+                    expected_retry_delay_ms=timeouts * 5000)
+    raw = build_image_bytes(metadata=metadata)
+    _mock_image_record_reads(mock_serial, raw, IMAGE_BODY_LENGTH)
+    receiver.serial_conn = mock_serial
+    record = receiver.receive_message()
+    assert record is not None
+    assert record["metadata"] == metadata
+
+
+@pytest.mark.parametrize("changes", [
+    {"data_retries": -1}, {"data_retries": True}, {"data_retries": 65536},
+    {"data_ack_timeouts": 1}, {"ack_timeout_ms": 0}, {"ack_timeout_ms": 1.5},
+    {"expected_retry_delay_ms": 5000}, {"data_ack_timeouts": None},
+    {"ack_timeout_ms": 4294967296},
+])
+def test_reject_invalid_retry_measurements(receiver, mock_serial, sample_image_message, changes, caplog):
+    metadata = dict(sample_image_message["metadata"], **changes)
+    raw = build_image_bytes(metadata=metadata)
+    _mock_image_record_reads(mock_serial, raw, IMAGE_BODY_LENGTH)
+    receiver.serial_conn = mock_serial
+    assert receiver.receive_message() is None
+    assert "Invalid or inconsistent image retry measurements" in caplog.text
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_legacy_or_partial_retry_metrics(receiver, mock_serial, sample_image_message, caplog, legacy):
+    metadata = sample_image_message["metadata"].copy()
+    del metadata["data_retries"]
+    if legacy:
+        for field in ("data_ack_timeouts", "ack_timeout_ms", "expected_retry_delay_ms"):
+            del metadata[field]
+    raw = build_image_bytes(metadata=metadata)
+    _mock_image_record_reads(mock_serial, raw, IMAGE_BODY_LENGTH)
+    receiver.serial_conn = mock_serial
+    record = receiver.receive_message()
+    if legacy:
+        assert record is not None
+        assert "data_retries" not in record["metadata"]
+        assert "legacy firmware" in caplog.text
+    else:
+        assert record is None
+        assert "Invalid or inconsistent image retry measurements" in caplog.text
+
+
 @pytest.fixture
 def experiment_images():
     variants = [("RAW", None)] + [("JPEG", quality) for quality in sorted(JPEG_QUALITIES)]
@@ -447,7 +495,7 @@ class TestExperimentControl:
         experiment_receiver.serial_conn.write.assert_not_called()
 
     def test_timeout(self, experiment_receiver):
-        with patch("src.receiver.time.monotonic", side_effect=[0, 3601]):
+        with patch("src.receiver.time.monotonic", side_effect=[0, 43201]):
             assert experiment_receiver.run_experiment() is False
 
     def test_closed_database_prevents_start(self, experiment_receiver):
@@ -483,5 +531,5 @@ class TestExperimentControl:
             instance.connect.return_value = True
             instance.run_experiment.return_value = success
             assert main() == exit_code
-            instance.run_experiment.assert_called_once_with(timeout=3600.0)
+            instance.run_experiment.assert_called_once_with(timeout=43200.0)
             instance.disconnect.assert_called_once()
