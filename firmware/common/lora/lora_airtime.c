@@ -11,8 +11,8 @@ int64_t lora_airtime_us(uint8_t spreading_factor, uint32_t bandwidth_hz,
     }
     const int64_t symbol_numerator = (1LL << spreading_factor) * 1000000;
     const int low_rate = symbol_numerator >= (int64_t)bandwidth_hz * 16000;
-    // Explicit header, payload CRC disabled: these match configure_radio().
-    const int numerator = 8 * (int)payload_bytes - 4 * spreading_factor + 28;
+    // Explicit header with payload CRC: these match configure_radio().
+    const int numerator = 8 * (int)payload_bytes - 4 * spreading_factor + 28 + 16;
     const int denominator = 4 * (spreading_factor - 2 * low_rate);
     const int coded_symbols = numerator > 0 ?
         ((numerator + denominator - 1) / denominator) * coding_rate : 0;

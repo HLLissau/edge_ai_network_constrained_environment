@@ -182,19 +182,16 @@ static bool forward_result_packet(const uint8_t *packet, size_t packet_length, c
 
 static bool receive_image_fragment(const message_packet_t *message)
 {
+    if (!message_image_fragment_is_valid(message)) {
+        ESP_LOGW(TAG, "Rejected malformed image fragment %u/%u; retaining transfer state",
+                 message->fragment_index + 1, message->fragment_count);
+        statistics_message_failed();
+        statistics_validation_error();
+        return false;
+    }
     if (message->fragment_index == 0 &&
         (g_image_transfer.data == NULL || message->message_id != g_image_transfer.message_id)) {
         reset_image_transfer();
-        const uint16_t max_fragment_count = (MESSAGE_MAX_IMAGE_SIZE + MESSAGE_MAX_PAYLOAD_SIZE - 1) /
-                                           MESSAGE_MAX_PAYLOAD_SIZE;
-        if (message->fragment_count == 0 || message->fragment_count > max_fragment_count) {
-            ESP_LOGW(TAG, "Rejected image %u with unexpected fragment count %u", message->message_id,
-                     message->fragment_count);
-            statistics_message_failed();
-            statistics_validation_error();
-            return false;
-        }
-
         g_image_transfer.data = malloc(MESSAGE_MAX_IMAGE_SIZE);
         if (g_image_transfer.data == NULL) {
             ESP_LOGE(TAG, "Failed to allocate %u-byte image buffer", MESSAGE_MAX_IMAGE_SIZE);
@@ -204,7 +201,7 @@ static bool receive_image_fragment(const message_packet_t *message)
         g_image_transfer.message_id = message->message_id;
         g_image_transfer.fragment_count = message->fragment_count;
         g_image_transfer.first_fragment_received_us = esp_timer_get_time();
-        ESP_LOGI(TAG, "Receiving raw image %u in %u fragments", message->message_id,
+        ESP_LOGI(TAG, "Receiving image %u in %u fragments", message->message_id,
                  message->fragment_count);
     }
 
@@ -224,11 +221,10 @@ static bool receive_image_fragment(const message_packet_t *message)
         message->fragment_index != g_image_transfer.next_fragment_index ||
         message->payload_length == 0 ||
         g_image_transfer.length + message->payload_length > MESSAGE_MAX_IMAGE_SIZE) {
-        ESP_LOGW(TAG, "Rejected out-of-sequence raw image fragment %u/%u", message->fragment_index + 1,
+        ESP_LOGW(TAG, "Rejected out-of-sequence image fragment %u/%u; retaining transfer state", message->fragment_index + 1,
                  message->fragment_count);
         statistics_message_failed();
         statistics_validation_error();
-        reset_image_transfer();
         return false;
     }
 

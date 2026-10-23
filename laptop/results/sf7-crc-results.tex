@@ -1,0 +1,42 @@
+% Requires \usepackage{booktabs} and \usepackage{graphicx}.
+\begin{table}[htbp]
+  \centering
+  \caption{CRC-enabled, duty-paced SF7 image transfer: experiment 60834, 23 October 2026. One $224\times224$ frame, RAW and 14 JPEG qualities. SF7, BW500\,kHz, CR4/5, 433.92\,MHz, configured PA\_BOOST 2\,dBm, preamble 8, explicit header, payload CRC enabled, low-data-rate optimisation off, 9\% duty pacing per device, 244-byte maximum image payload, 30\,ms ACK guard, 5\,s ACK timeout, maximum 3 attempts.}
+  \label{tab:sf7-crc-results}
+  \resizebox{\textwidth}{!}{%
+    \begin{tabular}{lrrrrrrrrr}
+      \toprule
+      Variant & Bytes & Ratio & RX (s) & TX (s) & RX (B/s) & TX (B/s) & Retries & ACK timeouts & Timeout (s) \\
+      \midrule
+      RAW & 100352 & 1.000 & 552.659 & 552.838 & 181.58 & 181.52 & 2 & 2 & 10.000 \\
+      JPEG 100 & 31111 & 3.226 & 172.639 & 172.802 & 180.21 & 180.04 & 1 & 1 & 5.000 \\
+      JPEG 90 & 7824 & 12.826 & 47.199 & 47.362 & 165.77 & 165.20 & 1 & 1 & 5.000 \\
+      JPEG 80 & 4959 & 20.236 & 26.299 & 26.466 & 188.56 & 187.37 & 0 & 0 & 0.000 \\
+      JPEG 70 & 3839 & 26.140 & 19.769 & 19.927 & 194.19 & 192.65 & 0 & 0 & 0.000 \\
+      JPEG 60 & 3234 & 31.030 & 17.099 & 17.258 & 189.13 & 187.39 & 0 & 0 & 0.000 \\
+      JPEG 50 & 2915 & 34.426 & 14.519 & 14.678 & 200.77 & 198.60 & 0 & 0 & 0.000 \\
+      JPEG 40 & 2592 & 38.716 & 13.169 & 13.319 & 196.83 & 194.61 & 0 & 0 & 0.000 \\
+      JPEG 30 & 2305 & 43.537 & 11.839 & 11.989 & 194.70 & 192.26 & 0 & 0 & 0.000 \\
+      JPEG 20 & 1990 & 50.428 & 10.499 & 10.649 & 189.54 & 186.87 & 0 & 0 & 0.000 \\
+      JPEG 10 & 1678 & 59.805 & 7.929 & 8.080 & 211.63 & 207.67 & 0 & 0 & 0.000 \\
+      JPEG 8 & 1610 & 62.330 & 7.909 & 8.060 & 203.57 & 199.75 & 0 & 0 & 0.000 \\
+      JPEG 6 & 1546 & 64.911 & 7.879 & 8.040 & 196.22 & 192.29 & 0 & 0 & 0.000 \\
+      JPEG 4 & 1494 & 67.170 & 7.859 & 8.020 & 190.10 & 186.28 & 0 & 0 & 0.000 \\
+      JPEG 2 & 1446 & 69.400 & 6.619 & 6.780 & 218.46 & 213.27 & 0 & 0 & 0.000 \\
+      \bottomrule
+    \end{tabular}%
+  }
+  \par\smallskip
+  \begin{minipage}{\textwidth}
+    \footnotesize
+    JPEG values denote encoder quality, not compression percentage; JPEG 100 remains lossy. Ratio is $100352/\mathrm{image\ bytes}$. RX spans first-to-last fragment arrival, excluding first-packet airtime; TX spans first transmission to final data ACK. Goodput is original image bytes divided by the respective elapsed time. Neither is the PHY bit rate.
+
+    Retries are additional data-fragment send attempts. ACK timeouts count completed transmissions whose ACK deadline expired. Timeout is the nominal contribution $N_{\mathrm{ACK\ timeouts}}\times5$\,s, not a measured total retry penalty. Metadata/control retries are excluded. All measured timings are unadjusted and include duty waits within an image, but not pacing before its first transmission or between images. These are single-run observations, not averages.
+
+    START-to-COMPLETE duration was 943.085\,s for 168895 image bytes,
+    giving whole-run image goodput of 179.09\,B/s, including inter-image overhead.
+    All 15 variants were saved in PostgreSQL rows 44--58.
+
+    Configured power is not calibrated ERP. The antenna was identified by the user as FTT-433-11 (2.5\,dBi); actual output/emissions were not measured. This corrected profile is not an SF-only comparison with the historical 433.0\,MHz, CRC-disabled baseline.
+  \end{minipage}
+\end{table}

@@ -77,6 +77,7 @@ bool message_encode_experiment_status(uint8_t *packet, size_t packet_size, uint1
                                       message_experiment_status_t status, size_t *encoded_length);
 bool message_decode(const uint8_t *packet, size_t packet_length, message_packet_t *message);
 bool message_decode_image_metadata(const message_packet_t *message, message_image_metadata_t *metadata);
+bool message_image_fragment_is_valid(const message_packet_t *message);
 bool message_format_image_measurements(char *json, size_t capacity, uint16_t message_id,
                                         uint32_t receive_duration_ms,
                                         const message_image_metadata_t *metadata, size_t *json_length);

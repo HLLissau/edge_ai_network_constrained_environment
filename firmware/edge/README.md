@@ -190,9 +190,40 @@ retry columns and unadjusted sender/receiver timings before comparing results.
 For a later SF12 comparison, change the spreading factor on both endpoints,
 rebuild and reflash; leave the remaining radio settings unchanged.
 
+### Packet Integrity and Retry Recovery
+
+Diagnostic experiment 12144 reproduced failed images: the receiver read RAW
+fragment 71/412 as 71/41372, and JPEG 70 fragment 11/17 as 11/40977. The
+previous receiver discarded the partial image on a mismatching fragment, so
+correct retransmissions could not recover it. The console capture demonstrates
+corrupted protocol bytes, but does not establish whether corruption originated
+over RF or in SPI/readout.
+
+Payload CRC is now enabled on both radios and checked before packet delivery.
+Packets with a CRC error or without a payload CRC are discarded without ACK;
+the sender then uses its existing timeout/retry logic. The receiver validates
+fragment counts and lengths before allocating/replacing a transfer and retains
+partial image data after an invalid or out-of-sequence fragment.
+The airtime formula includes the 16 CRC bits so duty pacing still accounts for
+the full packet. Both endpoints must be reflashed together. This CRC-enabled
+profile differs from the earlier failed CRC-disabled runs and needs a new
+baseline.
+
+The corrected profile completed experiment **60834** on 23 October 2026,
+14:01:43.501-14:17:26.586 local time. All 15 variants were saved to PostgreSQL
+(`raw_images` IDs 44-58), totalling 168895 image bytes. START-to-COMPLETE time
+was 943.085 seconds, giving whole-run image goodput of 179.09 B/s.
+Four data retries recovered successfully: two for RAW, one for JPEG 100, and
+one for JPEG 90. Receiver logs also recorded CRC-invalid packets being dropped.
+This verifies successful recovery in this run, not the origin of the earlier
+packet corruption or a statistical reliability guarantee.
+The [LaTeX table](../../laptop/results/sf7-crc-results.tex) and
+[CSV measurements](../../laptop/results/sf7-crc-results.csv) contain the per-image
+timings, goodput, retry counts, nominal timeout contributions and radio settings.
+
 The shared driver accounts for every transmission, including START, statuses, ACKs, results, data, metadata and retries, independently on each device. After each TX it keeps the radio receiving and waits at least `charged airtime * 91/9` before the next TX. Charged airtime is the larger of calculated packet airtime and measured TX elapsed time; timeouts are charged too. This conservative 9% schedule leaves margin below 10% over a one-hour window. The scheduler is RAM-only: do not bypass cooldown by rebooting or reinitializing; after an interrupted run allow one hour without transmission before another test.
 
-Both profiles use explicit headers, payload CRC disabled, CR4/5 and eight preamble symbols. Low-data-rate optimization is enabled only when symbol duration is at least 16 ms (off at SF7/BW500 and SF12/BW500). The hardware driver rejects SF13 and unsupported profile settings instead of silently programming them. ACK timeout is 5 seconds; START response timeout is 10 seconds. Laptop experiment timeout defaults to 12 hours to allow SF12 duty pacing. The compliant SF7 baseline must be remeasured with the same power, frequency, pacing and other parameters before comparison; old measurements are not directly comparable.
+Both profiles use explicit headers, payload CRC enabled, CR4/5 and eight preamble symbols. Low-data-rate optimization is enabled only when symbol duration is at least 16 ms (off at SF7/BW500 and SF12/BW500). The hardware driver rejects SF13 and unsupported profile settings instead of silently programming them. ACK timeout is 5 seconds; START response timeout is 10 seconds. Laptop experiment timeout defaults to 12 hours to allow SF12 duty pacing. The compliant SF7 baseline must be remeasured with the same power, frequency, pacing and other parameters before comparison; old measurements are not directly comparable.
 
 Native airtime/power/scheduler regression tests, from the repository root:
 

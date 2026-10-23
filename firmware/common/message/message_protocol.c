@@ -200,6 +200,23 @@ bool message_decode_image_metadata(const message_packet_t *message, message_imag
              metadata->jpeg_quality >= 2 && metadata->jpeg_quality <= 100));
 }
 
+bool message_image_fragment_is_valid(const message_packet_t *message)
+{
+    const size_t maximum_fragments =
+        (MESSAGE_MAX_IMAGE_SIZE + MESSAGE_MAX_PAYLOAD_SIZE - 1) / MESSAGE_MAX_PAYLOAD_SIZE;
+    if (message == NULL || message->type != MESSAGE_TYPE_IMAGE ||
+        message->fragment_count == 0 || message->fragment_count > maximum_fragments ||
+        message->fragment_index >= message->fragment_count ||
+        message->payload == NULL || message->payload_length == 0 ||
+        message->payload_length > MESSAGE_MAX_PAYLOAD_SIZE) {
+        return false;
+    }
+    const size_t offset = (size_t)message->fragment_index * MESSAGE_MAX_PAYLOAD_SIZE;
+    return offset + message->payload_length <= MESSAGE_MAX_IMAGE_SIZE &&
+           (message->fragment_index + 1 == message->fragment_count ||
+            message->payload_length == MESSAGE_MAX_PAYLOAD_SIZE);
+}
+
 bool message_format_image_measurements(char *json, size_t capacity, uint16_t message_id,
                                         uint32_t receive_duration_ms,
                                         const message_image_metadata_t *metadata, size_t *json_length)

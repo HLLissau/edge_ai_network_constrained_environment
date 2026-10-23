@@ -10,6 +10,9 @@ Use these instructions when changing the laptop UART receiver or image parser.
 - Inference result records are forwarded immediately.
 - Images are buffered by the receiver until every LoRa fragment and its trailing metadata packet have been received.
 - The laptop receives no individual LoRa fragments or ACK records.
+- Firmware now requires LoRa payload CRC and retains partial image state after
+  rejected fragments so retransmissions can recover. This changes radio airtime
+  slightly, not the UART record layout. Both endpoints must use the same profile.
 
 ## UART Result Record
 

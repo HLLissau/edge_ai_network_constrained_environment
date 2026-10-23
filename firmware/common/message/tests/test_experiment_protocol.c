@@ -121,6 +121,28 @@ int main(void)
                                              &metadata, &json_length));
     assert(strstr(json, "\"expected_retry_delay_ms\":281470681677825"));
     assert(json_length < MESSAGE_MAX_METADATA_SIZE);
+
+    uint8_t image_data[MESSAGE_MAX_PAYLOAD_SIZE] = {0};
+    assert(message_encode_image_fragment(packet, sizeof(packet), 2, 70, 412,
+                                          image_data, sizeof(image_data), &length));
+    assert(message_decode(packet, length, &decoded));
+    assert(message_image_fragment_is_valid(&decoded));
+    // Reproduce the diagnostic header corruption without accepting it as image data.
+    packet[8] = 0xA1;
+    packet[9] = 0x9C;
+    assert(message_decode(packet, length, &decoded));
+    assert(!message_image_fragment_is_valid(&decoded));
+    packet[8] = 0x01;
+    packet[9] = 0x9C;
+    assert(message_decode(packet, length, &decoded));
+    assert(message_image_fragment_is_valid(&decoded));
+    decoded.payload_length--;
+    assert(!message_image_fragment_is_valid(&decoded));
+    decoded.fragment_index = 411;
+    assert(message_image_fragment_is_valid(&decoded));
+    decoded.payload_length = 0;
+    assert(!message_image_fragment_is_valid(&decoded));
+    assert(!message_image_fragment_is_valid(NULL));
     puts("Experiment protocol tests passed");
     return 0;
 }

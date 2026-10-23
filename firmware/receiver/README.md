@@ -106,6 +106,12 @@ with no retries explicitly store zero counts and zero expected delay. The laptop
 adds missing columns automatically when connecting to PostgreSQL; no historical
 retry counts are inferred from transfer times.
 
+Payload CRC is enabled and required on received packets. CRC errors are dropped
+before reassembly, leaving the sender to retry. Invalid fragment headers and
+out-of-sequence fragments no longer destroy an otherwise valid partial image.
+See [packet integrity and recovery](../edge/README.md#packet-integrity-and-retry-recovery)
+for the diagnostic evidence and the profile change.
+
 Current experiment images are 224x224, matching the main-branch ImageWoof input resolution. RAW RGB565 is 100352 bytes; the maximum accepted image body is 200704 bytes. Compression ratios use this 100352-byte RAW baseline. Update both firmware endpoints and the laptop together when changing resolution.
 
 The prepared Danish SRD baseline profile uses SF7, 500 kHz bandwidth, coding rate 4/5, and an eight-symbol preamble at 433.92 MHz on both endpoints. PA_BOOST output is configured to 2 dBm, with conservative 9% duty pacing independently applied to both data and ACK transmitters. Confirm the antenna identification and power budget on both endpoints before over-air tests. See [the edge SRD profile](../edge/README.md#danish-srd-profile-hardware-verification-required) for current Danish sources, the provisional FTT-433-11 antenna budget, restart precautions, and timing details, and [SF7 setup](../edge/README.md#sf7-baseline-setup) for deployment and the laptop command. RFM96W supports SF6 through SF12, not SF13; this driver's supported explicit-header profiles are SF7-SF12. A new SF7 baseline must use the same corrected frequency, power and duty pacing; the old unrestricted run is not directly comparable.

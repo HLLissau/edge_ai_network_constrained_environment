@@ -19,6 +19,7 @@
 #define RFM96W_REG_IRQ_FLAGS 0x12
 #define RFM96W_REG_RX_NB_BYTES 0x13
 #define RFM96W_REG_RSSI_VALUE 0x1B
+#define RFM96W_REG_HOP_CHANNEL 0x1C
 #define RFM96W_REG_MODULATION_CONFIG1 0x1D
 #define RFM96W_REG_MODULATION_CONFIG2 0x1E
 #define RFM96W_REG_PREAMBLE_MSB 0x20
@@ -36,7 +37,10 @@
 #define RFM96W_MODE_LONG_RANGE 0x80
 
 #define RFM96W_IRQ_RX_DONE 0x40
+#define RFM96W_IRQ_PAYLOAD_CRC_ERROR 0x20
 #define RFM96W_IRQ_TX_DONE 0x08
+#define RFM96W_RX_PAYLOAD_CRC_ON 0x40
+#define RFM96W_MODEM_PAYLOAD_CRC_ON 0x04
 static const char *TAG = "RFM96W";
 
 static uint8_t read_register(lora_rfm96w_t *radio, uint8_t reg)
@@ -77,7 +81,8 @@ static void configure_radio(lora_rfm96w_t *radio, const lora_rfm96w_config_t *co
     write_register(radio, RFM96W_REG_FRF_LSB, frequency & 0xFF);
 
     uint8_t modulation_config_2 = read_register(radio, RFM96W_REG_MODULATION_CONFIG2);
-    modulation_config_2 = (modulation_config_2 & 0x0B) | ((config->spreading_factor << 4) & 0xF0);
+    modulation_config_2 = (modulation_config_2 & 0x0B) |
+                          ((config->spreading_factor << 4) & 0xF0) | RFM96W_MODEM_PAYLOAD_CRC_ON;
     write_register(radio, RFM96W_REG_MODULATION_CONFIG2, modulation_config_2);
     const bool low_rate = (1U << config->spreading_factor) * 1000.0f /
                            config->bandwidth_khz >= 16000.0f;
@@ -167,7 +172,7 @@ bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
     set_mode(radio, RFM96W_MODE_SLEEP);
     configure_radio(radio, config);
     const uint8_t expected_modem_1 = 0x90 | ((config->coding_rate - 4) << 1);
-    const uint8_t expected_modem_2 = config->spreading_factor << 4;
+    const uint8_t expected_modem_2 = (config->spreading_factor << 4) | RFM96W_MODEM_PAYLOAD_CRC_ON;
     const uint8_t expected_modem_3 =
         (1U << config->spreading_factor) * 1000.0f / config->bandwidth_khz >= 16000.0f ?
         0x0C : 0x04;
@@ -268,6 +273,17 @@ bool lora_rfm96w_packet_available(lora_rfm96w_t *radio)
 bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length)
 {
     if (radio == NULL || radio->spi_handle == NULL || buffer == NULL || length == NULL) {
+        return false;
+    }
+    const uint8_t irq_flags = read_register(radio, RFM96W_REG_IRQ_FLAGS);
+    if (!(irq_flags & RFM96W_IRQ_RX_DONE)) {
+        return false;
+    }
+    if ((irq_flags & RFM96W_IRQ_PAYLOAD_CRC_ERROR) ||
+        !(read_register(radio, RFM96W_REG_HOP_CHANNEL) & RFM96W_RX_PAYLOAD_CRC_ON)) {
+        ESP_LOGW(TAG, "Discarded packet with missing or invalid payload CRC");
+        write_register(radio, RFM96W_REG_IRQ_FLAGS, irq_flags);
+        set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
         return false;
     }
     uint8_t received_length = read_register(radio, RFM96W_REG_RX_NB_BYTES);

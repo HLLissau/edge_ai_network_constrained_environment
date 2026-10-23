@@ -13,14 +13,14 @@ int main(void)
     assert(!lora_pa_boost_register(20, &value));
     assert(!lora_pa_boost_register(2, NULL));
 
-    // Semtech explicit-header, no-CRC formula: SF7/BW500, CR4/5, preamble8.
+    // Semtech explicit-header, payload-CRC formula: SF7/BW500, CR4/5, preamble8.
     assert(lora_airtime_us(7, 500000, 5, 8, 11) == 10304);
-    assert(lora_airtime_us(7, 500000, 5, 8, 255) == 98624);
+    assert(lora_airtime_us(7, 500000, 5, 8, 255) == 99904);
     // SF12/BW500 has 8.192 ms symbols, so low-data-rate optimization is off.
     assert(lora_airtime_us(12, 500000, 5, 8, 11) == 247808);
     assert(lora_airtime_us(12, 500000, 5, 8, 255) == 1927168);
     // SF12/BW125 requires low-data-rate optimization.
-    assert(lora_airtime_us(12, 125000, 5, 8, 11) == 991232);
+    assert(lora_airtime_us(12, 125000, 5, 8, 11) == 1155072);
     assert(lora_airtime_us(12, 125000, 5, 8, 255) == 9019392);
     assert(lora_airtime_us(13, 500000, 5, 8, 11) == -1);
     assert(lora_airtime_us(6, 500000, 5, 8, 11) == -1);
