@@ -77,6 +77,9 @@ bool message_encode_experiment_status(uint8_t *packet, size_t packet_size, uint1
                                       message_experiment_status_t status, size_t *encoded_length);
 bool message_decode(const uint8_t *packet, size_t packet_length, message_packet_t *message);
 bool message_decode_image_metadata(const message_packet_t *message, message_image_metadata_t *metadata);
+bool message_format_image_measurements(char *json, size_t capacity, uint16_t message_id,
+                                        uint32_t receive_duration_ms,
+                                        const message_image_metadata_t *metadata, size_t *json_length);
 bool message_encode_uart_image_header(uint8_t header[MESSAGE_UART_IMAGE_HEADER_SIZE], uint16_t message_id,
                                       size_t image_size, message_image_format_t image_format,
                                       uint8_t jpeg_quality, size_t metadata_size);

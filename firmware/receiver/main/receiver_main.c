@@ -289,53 +289,22 @@ static bool receive_image_metadata(const message_packet_t *message)
     const uint32_t receive_duration_ms =
         (uint32_t)((g_image_transfer.last_fragment_received_us -
                     g_image_transfer.first_fragment_received_us) / 1000);
-    const double compression_ratio = (double)MESSAGE_RAW_IMAGE_SIZE / metadata.image_size;
-    char json[ MESSAGE_MAX_METADATA_SIZE ];
-    int json_length;
-    if (metadata.image_format == MESSAGE_IMAGE_FORMAT_RAW) {
-        json_length = snprintf(json, sizeof(json),
-                               "{\"image_number\":%u,\"image_size_bytes\":%lu,"
-                               "\"transfer_duration_ms\":%lu,\"image_type\":\"RAW\","
-                               "\"jpeg_quality\":null,\"compression_ratio\":%.6f,"
-                               "\"raw_size_bytes\":%u,\"sender_elapsed_ms\":%lu}",
-                               message->message_id, (unsigned long)metadata.image_size,
-                               (unsigned long)receive_duration_ms, compression_ratio,
-                               MESSAGE_RAW_IMAGE_SIZE, (unsigned long)metadata.sender_elapsed_ms);
-    } else {
-        json_length = snprintf(json, sizeof(json),
-                               "{\"image_number\":%u,\"image_size_bytes\":%lu,"
-                               "\"transfer_duration_ms\":%lu,\"image_type\":\"JPEG\","
-                               "\"jpeg_quality\":%u,\"compression_ratio\":%.6f,"
-                               "\"raw_size_bytes\":%u,\"sender_elapsed_ms\":%lu}",
-                               message->message_id, (unsigned long)metadata.image_size,
-                               (unsigned long)receive_duration_ms, metadata.jpeg_quality,
-                               compression_ratio, MESSAGE_RAW_IMAGE_SIZE,
-                               (unsigned long)metadata.sender_elapsed_ms);
-    }
-
-    if (metadata.has_retry_metrics && json_length > 0 && json_length < sizeof(json)) {
-        const int retry_length = snprintf(json + json_length - 1, sizeof(json) - json_length + 1,
-                                         ",\"data_retries\":%u,\"data_ack_timeouts\":%u,"
-                                         "\"ack_timeout_ms\":%lu,\"expected_retry_delay_ms\":%llu}",
-                                         metadata.data_retries, metadata.data_ack_timeouts,
-                                         (unsigned long)metadata.ack_timeout_ms,
-                                         (unsigned long long)metadata.data_ack_timeouts *
-                                             metadata.ack_timeout_ms);
-        if (retry_length < 0) {
-            ESP_LOGE(TAG, "Failed to format retry measurements for image %u", message->message_id);
-            return false;
-        }
-        json_length += retry_length - 1;
+    char json[MESSAGE_MAX_METADATA_SIZE];
+    size_t json_length = 0;
+    if (!message_format_image_measurements(json, sizeof(json), message->message_id,
+                                           receive_duration_ms, &metadata, &json_length)) {
+        ESP_LOGE(TAG, "Failed to format image measurements for image %u", message->message_id);
+        statistics_message_failed();
+        return false;
     }
 
     uint8_t uart_header[MESSAGE_UART_IMAGE_HEADER_SIZE];
-    bool forwarded = json_length > 0 && json_length < sizeof(json) &&
-                     message_encode_uart_image_header(uart_header, g_image_transfer.message_id,
+    bool forwarded = message_encode_uart_image_header(uart_header, g_image_transfer.message_id,
                                                       g_image_transfer.length, metadata.image_format,
-                                                      metadata.jpeg_quality, (size_t)json_length) &&
+                                                      metadata.jpeg_quality, json_length) &&
                      usb_cdc_send_bytes(uart_header, sizeof(uart_header)) &&
                      usb_cdc_send_bytes(g_image_transfer.data, g_image_transfer.length) &&
-                     usb_cdc_send_bytes((const uint8_t *)json, (size_t)json_length);
+                     usb_cdc_send_bytes((const uint8_t *)json, json_length);
     if (forwarded) {
         usb_cdc_flush();
         statistics_message_forwarded();

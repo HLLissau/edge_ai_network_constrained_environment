@@ -97,6 +97,12 @@ The updated receiver also accepts the legacy 10-byte payload.
 The UART JSON maximum is 512 bytes; both firmware endpoints and the laptop must
 be updated together before collecting new retry-aware experiments.
 
+The shared firmware helper `message_format_image_measurements` formats RAW and
+JPEG measurements consistently and enforces the JSON buffer limit. Its native
+protocol tests cover exact JSON output, legacy omission of unknown retry fields,
+truncation, and maximum-width counters. Keep the laptop's 512-byte limit aligned
+with `MESSAGE_MAX_METADATA_SIZE` in the shared message header.
+
 The edge sends one RAW image and JPEG images at quality `100` (no additional compression), `90, 80, 70, 60, 50, 40, 30, 20, 10, 8, 6, 4, 2` for each captured frame. Each transmission has a unique image number.
 
 ## Validation and Throughput
@@ -112,7 +118,7 @@ The edge boots into idle and does not capture automatically. Each START captures
 Run from the laptop directory:
 
 ```powershell
-.\start-windows.ps1 -SerialPort COM6 -StartExperiment -LogFile experiment.log
+.\start-windows.ps1 -SerialPort COM8 -StartExperiment -LogFile experiment.log
 ```
 
 Use the receiver's **data** CDC COM port (interface 1), not its console port. If PostgreSQL is already running, add `-SkipDocker`. With a configured Python environment and `SERIAL_PORT`/`DB_*` variables, the equivalent command is `python -m src.receiver --start`.

@@ -2,6 +2,7 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 int main(void)
 {
@@ -84,6 +85,42 @@ int main(void)
     assert(!round_trip.has_retry_metrics && round_trip.ack_timeout_ms == 0);
     decoded.payload_length = MESSAGE_IMAGE_METADATA_LEGACY_SIZE + 1;
     assert(!message_decode_image_metadata(&decoded, &round_trip));
+
+    char json[MESSAGE_MAX_METADATA_SIZE];
+    size_t json_length = 0;
+    metadata.has_retry_metrics = true;
+    metadata.data_retries = 1;
+    metadata.data_ack_timeouts = 1;
+    metadata.ack_timeout_ms = 5000;
+    assert(message_format_image_measurements(json, sizeof(json), 12, 2329, &metadata, &json_length));
+    assert(strcmp(json,
+        "{\"image_number\":12,\"image_size_bytes\":1745,\"transfer_duration_ms\":2329,"
+        "\"image_type\":\"JPEG\",\"jpeg_quality\":10,\"compression_ratio\":57.508309,"
+        "\"raw_size_bytes\":100352,\"sender_elapsed_ms\":2534,\"data_retries\":1,"
+        "\"data_ack_timeouts\":1,\"ack_timeout_ms\":5000,\"expected_retry_delay_ms\":5000}") == 0);
+    assert(json_length == strlen(json));
+    assert(!message_format_image_measurements(json, 8, 12, 2329, &metadata, &json_length));
+    assert(!message_format_image_measurements(NULL, sizeof(json), 12, 2329, &metadata, &json_length));
+    assert(!message_format_image_measurements(json, sizeof(json), 12, 2329, NULL, &json_length));
+    assert(!message_format_image_measurements(json, sizeof(json), 12, 2329, &metadata, NULL));
+
+    metadata.image_format = MESSAGE_IMAGE_FORMAT_RAW;
+    metadata.image_size = MESSAGE_RAW_IMAGE_SIZE;
+    metadata.jpeg_quality = 0;
+    metadata.has_retry_metrics = false;
+    assert(message_format_image_measurements(json, sizeof(json), 2, 83239, &metadata, &json_length));
+    assert(strstr(json, "\"image_type\":\"RAW\",\"jpeg_quality\":null,\"compression_ratio\":1.000000"));
+    assert(strstr(json, "\"data_retries\"") == NULL);
+
+    metadata.has_retry_metrics = true;
+    metadata.data_retries = UINT16_MAX;
+    metadata.data_ack_timeouts = UINT16_MAX;
+    metadata.ack_timeout_ms = UINT32_MAX;
+    metadata.sender_elapsed_ms = UINT32_MAX;
+    assert(message_format_image_measurements(json, sizeof(json), UINT16_MAX, UINT32_MAX,
+                                             &metadata, &json_length));
+    assert(strstr(json, "\"expected_retry_delay_ms\":281470681677825"));
+    assert(json_length < MESSAGE_MAX_METADATA_SIZE);
     puts("Experiment protocol tests passed");
     return 0;
 }

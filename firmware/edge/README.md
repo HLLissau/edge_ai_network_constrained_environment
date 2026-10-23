@@ -161,7 +161,34 @@ Denmark's [radio-interface order BEK 501 of 29 May 2026](https://www.retsinforma
 
 At 433.92 MHz, the nominal 500 kHz occupied band is 433.67-434.17 MHz. Emissions outside this nominal band still require hardware verification. Normal PA_BOOST is explicitly programmed as `Pout = 2 + OutputPower`, using its lowest setting of 2 dBm. The former configured 20 dBm was not a verified radiated-power measurement, and the old register calculation did not correctly implement that setting.
 
-ERP is approximately `conducted dBm + antenna gain dBi - cable loss dB - 2.15`. At nominal 2 dBm, net antenna gain must be no more than 10.15 dBi to meet 10 dBm ERP; power tolerance needs additional margin. Antenna gain/loss and actual output have **not** been verified. Do not start further over-air experiments until this is established, or use an appropriately shielded/conducted test setup.
+ERP is approximately `conducted dBm + antenna gain dBi - cable loss dB - 2.15`. At nominal 2 dBm, net antenna gain must be no more than 10.15 dBi to meet 10 dBm ERP; power tolerance needs additional margin.
+
+The proposed antenna is FTT-433-11: specified 429-436 MHz, 2.5 dBi gain,
+50 ohms, SMA, vertical polarisation. If fitted to both endpoints, nominal
+2 dBm output with zero assumed cable loss gives approximately 2.35 dBm ERP
+(1.72 mW), 7.65 dB below the selected ceiling. The antenna identification is
+provisional and actual output/emissions have not been measured. Confirm both
+antennas and allow for output/gain tolerances before an over-air run, or use an
+appropriately shielded/conducted setup. The receiver also transmits ACKs.
+
+### SF7 Baseline Setup
+
+Both configuration headers currently select **SF7**, with the settings in the
+table above. Build and flash **both** endpoints before collecting retry-aware
+measurements; changing source configuration does not update a connected board.
+Neither board starts an experiment automatically after flashing. With the
+receiver's application data interface on COM8, start from the laptop directory:
+
+```powershell
+.\start-windows.ps1 -SerialPort COM8 -SkipDocker -StartExperiment -LogFile sf7-experiment.log
+```
+
+Use `-SkipDocker` only when PostgreSQL is already running; verify the current
+data COM port rather than assuming it remains COM8. Successful completion
+requires all 15 variants stored and a COMPLETE status. Inspect the dedicated
+retry columns and unadjusted sender/receiver timings before comparing results.
+For a later SF12 comparison, change the spreading factor on both endpoints,
+rebuild and reflash; leave the remaining radio settings unchanged.
 
 The shared driver accounts for every transmission, including START, statuses, ACKs, results, data, metadata and retries, independently on each device. After each TX it keeps the radio receiving and waits at least `charged airtime * 91/9` before the next TX. Charged airtime is the larger of calculated packet airtime and measured TX elapsed time; timeouts are charged too. This conservative 9% schedule leaves margin below 10% over a one-hour window. The scheduler is RAM-only: do not bypass cooldown by rebooting or reinitializing; after an interrupted run allow one hour without transmission before another test.
 

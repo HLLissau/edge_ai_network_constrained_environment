@@ -1,6 +1,7 @@
 #include "message_protocol.h"
 
 #include <string.h>
+#include <stdio.h>
 
 #define MESSAGE_MAGIC_0 0x4C
 #define MESSAGE_MAGIC_1 0x52
@@ -197,6 +198,55 @@ bool message_decode_image_metadata(const message_packet_t *message, message_imag
            ((metadata->image_format == MESSAGE_IMAGE_FORMAT_RAW && metadata->jpeg_quality == 0) ||
             (metadata->image_format == MESSAGE_IMAGE_FORMAT_JPEG &&
              metadata->jpeg_quality >= 2 && metadata->jpeg_quality <= 100));
+}
+
+bool message_format_image_measurements(char *json, size_t capacity, uint16_t message_id,
+                                        uint32_t receive_duration_ms,
+                                        const message_image_metadata_t *metadata, size_t *json_length)
+{
+    if (json == NULL || capacity == 0 || metadata == NULL || json_length == NULL ||
+        metadata->image_size == 0 || metadata->image_size > MESSAGE_MAX_IMAGE_SIZE ||
+        (metadata->image_format != MESSAGE_IMAGE_FORMAT_RAW &&
+         metadata->image_format != MESSAGE_IMAGE_FORMAT_JPEG) ||
+        (metadata->has_retry_metrics &&
+         (metadata->ack_timeout_ms == 0 || metadata->data_ack_timeouts > metadata->data_retries))) {
+        return false;
+    }
+
+    const bool is_raw = metadata->image_format == MESSAGE_IMAGE_FORMAT_RAW;
+    char quality[4] = "0";
+    if (!is_raw) {
+        snprintf(quality, sizeof(quality), "%u", metadata->jpeg_quality);
+    }
+    char retry_fields[192] = "";
+    if (metadata->has_retry_metrics) {
+        const int length = snprintf(retry_fields, sizeof(retry_fields),
+                                    ",\"data_retries\":%u,\"data_ack_timeouts\":%u,"
+                                    "\"ack_timeout_ms\":%lu,\"expected_retry_delay_ms\":%llu",
+                                    metadata->data_retries, metadata->data_ack_timeouts,
+                                    (unsigned long)metadata->ack_timeout_ms,
+                                    (unsigned long long)metadata->data_ack_timeouts *
+                                        metadata->ack_timeout_ms);
+        if (length < 0 || (size_t)length >= sizeof(retry_fields)) {
+            return false;
+        }
+    }
+    const int length = snprintf(json, capacity,
+                                "{\"image_number\":%u,\"image_size_bytes\":%lu,"
+                                "\"transfer_duration_ms\":%lu,\"image_type\":\"%s\","
+                                "\"jpeg_quality\":%s,\"compression_ratio\":%.6f,"
+                                "\"raw_size_bytes\":%u,\"sender_elapsed_ms\":%lu%s}",
+                                message_id, (unsigned long)metadata->image_size,
+                                (unsigned long)receive_duration_ms, is_raw ? "RAW" : "JPEG",
+                                is_raw ? "null" : quality,
+                                (double)MESSAGE_RAW_IMAGE_SIZE / metadata->image_size,
+                                MESSAGE_RAW_IMAGE_SIZE, (unsigned long)metadata->sender_elapsed_ms,
+                                retry_fields);
+    if (length < 0 || (size_t)length >= capacity) {
+        return false;
+    }
+    *json_length = (size_t)length;
+    return true;
 }
 
 bool message_encode_uart_image_header(uint8_t header[MESSAGE_UART_IMAGE_HEADER_SIZE], uint16_t message_id,
