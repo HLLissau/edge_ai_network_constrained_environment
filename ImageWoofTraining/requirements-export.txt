@@ -1,7 +1,13 @@
-litert-torch
-torchao
-torch
-pillow
-numpy
-matplotlib
-seaborn
+# Pinned: unpinned rebuilds changed how global pooling and residual adds were
+# quantized and silently broke the int8 model. Re-validate int8 accuracy before
+# bumping any of these.
+litert-torch==0.10.0
+litert-converter==0.5.0
+ai-edge-litert==2.3.0
+torchao==0.18.0
+torch==2.14.1
+timm==1.0.30
+pillow==13.0.0
+numpy==2.4.6
+matplotlib==3.11.2
+seaborn==0.13.2

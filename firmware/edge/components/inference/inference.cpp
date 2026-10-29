@@ -8,7 +8,8 @@
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
 
-// The model's activation plan requires about 2.46 MB.
+// MobileNetV2-0.5 (int8) needs about 1.32 MB of arena (measured with the
+// tflite-micro host runtime); 3 MB leaves room for larger backbones.
 #define TENSOR_ARENA_SIZE (3 * 1024 * 1024)
 // Static variables
 static const tflite::Model *model = nullptr;
@@ -53,6 +54,9 @@ bool inference_init()
     micro_op_resolver.AddDepthwiseConv2D();
     micro_op_resolver.AddMaxPool2D();
     micro_op_resolver.AddMean();
+    micro_op_resolver.AddSum();
+    micro_op_resolver.AddTranspose();
+    micro_op_resolver.AddPad();
     micro_op_resolver.AddRelu();
     micro_op_resolver.AddShape();
     micro_op_resolver.AddExpandDims();

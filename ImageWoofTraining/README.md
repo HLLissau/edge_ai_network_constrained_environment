@@ -49,8 +49,34 @@ The `val/` split is reserved for the later edge evaluation set.
   teacher targets, holdout and export calibration see each frame after an
   RGB565 round trip with firmware bit-replication expansion, i.e. the colours
   the ESP32-S3 camera path delivers.
-- Model: small int8 CNN student distilled from ImageNet ResNet-50
+- Model: int8 student distilled from ImageNet ResNet-50. `IMAGEWOOF_ARCH=custom`
+  (default) trains the small CNN in `model_arch.py` from scratch; a timm model
+  name fine-tunes an ImageNet-pretrained MobileNet backbone instead (see
+  [Pretrained backbones](#pretrained-backbones))
 - Edge output: class name + confidence
+
+## Pretrained backbones
+
+Set `IMAGEWOOF_ARCH` to a timm model name to fine-tune an ImageNet-pretrained
+backbone, for example `mobilenetv2_050.lamb_in1k` or
+`mobilenetv4_conv_small.e2400_r224_in1k`. Use ReLU-only models without
+squeeze-excite or hard-swish; they quantize cleanly and need no extra
+firmware ops. `build_model` in `model_arch.py`:
+
+- replaces the head with a 10-class classifier;
+- folds the ImageNet mean/std into the stem conv, so the model still takes
+  `[0, 1]` RGB565 pixels like the firmware delivers;
+- replaces global average pooling with `GlobalAvgPool` (sum × 1/N).
+
+Suggested fine-tuning settings: `IMAGEWOOF_BATCH_SIZE=32`,
+`IMAGEWOOF_EPOCHS=40`, `IMAGEWOOF_INITIAL_LR=0.0005`.
+
+Caveat for the thesis: ImageWoof images come from ImageNet, so a pretrained
+backbone has seen most holdout images during pretraining. The ResNet-50 cloud
+model has the same exposure, but the from-scratch custom CNN does not.
+
+The firmware uses a custom partition table (`firmware/edge/partitions.csv`,
+6 MB app) because these models are 1–3 MB.
 
 ## Run
 
@@ -133,6 +159,7 @@ instead of passing long environment-variable lists on the command line.
 
 Key settings in `.env`:
 
+- `IMAGEWOOF_ARCH` (default `custom`; or a timm model name, see above)
 - `IMAGEWOOF_BATCH_SIZE` (default `4`)
 - `IMAGEWOOF_PARALLEL_CALLS` (default `2`; used as PyTorch `DataLoader` `num_workers`)
 - `IMAGEWOOF_EPOCHS` (default `120`; early stopping still ends earlier when validation stalls)
@@ -143,6 +170,8 @@ Key settings in `.env`:
 - `IMAGEWOOF_DISTILLATION_WEIGHT` (default `0.2`; set `0` to disable distillation)
 - `IMAGEWOOF_DISTILLATION_TEMPERATURE` (default `4.0`)
 - `IMAGEWOOF_TEACHER_BATCH_SIZE` (default `32`; ResNet-50 target-generation batch size)
+  Docker Compose defaults to `4` to reduce peak memory during teacher-target
+  generation; set this variable in `.env` to override it.
 - `IMAGEWOOF_RGB565` (default `true`; train on RGB565-quantised frames. The
   teacher-target cache records this setting and is regenerated when it changes
   or when an older cache lacks it)
@@ -154,7 +183,9 @@ first (for example `2`) and lower `IMAGEWOOF_PARALLEL_CALLS` to `1`.
 
 Docker resource knobs:
 
-- `cpus: 4.0` and `mem_limit: 8g` in [ImageWoofTraining/docker-compose.yml](ImageWoofTraining/docker-compose.yml) give the container more CPU/RAM.
+- `cpus: 16.0` and `mem_limit: 8g` in [docker-compose.yml](docker-compose.yml)
+  cap container resources. Keep the memory limit below Docker Desktop's total
+  allocation, leaving room for other containers.
 - If Docker Desktop is the host, you can also raise the global CPU/RAM limits in Docker Desktop settings; the Compose file is the per-container override.
 - To reduce memory, set lower values in the Compose file or lower `IMAGEWOOF_BATCH_SIZE`.
 
@@ -171,7 +202,14 @@ docker compose -f docker-compose.export.yml up --build
 
 This reads the checkpoint from `gen/`, performs int8 static PT2E quantization
 using the representative images saved during training, and writes the
-`.tflite` plus firmware files.
+`.tflite` plus firmware files. Residual adds are quantized by
+`ResidualAddQuantizer`; the stock annotator misses them under current
+`torch.export`.
+
+`requirements-export.txt` is pinned. An unpinned rebuild once changed how global
+pooling was lowered (int8 `MEAN` sharing the previous conv's scale), and every
+prediction collapsed to one class. After changing any pin, re-check int8 holdout
+accuracy against the float model.
 
 ## Output
 

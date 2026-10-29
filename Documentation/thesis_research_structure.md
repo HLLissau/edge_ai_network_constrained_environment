@@ -231,6 +231,28 @@ Cloud stays ≥ 95% down to q50 (6.7 kB) and ≥ 91.8% at q15 (3.4 kB). Crossove
 with the edge model lies between q7 and q6 (≈ 2.2–2.3 kB, ≈ 10 fragments). On
 the ILSVRC val subset it moves up to about q8–q7.
 
+#### Edge model candidates (2026-10-29, matched RGB565 frames, int8, all 3,929 holdout images)
+
+All students are distilled from ResNet-50 on RGB565 frames.
+ImageNet-pretrained backbones are fine-tuned with timm (`IMAGEWOOF_ARCH`).
+
+| Edge model | int8 holdout (95% CI) | Float | Worst class | Model size | MACs | TFLM arena |
+|---|---|---|---|---|---|---|
+| Custom CNN, from scratch | 73.43% | 73.48% | 50.0% | 70 KB | 129 M | 1.52 MB |
+| **MobileNetV2-0.5 (deployed)** | **88.80% (87.8–89.7)** | 90.30% | 78.1% | 1.0 MB | 96 M | 1.32 MB |
+| MobileNetV4-conv-small | 90.79% (89.8–91.7) | 91.22% | 71.9% | 2.9 MB | 185 M | 0.93 MB |
+
+- **Pretrained backbones and leakage:** they have seen most holdout images
+  during ImageNet pretraining, as has the ResNet-50 cloud model. The
+  from-scratch CNN has not, so it is the leakage-free edge baseline.
+- **Quantization fixes:** the int8 export required two fixes.
+  - Global pooling must be written as sum × 1/N; `MEAN` reused the conv's scale
+    and collapsed the model to a single class.
+  - Residual adds need explicit annotation; otherwise they run in float.
+- **Crossover:** with the 88.8% edge model, the preliminary cloud numbers put
+  the crossover between q15 (91.8%, ≈ 3.4 kB) and q10 (86.0%, ≈ 2.7 kB),
+  instead of q7–q6. Re-run experiment 3 to confirm.
+
 ### E2 – Image-transfer latency
 
 Results: [SF7](../laptop/results/sf7-crc-results.tex),

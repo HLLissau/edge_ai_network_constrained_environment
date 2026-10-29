@@ -20,6 +20,7 @@ def save_export_artifacts(
     output_dir: str | Path,
     firmware_dir: str | Path,
     rgb565: bool = False,
+    arch: str = "custom",
 ) -> None:
     """Save everything export_tflite.py needs to run the int8 quantization step (Linux/Docker only, see README)."""
     output_dir = ensure_dir(output_dir)
@@ -30,6 +31,7 @@ def save_export_artifacts(
     write_json(
         output_dir / "export_config.json",
         {
+            "arch": arch,
             "num_classes": num_classes,
             "class_names": class_names,
             "input_width": input_width,
