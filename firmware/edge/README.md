@@ -148,7 +148,7 @@ idf.py menuconfig
 |-----------|-------|
 | Frequency | 433.92 MHz |
 | Bandwidth | 500.0 kHz |
-| Spreading Factor | 7 |
+| Spreading Factor | 12 |
 | Coding Rate | 4/5 |
 | Sync Word | 0x12 |
 | TX Power | 2 dBm conducted, PA_BOOST |
@@ -173,7 +173,9 @@ appropriately shielded/conducted setup. The receiver also transmits ACKs.
 
 ### SF7 Baseline Setup
 
-Both configuration headers currently select **SF7**, with the settings in the
+Both configuration headers currently select **SF12** for the follow-up comparison.
+The completed SF7 baseline below used the same remaining radio settings.
+For either profile, use the settings in the
 table above. Build and flash **both** endpoints before collecting retry-aware
 measurements; changing source configuration does not update a connected board.
 Neither board starts an experiment automatically after flashing. With the
@@ -187,7 +189,7 @@ Use `-SkipDocker` only when PostgreSQL is already running; verify the current
 data COM port rather than assuming it remains COM8. Successful completion
 requires all 15 variants stored and a COMPLETE status. Inspect the dedicated
 retry columns and unadjusted sender/receiver timings before comparing results.
-For a later SF12 comparison, change the spreading factor on both endpoints,
+When switching between SF7 and SF12, change the spreading factor on both endpoints,
 rebuild and reflash; leave the remaining radio settings unchanged.
 
 ### Packet Integrity and Retry Recovery

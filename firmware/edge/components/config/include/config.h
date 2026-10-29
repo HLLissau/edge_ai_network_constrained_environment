@@ -38,7 +38,7 @@ typedef enum {
 
 #define LORA_FREQUENCY 433.92
 #define LORA_BANDWIDTH 500.0
-#define LORA_SPREADING_FACTOR 7
+#define LORA_SPREADING_FACTOR 12
 #define LORA_CODING_RATE 5    // Must match receiver (was 8)
 #define LORA_SYNC_WORD 0x12
 #define LORA_TX_POWER 2
