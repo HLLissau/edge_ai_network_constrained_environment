@@ -97,6 +97,8 @@ bool inference_init()
     ESP_LOGI("INFER", "  scale      : %f", input->params.scale);
     ESP_LOGI("INFER", "  zero_point : %d", input->params.zero_point);
     ESP_LOGI("INFER", "  bytes      : %d", input->bytes);
+    ESP_LOGI(TAG_INF, "Tensor arena used: %u of %u bytes",
+             (unsigned)interpreter->arena_used_bytes(), (unsigned)TENSOR_ARENA_SIZE);
     return true;
 }
 
@@ -181,12 +183,12 @@ bool inference_predict(float *prediction)
 
     for (int i = 0; i < out->dims->size; i++)
     {
-        ESP_LOGI("INFER", "  dim[%d] = %d", i, out->dims->data[i]);
+        ESP_LOGD("INFER", "  dim[%d] = %d", i, out->dims->data[i]);
         num_elements *= out->dims->data[i];
     }
 
-    ESP_LOGI("INFER", "Computed num_elements = %d", num_elements);
-    ESP_LOGI("INFER", "NUM_CLASSES (code)    = %d", NUM_CLASSES);
+    ESP_LOGD("INFER", "Computed num_elements = %d", num_elements);
+    ESP_LOGD("INFER", "NUM_CLASSES (code)    = %d", NUM_CLASSES);
 
     // -------------------------
     // 4. Safety clamp
@@ -200,17 +202,17 @@ bool inference_predict(float *prediction)
     // -------------------------
     // 5. Raw output dump (INT8)
     // -------------------------
-    ESP_LOGI("INFER", "Raw INT8 output:");
+    ESP_LOGD("INFER", "Raw INT8 output:");
     for (int i = 0; i < num_elements; i++)
     {
         int8_t raw = out->data.int8[i];
-        ESP_LOGI("INFER", "  out[%d] = %d", i, raw);
+        ESP_LOGD("INFER", "  out[%d] = %d", i, raw);
     }
 
     // -------------------------
     // 6. Dequantize + store prediction
     // -------------------------
-    ESP_LOGI("INFER", "Dequantized output:");
+    ESP_LOGD("INFER", "Dequantized output:");
 
     for (int i = 0; i < num_elements; i++)
     {
@@ -219,7 +221,7 @@ bool inference_predict(float *prediction)
 
         prediction[i] = val;
 
-        ESP_LOGI("INFER", "  pred[%d] = %.6f", i, val);
+        ESP_LOGD("INFER", "  pred[%d] = %.6f", i, val);
     }
 
     // -------------------------
@@ -230,7 +232,7 @@ bool inference_predict(float *prediction)
         prediction[i] = 0.0f;
     }
 
-    ESP_LOGI("INFER", "================ INFERENCE END ================");
+    ESP_LOGD("INFER", "================ INFERENCE END ================");
 
     return true;
 }
