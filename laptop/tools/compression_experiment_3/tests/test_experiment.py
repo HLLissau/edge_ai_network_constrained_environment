@@ -1,0 +1,159 @@
+import io
+import json
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+import matplotlib
+matplotlib.use("Agg")
+import numpy as np
+import pandas as pd
+import pytest
+from PIL import Image
+
+EXPERIMENT = Path(__file__).resolve().parents[1]
+ROOT = EXPERIMENT.parents[2]
+sys.path.insert(0, str(EXPERIMENT))
+sys.path.insert(0, str(ROOT / "laptop"))
+import jpge_codec  # noqa: E402
+import run_experiment  # noqa: E402
+from frames import model_frame, pack_rgb565_be, rgb565_round_trip, unpack_rgb565_be  # noqa: E402
+
+
+def random_rgb(height, width, seed=0):
+    return np.random.default_rng(seed).integers(0, 256, (height, width, 3), dtype=np.uint8)
+
+
+def test_rgb565_pack_is_big_endian_and_unpack_replicates_bits():
+    payload = pack_rgb565_be(np.array([[[255, 0, 0], [0, 255, 0], [0, 0, 255]]], dtype=np.uint8))
+    assert payload == bytes([0xF8, 0x00, 0x07, 0xE0, 0x00, 0x1F])
+    np.testing.assert_array_equal(
+        unpack_rgb565_be(payload, 1, 3), [[[255, 0, 0], [0, 255, 0], [0, 0, 255]]]
+    )
+    with pytest.raises(ValueError, match="RGB565 pixels"):
+        unpack_rgb565_be(payload, 2, 3)
+
+
+def test_frames_match_previous_edge_preprocessing():
+    sys.path.insert(0, str(ROOT / "laptop/tools/compression_experiment_2"))
+    from batch_classify import prepare_image
+
+    for size in [(320, 240), (240, 320), (500, 320)]:
+        image = Image.fromarray(random_rgb(size[1], size[0]))
+        frame = np.asarray(model_frame(image, 224, 224), dtype=np.float32) / 255.0
+        np.testing.assert_array_equal(frame, prepare_image(image, 224, 224))
+        quantised = np.asarray(rgb565_round_trip(model_frame(image, 224, 224)), dtype=np.float32) / 255.0
+        np.testing.assert_array_equal(quantised, prepare_image(image, 224, 224, rgb565=True))
+
+
+def test_training_utils_write_firmware_byte_order(tmp_path):
+    from utils import save_rgb565_binary
+
+    rgb = random_rgb(4, 5)
+    save_rgb565_binary(tmp_path / "frame.bin", rgb)
+    assert (tmp_path / "frame.bin").read_bytes() == pack_rgb565_be(rgb)
+
+
+def test_training_dataset_applies_rgb565(tmp_path):
+    from dataset import ImageWoofDataset
+
+    path = tmp_path / "sample.png"
+    Image.fromarray(random_rgb(240, 320)).save(path)
+    tensor, _ = ImageWoofDataset([str(path)], [0], 224, 224, training=False, rgb565=True)[0]
+    expected = np.asarray(rgb565_round_trip(model_frame(Image.open(path), 224, 224)), dtype=np.float32) / 255.0
+    np.testing.assert_allclose(tensor.numpy().transpose(1, 2, 0), expected, atol=1e-7)
+    tensor, _ = ImageWoofDataset([str(path)], [0], 224, 224, training=True, rgb565=True)[0]
+    levels = np.unique(np.rint(tensor.numpy()[0] * 255).astype(int))
+    assert set(levels) <= {(v << 3) | (v >> 2) for v in range(32)}
+
+
+def test_teacher_cache_requires_matching_rgb565(tmp_path):
+    from distillation import load_teacher_targets
+
+    cache = tmp_path / "targets.npz"
+    targets = np.full((1, 2), 0.5, dtype=np.float32)
+    common = dict(image_paths=np.asarray(["a.jpg"]), class_indices=np.asarray([1, 2], dtype=np.int32),
+                  height=np.asarray(224, dtype=np.int32), width=np.asarray(224, dtype=np.int32), targets=targets)
+    arguments = dict(image_paths=["a.jpg"], labels=[0], class_indices=[1, 2], height=224, width=224,
+                     cache_path=cache, rgb565=True)
+    np.savez_compressed(cache, rgb565=np.asarray(True), **common)
+    np.testing.assert_array_equal(load_teacher_targets(**arguments).numpy(), targets)
+    for stale in ({}, {"rgb565": np.asarray(False)}):
+        np.savez_compressed(cache, **stale, **common)
+        with patch.dict(sys.modules, {"tensorflow": None}), pytest.raises(ImportError):
+            load_teacher_targets(**arguments)
+
+
+def test_receiver_conversion_matches_laptop_receiver():
+    from src.processor import _rgb565_to_rgb_bytes
+
+    frame = np.random.default_rng(1).integers(0, 65536, 224 * 224).astype(">u2").tobytes()
+    expected = np.frombuffer(_rgb565_to_rgb_bytes(frame), dtype=np.uint8).reshape(224, 224, 3)
+    np.testing.assert_array_equal(run_experiment.receiver_rgb(frame), expected)
+
+
+def test_jpge_encoder_matches_device_settings():
+    frame = pack_rgb565_be(np.asarray(model_frame(Image.fromarray(random_rgb(240, 320)), 224, 224)))
+    high = jpge_codec.encode_rgb565_be(frame, 224, 224, 90)
+    low = jpge_codec.encode_rgb565_be(frame, 224, 224, 10)
+    assert high == jpge_codec.encode_rgb565_be(frame, 224, 224, 90)
+    assert len(low) < len(high)
+    with Image.open(io.BytesIO(high)) as image:
+        assert image.size == (224, 224) and image.mode == "RGB"
+        from PIL import JpegImagePlugin
+
+        assert JpegImagePlugin.get_sampling(image) == 2  # 4:2:0, jpge H2V2
+    assert run_experiment.decode_jpeg(high).shape == (224, 224, 3)
+    with pytest.raises(ValueError, match="RGB565 bytes"):
+        jpge_codec.encode_rgb565_be(frame[:-2], 224, 224, 90)
+    with pytest.raises(ValueError, match="2-100"):
+        jpge_codec.encode_rgb565_be(frame, 224, 224, 1)
+
+
+def test_statistics():
+    assert run_experiment.mcnemar_exact(0, 0) == 1.0
+    assert run_experiment.mcnemar_exact(10, 0) == pytest.approx(2 * 0.5**10)
+    low, high = run_experiment.wilson_interval(50, 100)
+    assert low < 0.5 < high
+
+
+def test_end_to_end(tmp_path):
+    dataset = tmp_path / "input"
+    for index, (_, synset, _) in enumerate(run_experiment.IMAGEWOOF_CLASSES):
+        folder = dataset / synset
+        folder.mkdir(parents=True)
+        Image.fromarray(random_rgb(240, 320, index)).save(folder / f"ILSVRC2012_val_{index}.JPEG")
+        Image.fromarray(random_rgb(320, 240, index + 50)).save(folder / f"{synset}_{index}.JPEG")
+    output = tmp_path / "output"
+    arguments = ["run_experiment", "--input", str(dataset), "--output", str(output), "--limit-per-class", "2",
+                 "--qualities", "90", "10", "--keep-jpeg", "--threads", "2"]
+    with patch.object(sys, "argv", arguments):
+        run_experiment.main()
+    metrics = pd.read_csv(output / "metrics.csv")
+    assert metrics["Variant"].tolist() == ["edge_raw", "cloud_raw", "cloud_q90", "cloud_q10"]
+    assert (metrics["Images"] == 20).all()
+    assert (metrics["IlsvrcValImages"] == 10).all()
+    assert metrics.loc[0, "MeanBytes"] == 224 * 224 * 2
+    assert metrics.loc[0, "MeanFragments"] == np.ceil(224 * 224 * 2 / 244)
+    assert metrics.loc[0, "OnlyThisCorrect"] == 0 and metrics.loc[0, "McNemarPValue"] == 1.0
+    assert metrics.loc[3, "MeanBytes"] < metrics.loc[2, "MeanBytes"]
+    records = json.loads((output / "results/cloud_q10.json").read_text())
+    assert len(records) == 20 and len(records[0]["scores"]) == 10
+    assert len(list((output / "jpeg").rglob("*.jpg"))) == 40
+    metadata = json.loads((output / "metadata.json").read_text())
+    assert metadata["frame"]["raw_bytes"] == 100352
+    assert metadata["edge"]["input_shape"][-2:] == [224, 224]
+    with Image.open(output / "accuracy_vs_bytes.png") as image:
+        assert image.width > 100
+
+
+def test_invalid_arguments():
+    with patch.object(sys, "argv", ["run_experiment", "--qualities", "1"]), pytest.raises(SystemExit):
+        run_experiment.main()
+
+
+def test_unknown_class(tmp_path):
+    (tmp_path / "unknown").mkdir()
+    Image.new("RGB", (5, 5)).save(tmp_path / "unknown/a.jpg")
+    with pytest.raises(ValueError, match="Unknown class"):
+        run_experiment.discover_samples(tmp_path)

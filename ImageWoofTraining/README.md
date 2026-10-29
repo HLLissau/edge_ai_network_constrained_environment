@@ -43,8 +43,12 @@ The `val/` split is reserved for the later edge evaluation set.
 
 ## Default experiment setup
 
-- Model input size: `224x224` (center crop, matching the ResNet-50 teacher)
-- Input format: RGB (from the ESP32-S3 camera's RGB565 capture path)
+- Model input size: `224x224` (aspect-preserving resize + center crop, the
+  frame shared with the ResNet-50 teacher and the cloud; see `frames.py`)
+- Input format: RGB565 colour precision (`IMAGEWOOF_RGB565=true`). Training,
+  teacher targets, holdout and export calibration see each frame after an
+  RGB565 round trip with firmware bit-replication expansion, i.e. the colours
+  the ESP32-S3 camera path delivers.
 - Model: small int8 CNN student distilled from ImageNet ResNet-50
 - Edge output: class name + confidence
 
@@ -139,6 +143,9 @@ Key settings in `.env`:
 - `IMAGEWOOF_DISTILLATION_WEIGHT` (default `0.2`; set `0` to disable distillation)
 - `IMAGEWOOF_DISTILLATION_TEMPERATURE` (default `4.0`)
 - `IMAGEWOOF_TEACHER_BATCH_SIZE` (default `32`; ResNet-50 target-generation batch size)
+- `IMAGEWOOF_RGB565` (default `true`; train on RGB565-quantised frames. The
+  teacher-target cache records this setting and is regenerated when it changes
+  or when an older cache lacks it)
 
 `IMAGEWOOF_PREFETCH_BUFFER` no longer applies (that was a `tf.data` setting) and is ignored if still present in `.env`.
 
@@ -173,8 +180,12 @@ After training:
 - `gen/model_checkpoint.pt`, `gen/export_config.json`
 - `gen/training_metadata.json`
 - `gen/reserved_edge/rgb565_model/` holdout images at model input size (default `224x224`)
-- `gen/reserved_edge/rgb565_upload/` full-frame holdout images at the camera upload size (`320x240`)
+- `gen/reserved_edge/rgb565_upload/` holdout images cover-resized and center-cropped
+  to the camera upload size (`320x240`)
 - `gen/reserved_edge/manifest.csv` with both file paths and dimensions (`upload_bytes` is `153600`)
+
+All RGB565 binaries are big-endian (high byte first), matching the camera,
+firmware and laptop receiver.
 
 After the export stage:
 

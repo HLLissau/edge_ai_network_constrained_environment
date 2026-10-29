@@ -1,0 +1,289 @@
+"""Edge vs cloud accuracy on identical device frames.
+
+Every holdout image is mapped once to the 224x224 big-endian RGB565 frame the
+edge device produces (shared definition in ImageWoofTraining/frames.py).
+- Edge: deployed int8 TFLite model on that frame (firmware bit-replication expansion).
+- Cloud: ImageNet ResNet-50 on the frame after the device path: RAW RGB565 as
+  decoded by the laptop receiver, or JPEG encoded by the firmware's jpge encoder.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import io
+import json
+import math
+import sys
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+for path in (ROOT / "ImageWoofTraining", ROOT / "laptop/tools/imagewoof_resnet50", ROOT / "laptop/tools/compression_experiment_2"):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+from frames import model_frame, pack_rgb565_be, unpack_rgb565_be  # noqa: E402
+from classify import IMAGEWOOF_CLASSES  # noqa: E402
+import jpge_codec  # noqa: E402
+
+FRAME_SIZE = 224
+FRAGMENT_PAYLOAD = 244  # image bytes per LoRa fragment in the image-transfer protocol
+QUALITIES = [100, 95, 90, 80, 70, 60, 50, 40, 30, 20, 15, 10, 9, 8, 7, 6, 5, 4, 3, 2]
+DEFAULT_INPUT = ROOT / "data/imagewoof2-320/val"
+DEFAULT_OUTPUT = HERE / "experiments/matched_frames"
+DEFAULT_MODEL = ROOT / "ImageWoofTraining/gen/imagewoof_model.tflite"
+DEFAULT_CONFIG = ROOT / "ImageWoofTraining/gen/export_config.json"
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
+SYNSET_TO_BREED = {synset: breed for _, synset, breed in IMAGEWOOF_CLASSES}
+BREEDS = [breed for _, _, breed in IMAGEWOOF_CLASSES]
+
+
+def discover_samples(directory: Path) -> list[tuple[Path, str]]:
+    samples = []
+    for path in sorted(directory.rglob("*")):
+        if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES:
+            label = SYNSET_TO_BREED.get(path.parent.name, path.parent.name)
+            if label not in BREEDS:
+                raise ValueError(f"Unknown class folder for {path}")
+            samples.append((path, label))
+    if not samples:
+        raise ValueError(f"No labelled images found in {directory}")
+    return samples
+
+
+def make_frame(path: Path) -> bytes:
+    with Image.open(path) as image:
+        return pack_rgb565_be(np.asarray(model_frame(image, FRAME_SIZE, FRAME_SIZE), dtype=np.uint8))
+
+
+def receiver_rgb(frame: bytes) -> np.ndarray:
+    """Vectorised laptop receiver conversion (laptop/src/processor.py: value * 255 // max)."""
+    pixels = np.frombuffer(frame, dtype=">u2").reshape(FRAME_SIZE, FRAME_SIZE).astype(np.uint32)
+    red = ((pixels >> 11) & 0x1F) * 255 // 31
+    green = ((pixels >> 5) & 0x3F) * 255 // 63
+    blue = (pixels & 0x1F) * 255 // 31
+    return np.stack([red, green, blue], axis=-1).astype(np.uint8)
+
+
+def decode_jpeg(data: bytes) -> np.ndarray:
+    with Image.open(io.BytesIO(data)) as image:
+        array = np.asarray(image.convert("RGB"), dtype=np.uint8)
+    if array.shape != (FRAME_SIZE, FRAME_SIZE, 3):
+        raise ValueError(f"Unexpected decoded JPEG shape {array.shape}")
+    return array
+
+
+class EdgeModel:
+    def __init__(self, model_path: Path, config_path: Path, threads: int):
+        from batch_classify import ImageWoofInterpreter
+
+        self.interpreter = ImageWoofInterpreter(model_path, config_path, threads)
+        if self.interpreter.class_names != BREEDS:
+            raise ValueError("Edge model class order differs from the ImageNet class mapping")
+        if (self.interpreter.width, self.interpreter.height) != (FRAME_SIZE, FRAME_SIZE):
+            raise ValueError("Edge model input must be the 224x224 device frame")
+
+    def predict(self, frame: bytes) -> tuple[str, list[float]]:
+        rgb = unpack_rgb565_be(frame, FRAME_SIZE, FRAME_SIZE)
+        ranked = self.interpreter.predict(Image.fromarray(rgb))
+        scores = {item["breed"]: item["score"] for item in ranked}
+        return ranked[0]["breed"], [scores[breed] for breed in BREEDS]
+
+
+class CloudModel:
+    def __init__(self, batch_size: int):
+        import tensorflow as tf
+
+        self.tf = tf
+        self.model = tf.keras.applications.ResNet50(weights="imagenet")
+        self.indices = [index for index, _, _ in IMAGEWOOF_CLASSES]
+        self.batch_size = batch_size
+
+    def predict(self, images) -> list[tuple[str, list[float]]]:
+        """Classify an iterable of 224x224 RGB uint8 arrays, consumed batch by batch."""
+        results, batch = [], []
+        for image in images:
+            batch.append(image)
+            if len(batch) == self.batch_size:
+                results.extend(self._predict_batch(batch))
+                batch = []
+        if batch:
+            results.extend(self._predict_batch(batch))
+        return results
+
+    def _predict_batch(self, images: list[np.ndarray]) -> list[tuple[str, list[float]]]:
+        batch = self.tf.keras.applications.resnet50.preprocess_input(np.stack(images).astype(np.float32))
+        selected = self.model.predict(batch, verbose=0)[:, self.indices]
+        totals = selected.sum(axis=1, keepdims=True)
+        if np.any(totals <= 0.0):
+            raise RuntimeError("ResNet-50 returned zero probability for all ImageWoof classes")
+        return [(BREEDS[int(np.argmax(row))], [float(value) for value in row]) for row in selected / totals]
+
+
+def wilson_interval(correct: int, total: int, z: float = 1.959964) -> tuple[float, float]:
+    if total == 0:
+        return math.nan, math.nan
+    p = correct / total
+    centre = (p + z * z / (2 * total)) / (1 + z * z / total)
+    margin = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total)) / (1 + z * z / total)
+    return centre - margin, centre + margin
+
+
+def mcnemar_exact(only_a: int, only_b: int) -> float:
+    from scipy.stats import binomtest
+
+    total = only_a + only_b
+    return 1.0 if total == 0 else float(binomtest(min(only_a, only_b), total, 0.5).pvalue)
+
+
+def summarize(name: str, model: str, quality, records: list[dict], edge_records: list[dict]) -> dict:
+    total = len(records)
+    correct_flags = [record["prediction"] == record["true_label"] for record in records]
+    counts = Counter(record["true_label"] for record in records)
+    hits = Counter(record["true_label"] for record, ok in zip(records, correct_flags) if ok)
+    per_class = [hits[label] / count for label, count in counts.items()]
+    sizes = np.array([record["size_bytes"] for record in records], dtype=np.float64)
+    subset = [ok for record, ok in zip(records, correct_flags) if "ILSVRC2012_val" in Path(record["image"]).name]
+    edge_flags = [record["prediction"] == record["true_label"] for record in edge_records]
+    only_this = sum(a and not b for a, b in zip(correct_flags, edge_flags))
+    only_edge = sum(b and not a for a, b in zip(correct_flags, edge_flags))
+    low, high = wilson_interval(sum(correct_flags), total)
+    return {
+        "Variant": name, "Model": model, "Quality": "" if quality is None else quality,
+        "Images": total, "Accuracy": sum(correct_flags) / total,
+        "AccuracyCI95Low": low, "AccuracyCI95High": high,
+        "MeanClassAccuracy": sum(per_class) / len(per_class),
+        "WorstClassAccuracy": min(per_class), "BestClassAccuracy": max(per_class),
+        "MeanBytes": float(sizes.mean()), "MedianBytes": float(np.median(sizes)),
+        "MinBytes": int(sizes.min()), "MaxBytes": int(sizes.max()),
+        "MeanFragments": float(np.mean(np.ceil(sizes / FRAGMENT_PAYLOAD))),
+        "IlsvrcValImages": len(subset),
+        "IlsvrcValAccuracy": (sum(subset) / len(subset)) if subset else math.nan,
+        "OnlyThisCorrect": only_this, "OnlyEdgeCorrect": only_edge,
+        "McNemarPValue": mcnemar_exact(only_this, only_edge),
+    }
+
+
+def records_for(samples, predictions, sizes) -> list[dict]:
+    return [
+        {
+            "image": str(path), "true_label": label, "prediction": prediction,
+            "scores": dict(zip(BREEDS, scores)), "size_bytes": size,
+        }
+        for (path, label), (prediction, scores), size in zip(samples, predictions, sizes)
+    ]
+
+
+def positive_integer(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("Must be at least 1")
+    return number
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--qualities", type=int, nargs="+", default=QUALITIES)
+    parser.add_argument("--limit-per-class", type=positive_integer)
+    parser.add_argument("--threads", type=positive_integer, default=4)
+    parser.add_argument("--batch-size", type=positive_integer, default=64)
+    parser.add_argument("--keep-jpeg", action="store_true", help="Write every encoded JPEG under output/jpeg")
+    args = parser.parse_args()
+    if any(quality < 2 or quality > 100 for quality in args.qualities):
+        parser.error("JPEG qualities must be between 2 and 100 (firmware limit)")
+    qualities = sorted(set(args.qualities), reverse=True)
+
+    samples = discover_samples(args.input.resolve())
+    if args.limit_per_class is not None:
+        selected, counts = [], Counter()
+        for path, label in samples:
+            if counts[label] < args.limit_per_class:
+                selected.append((path, label))
+                counts[label] += 1
+        samples = selected
+
+    edge = EdgeModel(args.model, args.config, args.threads)
+    cloud = CloudModel(args.batch_size)
+    results_dir = args.output / "results"
+    results_dir.mkdir(parents=True, exist_ok=True)
+
+    print(f"Building {len(samples)} device frames ({FRAME_SIZE}x{FRAME_SIZE} RGB565)", flush=True)
+    frames = [make_frame(path) for path, _ in samples]
+    raw_sizes = [len(frame) for frame in frames]
+
+    metrics = []
+    print("Edge model on RAW frames...", flush=True)
+    edge_records = records_for(samples, [edge.predict(frame) for frame in frames], raw_sizes)
+    variants = [("edge_raw", "edge", None, edge_records)]
+
+    print("Cloud model on RAW frames...", flush=True)
+    cloud_raw = records_for(samples, cloud.predict(receiver_rgb(frame) for frame in frames), raw_sizes)
+    variants.append(("cloud_raw", "cloud", None, cloud_raw))
+
+    for quality in qualities:
+        print(f"Cloud model on jpge quality {quality}...", flush=True)
+        encoded = [jpge_codec.encode_rgb565_be(frame, FRAME_SIZE, FRAME_SIZE, quality) for frame in frames]
+        if args.keep_jpeg:
+            for (path, _), data in zip(samples, encoded):
+                destination = args.output / "jpeg" / f"quality_{quality}" / path.parent.name / (path.stem + ".jpg")
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(data)
+        predictions = cloud.predict(decode_jpeg(data) for data in encoded)
+        variants.append((f"cloud_q{quality}", "cloud", quality, records_for(samples, predictions, [len(d) for d in encoded])))
+
+    for name, model, quality, records in variants:
+        (results_dir / f"{name}.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
+        metric = summarize(name, model, quality, records, edge_records)
+        metrics.append(metric)
+        print(f"  {name}: accuracy {metric['Accuracy']:.4f}, mean bytes {metric['MeanBytes']:.0f}", flush=True)
+
+    with (args.output / "metrics.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(metrics[0]))
+        writer.writeheader()
+        writer.writerows(metrics)
+
+    import tensorflow as tf
+
+    metadata = {
+        "dataset": str(args.input.resolve()), "images": len(samples), "qualities": qualities,
+        "frame": {
+            "definition": "aspect-preserving bilinear cover resize + centre crop (ImageWoofTraining/frames.py)",
+            "width": FRAME_SIZE, "height": FRAME_SIZE, "format": "RGB565 big-endian", "raw_bytes": FRAME_SIZE * FRAME_SIZE * 2,
+        },
+        "edge": {
+            "model": str(args.model.resolve()),
+            "model_sha256": hashlib.sha256(args.model.read_bytes()).hexdigest(),
+            "trained_with_rgb565": json.loads(args.config.read_text(encoding="utf-8")).get("rgb565"),
+            "input_expansion": "RGB565 bit replication (firmware image_preprocess.cpp)",
+            "input_shape": edge.interpreter.input["shape"].tolist(),
+        },
+        "cloud": {
+            "model": "Keras ResNet50 ImageNet weights, output restricted to the 10 ImageWoof classes",
+            "raw_expansion": "value * 255 // max (laptop/src/processor.py)",
+            "jpeg_encoder": "firmware jpge (esp32-camera to_jpg.cpp path), H2V2, RGB565 zero-fill expansion",
+            "jpeg_decoder": f"Pillow {Image.__version__}",
+            "jpge_source_digest": jpge_codec.source_digest(),
+            "tensorflow": tf.__version__,
+        },
+        "fragment_payload_bytes": FRAGMENT_PAYLOAD,
+    }
+    (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+
+    from plot_results import plot_results
+
+    plot_results(args.output)
+    print(f"Experiment complete: {args.output.resolve()}")
+
+
+if __name__ == "__main__":
+    main()

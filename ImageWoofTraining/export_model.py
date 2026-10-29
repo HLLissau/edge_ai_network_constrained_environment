@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from dataset import center_crop_image, resize_image_to_cover
+from frames import model_frame
 from utils import ensure_dir, save_rgb565_binary, write_json, write_label_header, write_manifest_csv
 
 
@@ -19,6 +19,7 @@ def save_export_artifacts(
     input_height: int,
     output_dir: str | Path,
     firmware_dir: str | Path,
+    rgb565: bool = False,
 ) -> None:
     """Save everything export_tflite.py needs to run the int8 quantization step (Linux/Docker only, see README)."""
     output_dir = ensure_dir(output_dir)
@@ -33,6 +34,7 @@ def save_export_artifacts(
             "class_names": class_names,
             "input_width": input_width,
             "input_height": input_height,
+            "rgb565": rgb565,
             "representative_paths": representative_sample,
             "firmware_dir": str(firmware_dir),
         },
@@ -57,18 +59,11 @@ def export_reserved_holdout(
     for index, (path, label) in enumerate(zip(image_paths, labels)):
         image_rgb = Image.open(path).convert("RGB")
 
-        model_image = np.asarray(
-            center_crop_image(
-                resize_image_to_cover(image_rgb, model_height, model_width),
-                model_height,
-                model_width,
-            ),
-            dtype=np.uint8,
-        )
+        model_image = np.asarray(model_frame(image_rgb, model_height, model_width), dtype=np.uint8)
         model_rgb565_path = rgb565_model_dir / f"sample_{index:05d}.bin"
         save_rgb565_binary(model_rgb565_path, model_image)
 
-        upload_image = np.asarray(image_rgb.resize((upload_width, upload_height), Image.BILINEAR), dtype=np.uint8)
+        upload_image = np.asarray(model_frame(image_rgb, upload_height, upload_width), dtype=np.uint8)
         upload_rgb565_path = rgb565_upload_dir / f"sample_{index:05d}.bin"
         save_rgb565_binary(upload_rgb565_path, upload_image)
 

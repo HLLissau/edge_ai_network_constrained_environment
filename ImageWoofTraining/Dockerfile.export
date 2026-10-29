@@ -15,5 +15,6 @@ RUN pip install --no-cache-dir -r requirements-export.txt
 COPY export_tflite.py .
 COPY model_arch.py .
 COPY utils.py .
+COPY frames.py .
 
 CMD ["python", "export_tflite.py"]

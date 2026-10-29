@@ -20,6 +20,7 @@ import litert_torch
 from litert_torch.quantize.pt2e_quantizer import PT2EQuantizer, get_symmetric_quantization_config
 from litert_torch.quantize.quant_config import QuantConfig
 
+from frames import model_frame, rgb565_round_trip
 from model_arch import ImageWoofCNN
 from utils import ensure_dir, write_label_header, write_model_c_file, write_model_h_file
 
@@ -33,14 +34,10 @@ def resolve_config_path(raw_path: str) -> Path:
     return normalized_path if normalized_path.is_absolute() else Path.cwd() / normalized_path
 
 
-def load_representative_image(path: str, width: int, height: int) -> np.ndarray:
-    image = Image.open(path).convert("RGB")
-    scale = max(width / image.width, height / image.height)
-    resized_size = (round(image.width * scale), round(image.height * scale))
-    image = image.resize(resized_size, Image.BILINEAR)
-    left = round((image.width - width) / 2)
-    top = round((image.height - height) / 2)
-    image = image.crop((left, top, left + width, top + height))
+def load_representative_image(path: str, width: int, height: int, rgb565: bool = False) -> np.ndarray:
+    image = model_frame(Image.open(path), height, width)
+    if rgb565:
+        image = rgb565_round_trip(image)
     array = np.asarray(image, dtype=np.float32) / 255.0
     return array.transpose(2, 0, 1)  # HWC -> CHW
 
@@ -63,9 +60,10 @@ def main() -> None:
     prepared_model = prepare_pt2e(exported_model, quantizer)
 
     representative_paths = config["representative_paths"]
+    rgb565 = bool(config.get("rgb565", False))
     with torch.no_grad():
         for path in representative_paths:
-            sample = load_representative_image(str(resolve_config_path(path)), input_width, input_height)
+            sample = load_representative_image(str(resolve_config_path(path)), input_width, input_height, rgb565)
             prepared_model(torch.from_numpy(sample).unsqueeze(0))
 
     quantized_model = convert_pt2e(prepared_model, fold_quantize=False)

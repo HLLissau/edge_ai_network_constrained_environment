@@ -37,6 +37,9 @@ CLASS_WEIGHT_MODE = os.environ.get("IMAGEWOOF_CLASS_WEIGHT", "off").strip().lowe
 DISTILLATION_WEIGHT = float(os.environ.get("IMAGEWOOF_DISTILLATION_WEIGHT", "0.2"))
 DISTILLATION_TEMPERATURE = float(os.environ.get("IMAGEWOOF_DISTILLATION_TEMPERATURE", "4.0"))
 TEACHER_TARGET_BATCH_SIZE = int(os.environ.get("IMAGEWOOF_TEACHER_BATCH_SIZE", "32"))
+RGB565_INPUT = os.environ.get("IMAGEWOOF_RGB565", "true").strip().lower() not in {
+    "0", "false", "no", "off"
+}
 EVALUATE_RESERVED = os.environ.get("IMAGEWOOF_EVALUATE_RESERVED", "true").strip().lower() not in {
     "0", "false", "no", "off"
 }
@@ -242,6 +245,7 @@ def main() -> None:
             width=INPUT_WIDTH,
             cache_path=TEACHER_TARGET_CACHE,
             batch_size=TEACHER_TARGET_BATCH_SIZE,
+            rgb565=RGB565_INPUT,
         )
 
     train_dataset = ImageWoofDataset(
@@ -252,10 +256,15 @@ def main() -> None:
         training=True,
         pad=AUGMENTATION_PAD,
         teacher_targets=teacher_targets,
+        rgb565=RGB565_INPUT,
     )
-    val_dataset = ImageWoofDataset(val_paths, val_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False)
+    val_dataset = ImageWoofDataset(
+        val_paths, val_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False, rgb565=RGB565_INPUT
+    )
     reserved_dataset = (
-        ImageWoofDataset(reserved_paths, reserved_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False)
+        ImageWoofDataset(
+            reserved_paths, reserved_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False, rgb565=RGB565_INPUT
+        )
         if EVALUATE_RESERVED
         else None
     )
@@ -355,6 +364,7 @@ def main() -> None:
         input_height=INPUT_HEIGHT,
         output_dir=GEN_DIR,
         firmware_dir=FIRMWARE_DIR,
+        rgb565=RGB565_INPUT,
     )
 
     if EVALUATE_RESERVED:
@@ -376,6 +386,8 @@ def main() -> None:
             "random_seed": RANDOM_SEED,
             "input_width": INPUT_WIDTH,
             "input_height": INPUT_HEIGHT,
+            "input_preprocessing": "cover resize, centre crop" + (", RGB565 round trip" if RGB565_INPUT else ""),
+            "rgb565_input": RGB565_INPUT,
             "batch_size": BATCH_SIZE,
             "validation_split": VALIDATION_SPLIT,
             "epochs": EPOCHS,
