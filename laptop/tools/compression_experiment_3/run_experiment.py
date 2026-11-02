@@ -15,8 +15,10 @@ import hashlib
 import io
 import json
 import math
+import re
 import sys
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -96,6 +98,14 @@ class EdgeModel:
         return ranked[0]["breed"], [scores[breed] for breed in BREEDS]
 
 
+@dataclass(frozen=True)
+class EdgeModelSpec:
+    name: str
+    slug: str
+    model_path: Path
+    config_path: Path
+
+
 class CloudModel:
     def __init__(self, batch_size: int):
         import tensorflow as tf
@@ -142,7 +152,13 @@ def mcnemar_exact(only_a: int, only_b: int) -> float:
     return 1.0 if total == 0 else float(binomtest(min(only_a, only_b), total, 0.5).pvalue)
 
 
-def summarize(name: str, model: str, quality, records: list[dict], edge_records: list[dict]) -> dict:
+def summarize(
+    name: str,
+    model: str,
+    quality,
+    records: list[dict],
+    edge_predictions: dict[str, list[str]],
+) -> dict:
     total = len(records)
     correct_flags = [record["prediction"] == record["true_label"] for record in records]
     counts = Counter(record["true_label"] for record in records)
@@ -150,11 +166,8 @@ def summarize(name: str, model: str, quality, records: list[dict], edge_records:
     per_class = [hits[label] / count for label, count in counts.items()]
     sizes = np.array([record["size_bytes"] for record in records], dtype=np.float64)
     subset = [ok for record, ok in zip(records, correct_flags) if "ILSVRC2012_val" in Path(record["image"]).name]
-    edge_flags = [record["prediction"] == record["true_label"] for record in edge_records]
-    only_this = sum(a and not b for a, b in zip(correct_flags, edge_flags))
-    only_edge = sum(b and not a for a, b in zip(correct_flags, edge_flags))
     low, high = wilson_interval(sum(correct_flags), total)
-    return {
+    metric = {
         "Variant": name, "Model": model, "Quality": "" if quality is None else quality,
         "Images": total, "Accuracy": sum(correct_flags) / total,
         "AccuracyCI95Low": low, "AccuracyCI95High": high,
@@ -165,9 +178,17 @@ def summarize(name: str, model: str, quality, records: list[dict], edge_records:
         "MeanFragments": float(np.mean(np.ceil(sizes / FRAGMENT_PAYLOAD))),
         "IlsvrcValImages": len(subset),
         "IlsvrcValAccuracy": (sum(subset) / len(subset)) if subset else math.nan,
-        "OnlyThisCorrect": only_this, "OnlyEdgeCorrect": only_edge,
-        "McNemarPValue": mcnemar_exact(only_this, only_edge),
     }
+    for edge_name, predictions in edge_predictions.items():
+        if len(predictions) != total:
+            raise ValueError(f"Edge predictions for {edge_name} do not match the cloud result count")
+        edge_flags = [prediction == record["true_label"] for record, prediction in zip(records, predictions)]
+        only_cloud = sum(cloud and not edge for cloud, edge in zip(correct_flags, edge_flags))
+        only_edge = sum(edge and not cloud for cloud, edge in zip(correct_flags, edge_flags))
+        metric[f"OnlyCloudCorrectVs_{edge_name}"] = only_cloud
+        metric[f"OnlyEdgeCorrectVs_{edge_name}"] = only_edge
+        metric[f"McNemarPValueVs_{edge_name}"] = mcnemar_exact(only_cloud, only_edge)
+    return metric
 
 
 def records_for(samples, predictions, sizes) -> list[dict]:
@@ -187,12 +208,38 @@ def positive_integer(value: str) -> int:
     return number
 
 
+def named_path(value: str) -> tuple[str, Path]:
+    name, separator, path = value.partition("=")
+    if not separator or not name or not path:
+        raise argparse.ArgumentTypeError("Values must use name=path")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+        raise argparse.ArgumentTypeError("Names may contain only letters, numbers, '.', '_' and '-'")
+    return name, Path(path)
+
+
+def edge_model_spec(value: str, fallback_config: Path = DEFAULT_CONFIG) -> EdgeModelSpec:
+    name, model_path = named_path(value)
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_").lower()
+    config = model_path.parent / "export_config.json"
+    if not config.is_file():
+        config = fallback_config
+    return EdgeModelSpec(name, slug, model_path, config)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--model", type=Path, help="Single edge model (legacy; use --edge-model for named models)")
+    parser.add_argument("--config", type=Path, help="Export config for --model")
+    parser.add_argument(
+        "--edge-model", action="append", default=[], metavar="NAME=PATH",
+        type=edge_model_spec, help="Evaluate a named edge model; repeat to compare multiple models",
+    )
+    parser.add_argument(
+        "--edge-config", action="append", default=[], metavar="NAME=PATH",
+        type=named_path, help="Override the export config for a named --edge-model",
+    )
     parser.add_argument("--qualities", type=int, nargs="+", default=QUALITIES)
     parser.add_argument("--limit-per-class", type=positive_integer)
     parser.add_argument("--threads", type=positive_integer, default=4)
@@ -201,6 +248,29 @@ def main() -> None:
     args = parser.parse_args()
     if any(quality < 2 or quality > 100 for quality in args.qualities):
         parser.error("JPEG qualities must be between 2 and 100 (firmware limit)")
+    if args.edge_model and (args.model is not None or args.config is not None):
+        parser.error("--edge-model cannot be combined with --model or --config")
+    if args.edge_model:
+        edge_models = args.edge_model
+        edge_configs = dict(args.edge_config)
+        if len(edge_configs) != len(args.edge_config):
+            parser.error("Each edge model can have at most one --edge-config")
+        names = {spec.name for spec in edge_models}
+        if set(edge_configs) - names:
+            parser.error("--edge-config names must match a --edge-model name")
+        edge_models = [
+            EdgeModelSpec(spec.name, spec.slug, spec.model_path, edge_configs.get(spec.name, spec.config_path))
+            for spec in edge_models
+        ]
+        slugs = [spec.slug for spec in edge_models]
+        if len(slugs) != len(set(slugs)):
+            parser.error("Edge model names must be unique after normalization")
+    else:
+        if args.edge_config:
+            parser.error("--edge-config requires --edge-model")
+        model_path = args.model or DEFAULT_MODEL
+        config_path = args.config or DEFAULT_CONFIG
+        edge_models = [EdgeModelSpec("edge", "edge", model_path, config_path)]
     qualities = sorted(set(args.qualities), reverse=True)
 
     samples = discover_samples(args.input.resolve())
@@ -212,7 +282,6 @@ def main() -> None:
                 counts[label] += 1
         samples = selected
 
-    edge = EdgeModel(args.model, args.config, args.threads)
     cloud = CloudModel(args.batch_size)
     results_dir = args.output / "results"
     results_dir.mkdir(parents=True, exist_ok=True)
@@ -222,13 +291,31 @@ def main() -> None:
     raw_sizes = [len(frame) for frame in frames]
 
     metrics = []
-    print("Edge model on RAW frames...", flush=True)
-    edge_records = records_for(samples, [edge.predict(frame) for frame in frames], raw_sizes)
-    variants = [("edge_raw", "edge", None, edge_records)]
+    edge_predictions = {}
+    edge_metadata = []
+    for spec in edge_models:
+        print(f"Edge model {spec.name} on RAW frames...", flush=True)
+        edge = EdgeModel(spec.model_path, spec.config_path, args.threads)
+        predictions = [edge.predict(frame) for frame in frames]
+        labels = [prediction for prediction, _ in predictions]
+        edge_predictions[spec.slug] = labels
+        variant = "edge_raw" if spec.slug == "edge" else f"edge_{spec.slug}_raw"
+        edge_records = records_for(samples, predictions, raw_sizes)
+        (results_dir / f"{variant}.json").write_text(json.dumps(edge_records, indent=1), encoding="utf-8")
+        metrics.append(summarize(variant, spec.name, None, edge_records, {}))
+        edge_metadata.append({
+            "name": spec.name,
+            "model": str(spec.model_path.resolve()),
+            "model_sha256": hashlib.sha256(spec.model_path.read_bytes()).hexdigest(),
+            "config": str(spec.config_path.resolve()),
+            "trained_with_rgb565": json.loads(spec.config_path.read_text(encoding="utf-8")).get("rgb565"),
+            "input_shape": edge.interpreter.input["shape"].tolist(),
+        })
+        del edge
 
     print("Cloud model on RAW frames...", flush=True)
     cloud_raw = records_for(samples, cloud.predict(receiver_rgb(frame) for frame in frames), raw_sizes)
-    variants.append(("cloud_raw", "cloud", None, cloud_raw))
+    variants = [("cloud_raw", "cloud", None, cloud_raw)]
 
     for quality in qualities:
         print(f"Cloud model on jpge quality {quality}...", flush=True)
@@ -243,12 +330,13 @@ def main() -> None:
 
     for name, model, quality, records in variants:
         (results_dir / f"{name}.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
-        metric = summarize(name, model, quality, records, edge_records)
+        metric = summarize(name, model, quality, records, edge_predictions)
         metrics.append(metric)
         print(f"  {name}: accuracy {metric['Accuracy']:.4f}, mean bytes {metric['MeanBytes']:.0f}", flush=True)
 
     with (args.output / "metrics.csv").open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(metrics[0]))
+        fieldnames = list(dict.fromkeys(key for metric in metrics for key in metric))
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(metrics)
 
@@ -260,13 +348,8 @@ def main() -> None:
             "definition": "aspect-preserving bilinear cover resize + centre crop (ImageWoofTraining/frames.py)",
             "width": FRAME_SIZE, "height": FRAME_SIZE, "format": "RGB565 big-endian", "raw_bytes": FRAME_SIZE * FRAME_SIZE * 2,
         },
-        "edge": {
-            "model": str(args.model.resolve()),
-            "model_sha256": hashlib.sha256(args.model.read_bytes()).hexdigest(),
-            "trained_with_rgb565": json.loads(args.config.read_text(encoding="utf-8")).get("rgb565"),
-            "input_expansion": "RGB565 bit replication (firmware image_preprocess.cpp)",
-            "input_shape": edge.interpreter.input["shape"].tolist(),
-        },
+        "edge_models": edge_metadata,
+        "edge_input_expansion": "RGB565 bit replication (firmware image_preprocess.cpp)",
         "cloud": {
             "model": "Keras ResNet50 ImageNet weights, output restricted to the 10 ImageWoof classes",
             "raw_expansion": "value * 255 // max (laptop/src/processor.py)",

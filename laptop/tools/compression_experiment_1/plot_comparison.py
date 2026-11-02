@@ -13,10 +13,11 @@ import matplotlib.pyplot as plt
 
 RESULT_DIR = Path("experiments/jpeg_degradation/results")
 OUTPUT_DIR = Path("experiments/jpeg_degradation")
-EXPERIMENT_2_METRICS = (
-    Path(__file__).resolve().parents[1]
-    / "compression_experiment_2/experiments/jpeg_degradation/metrics.csv"
-)
+EDGE_BASELINES = [
+    ("Custom CNN", 0.734),
+    ("MobileNetV2-0.5", 0.888),
+    ("MobileNetV4-small", 0.908),
+]
 
 
 def calculate_per_class_accuracy(results_path):
@@ -49,10 +50,6 @@ def calculate_per_class_accuracy(results_path):
 def main(show=False):
     # Read metrics CSV for overall accuracy
     df = pd.read_csv(OUTPUT_DIR / "metrics.csv")
-    experiment_2_metrics = pd.read_csv(EXPERIMENT_2_METRICS)
-    experiment_2_original = experiment_2_metrics.loc[
-        experiment_2_metrics["Quality"] == "original", "Accuracy"
-    ].iloc[0]
     
     # Prepare data for plotting
     df["Quality.Label"] = df["Quality"].apply(
@@ -79,12 +76,8 @@ def main(show=False):
         markersize=8,
         color='#1f77b4'
     )
-    ax1.axhline(
-        experiment_2_original,
-        color="gray",
-        linestyle="--",
-        label="Edge device uncompressed accuracy",
-    )
+    for model, accuracy in EDGE_BASELINES:
+        ax1.axhline(accuracy, linestyle="--", label=f"Edge {model} ({accuracy:.1%})")
     
     ax1.set_xticks(positions)
     ax1.set_xticklabels(df["Quality.Label"], rotation=45, ha='right')
@@ -176,12 +169,8 @@ def main(show=False):
         label='Overall Accuracy',
         alpha=0.7
     )
-    ax2.axhline(
-        experiment_2_original,
-        color="gray",
-        linestyle="--",
-        label="Experiment 2 original overall accuracy",
-    )
+    for model, accuracy in EDGE_BASELINES:
+        ax2.axhline(accuracy, linestyle="--", label=f"Edge {model} ({accuracy:.1%})")
     ax2.legend(fontsize=10)
     
     plt.tight_layout()

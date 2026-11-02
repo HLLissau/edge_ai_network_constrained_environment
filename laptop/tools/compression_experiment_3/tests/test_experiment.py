@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import matplotlib
 matplotlib.use("Agg")
+from matplotlib.figure import Figure
 import numpy as np
 import pandas as pd
 import pytest
@@ -16,6 +17,7 @@ ROOT = EXPERIMENT.parents[2]
 sys.path.insert(0, str(EXPERIMENT))
 sys.path.insert(0, str(ROOT / "laptop"))
 import jpge_codec  # noqa: E402
+import plot_results  # noqa: E402
 import run_experiment  # noqa: E402
 from frames import model_frame, pack_rgb565_be, rgb565_round_trip, unpack_rgb565_be  # noqa: E402
 
@@ -117,6 +119,61 @@ def test_statistics():
     assert low < 0.5 < high
 
 
+@pytest.mark.parametrize("show", [False, True])
+def test_separate_plots_have_their_own_legends(tmp_path, show):
+    pd.DataFrame(
+        [
+            ["edge_custom-cnn_raw", "custom-cnn", None, 3929, .734, .720, .748, 100352],
+            ["edge_mobilenetv2-050_raw", "mobilenetv2-050", None, 3929, .888, .878, .897, 100352],
+            ["edge_mobilenetv4-small_raw", "mobilenetv4-small", None, 3929, .908, .898, .917, 100352],
+            ["cloud_raw", "cloud", None, 3929, .971, .965, .976, 100352],
+            ["cloud_q10", "cloud", 10, 3929, .860, .849, .871, 2732],
+            ["cloud_q90", "cloud", 90, 3929, .967, .961, .972, 16259],
+        ],
+        columns=["Variant", "Model", "Quality", "Images", "Accuracy",
+                 "AccuracyCI95Low", "AccuracyCI95High", "MeanBytes"],
+    ).to_csv(tmp_path / "metrics.csv", index=False)
+    figures = {}
+    savefig = Figure.savefig
+
+    def capture_figure(figure, path, **kwargs):
+        figures[Path(path).name] = figure
+        savefig(figure, path, **kwargs)
+
+    with patch.object(Figure, "savefig", capture_figure), patch.object(plot_results.plt, "show") as display:
+        result = plot_results.plot_results(tmp_path, show=show)
+    assert result == tmp_path / "accuracy_vs_bytes.png"
+    assert set(figures) == {"accuracy_vs_bytes.png", "accuracy_vs_quality.png"}
+    assert display.call_count == int(show)
+    for filename, figure in figures.items():
+        assert len(figure.axes) == 1
+        axis = figure.axes[0]
+        legend = axis.get_legend()
+        assert legend is not None
+        assert [text.get_text() for text in legend.get_texts()] == [
+            "Cloud ResNet-50",
+            "Edge custom-cnn, RAW frame",
+            "Edge mobilenetv2-050, RAW frame",
+            "Edge mobilenetv4-small, RAW frame",
+            "Cloud ResNet-50, RAW frame",
+        ]
+        np.testing.assert_allclose(axis.lines[0].get_ydata(), [96.7, 86.0])
+        assert len(axis.collections) == 1
+        assert not plot_results.plt.fignum_exists(figure.number)
+        with Image.open(tmp_path / filename) as image:
+            image.verify()
+    bytes_axis = figures["accuracy_vs_bytes.png"].axes[0]
+    quality_axis = figures["accuracy_vs_quality.png"].axes[0]
+    assert bytes_axis.get_xscale() == "log"
+    assert bytes_axis.get_xlabel() == "Mean transmitted image bytes (log scale)"
+    assert not bytes_axis.xaxis_inverted()
+    np.testing.assert_array_equal(bytes_axis.lines[0].get_xdata(), [16259, 2732])
+    assert quality_axis.get_xscale() == "linear"
+    assert quality_axis.get_xlabel() == "JPEG quality"
+    assert quality_axis.xaxis_inverted()
+    np.testing.assert_array_equal(quality_axis.lines[0].get_xdata(), [90, 10])
+
+
 def test_end_to_end(tmp_path):
     dataset = tmp_path / "input"
     for index, (_, synset, _) in enumerate(run_experiment.IMAGEWOOF_CLASSES):
@@ -126,25 +183,35 @@ def test_end_to_end(tmp_path):
         Image.fromarray(random_rgb(320, 240, index + 50)).save(folder / f"{synset}_{index}.JPEG")
     output = tmp_path / "output"
     arguments = ["run_experiment", "--input", str(dataset), "--output", str(output), "--limit-per-class", "2",
-                 "--qualities", "90", "10", "--keep-jpeg", "--threads", "2"]
+                 "--qualities", "90", "10", "--keep-jpeg", "--threads", "2",
+                 "--edge-model", f"custom-cnn={run_experiment.DEFAULT_MODEL}",
+                 "--edge-config", f"custom-cnn={run_experiment.DEFAULT_CONFIG}",
+                 "--edge-model", f"mobile-test={run_experiment.DEFAULT_MODEL}"]
     with patch.object(sys, "argv", arguments):
         run_experiment.main()
     metrics = pd.read_csv(output / "metrics.csv")
-    assert metrics["Variant"].tolist() == ["edge_raw", "cloud_raw", "cloud_q90", "cloud_q10"]
+    assert metrics["Variant"].tolist() == [
+        "edge_custom-cnn_raw", "edge_mobile-test_raw", "cloud_raw", "cloud_q90", "cloud_q10"
+    ]
     assert (metrics["Images"] == 20).all()
     assert (metrics["IlsvrcValImages"] == 10).all()
     assert metrics.loc[0, "MeanBytes"] == 224 * 224 * 2
     assert metrics.loc[0, "MeanFragments"] == np.ceil(224 * 224 * 2 / 244)
-    assert metrics.loc[0, "OnlyThisCorrect"] == 0 and metrics.loc[0, "McNemarPValue"] == 1.0
+    assert metrics.loc[2, "OnlyCloudCorrectVs_custom-cnn"] == metrics.loc[2, "OnlyCloudCorrectVs_mobile-test"]
+    assert metrics.loc[2, "OnlyEdgeCorrectVs_custom-cnn"] == metrics.loc[2, "OnlyEdgeCorrectVs_mobile-test"]
+    assert metrics.loc[2, "McNemarPValueVs_custom-cnn"] == metrics.loc[2, "McNemarPValueVs_mobile-test"]
     assert metrics.loc[3, "MeanBytes"] < metrics.loc[2, "MeanBytes"]
     records = json.loads((output / "results/cloud_q10.json").read_text())
     assert len(records) == 20 and len(records[0]["scores"]) == 10
     assert len(list((output / "jpeg").rglob("*.jpg"))) == 40
     metadata = json.loads((output / "metadata.json").read_text())
     assert metadata["frame"]["raw_bytes"] == 100352
-    assert metadata["edge"]["input_shape"][-2:] == [224, 224]
-    with Image.open(output / "accuracy_vs_bytes.png") as image:
-        assert image.width > 100
+    assert len(metadata["edge_models"]) == 2
+    assert metadata["edge_models"][0]["input_shape"][-2:] == [224, 224]
+    assert metadata["edge_models"][0]["config"] == str(run_experiment.DEFAULT_CONFIG.resolve())
+    for filename in ("accuracy_vs_bytes.png", "accuracy_vs_quality.png"):
+        with Image.open(output / filename) as image:
+            assert image.width > 100
 
 
 def test_invalid_arguments():

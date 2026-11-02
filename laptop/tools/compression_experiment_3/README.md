@@ -52,9 +52,25 @@ using the edge model `ImageWoofTraining/gen/imagewoof_model.tflite` and
 python laptop/tools/compression_experiment_3/run_experiment.py --limit-per-class 1 --qualities 90 10 --output laptop/tools/compression_experiment_3/experiments/smoke
 ```
 
-Other options: `--model`/`--config` (an edge model export), `--input`,
-`--threads` (TFLite threads), `--batch-size` (ResNet-50), and `--keep-jpeg`
-(write every encoded JPEG under `output/jpeg`).
+To compare multiple edge models in one run, repeat `--edge-model NAME=PATH`.
+The export config is read from `export_config.json` beside each model when
+available, otherwise the default config is used. Use `--edge-config NAME=PATH`
+to override the config when a model uses a differently named export config:
+
+```powershell
+python laptop/tools/compression_experiment_3/run_experiment.py `
+  --edge-model custom-cnn=ImageWoofTraining/gen/imagewoof_model_custom_rgb565_224.tflite `
+  --edge-config custom-cnn=ImageWoofTraining/gen/export_config_rgb565_224.json `
+  --edge-model mobilenetv2-050=ImageWoofTraining/gen/mnv2_050/imagewoof_model.tflite `
+  --edge-model mobilenetv4-small=ImageWoofTraining/gen/mnv4_small/imagewoof_model.tflite
+```
+
+Each model gets its own `edge_<name>_raw` accuracy/CI row and per-image
+predictions; cloud metrics include paired McNemar comparisons against every
+edge model. `--model`/`--config` remain available for the legacy single-model
+run. Other options include `--input`, `--threads` (TFLite threads),
+`--batch-size` (ResNet-50), and `--keep-jpeg` (write every encoded JPEG under
+`output/jpeg`).
 
 **Retrain before reporting the edge result.** The edge model must be trained
 and exported with `IMAGEWOOF_RGB565=true` (the default since this experiment)
@@ -67,17 +83,20 @@ results do not depend on the edge model.
 Under `experiments/matched_frames` by default:
 
 - `results/<variant>.json`: per-image label, prediction, scores for the ten
-  classes, and transmitted bytes. Variants are `edge_raw`, `cloud_raw` and
-  `cloud_q<Q>`.
+  classes, and transmitted bytes. Variants include `edge_<name>_raw`,
+  `cloud_raw` and `cloud_q<Q>`.
 - `metrics.csv`: accuracy with a Wilson 95% interval, mean/worst/best class
   accuracy, byte statistics, mean LoRa fragments (244-byte payload), accuracy
-  on the ILSVRC2012 validation subset, and an exact McNemar test against
-  `edge_raw` (images only this variant / only the edge model got right).
-- `metadata.json`: frame definition, model hash, expansions, encoder and decoder
-  versions, and the jpge source digest.
-- `accuracy_vs_bytes.png`: cloud accuracy against mean bytes (log scale) and
-  against JPEG quality, with edge and cloud RAW baselines. Regenerate with
-  `python laptop/tools/compression_experiment_3/plot_results.py`.
+  on the ILSVRC2012 validation subset, and an exact McNemar test against each
+  edge model.
+- `metadata.json`: frame definition, edge model hashes/configs, expansions,
+  encoder and decoder versions, and the jpge source digest.
+- `accuracy_vs_bytes.png`: cloud accuracy against mean bytes (log scale).
+- `accuracy_vs_quality.png`: cloud accuracy against JPEG quality.
+
+Each figure contains one plot, all edge and cloud RAW baselines, and its own
+legend. Regenerate both from the saved metrics with
+`python laptop/tools/compression_experiment_3/plot_results.py`.
 
 ## Limitations
 
@@ -100,4 +119,5 @@ python -m pytest laptop/tools/compression_experiment_3/tests -o addopts="" --cov
 
 Tests cover the RGB565 byte order and expansions against the firmware and the
 laptop receiver, the training dataset and teacher-cache settings, the jpge
-build, statistics, and an end-to-end run on synthetic images.
+build, statistics, standalone plots with independent legends, and an end-to-end
+run on synthetic images.
