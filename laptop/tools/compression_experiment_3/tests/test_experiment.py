@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import matplotlib
 matplotlib.use("Agg")
+from matplotlib.colors import to_rgba
 from matplotlib.figure import Figure
 import numpy as np
 import pandas as pd
@@ -120,7 +121,8 @@ def test_statistics():
 
 
 @pytest.mark.parametrize("show", [False, True])
-def test_separate_plots_have_their_own_legends(tmp_path, show):
+@pytest.mark.parametrize("edge_models", [None, ["mobilenetv2-050", "mobilenetv4-small"]])
+def test_separate_plots_have_their_own_legends(tmp_path, show, edge_models):
     pd.DataFrame(
         [
             ["edge_custom-cnn_raw", "custom-cnn", None, 3929, .734, .720, .748, 100352],
@@ -133,6 +135,18 @@ def test_separate_plots_have_their_own_legends(tmp_path, show):
         columns=["Variant", "Model", "Quality", "Images", "Accuracy",
                  "AccuracyCI95Low", "AccuracyCI95High", "MeanBytes"],
     ).to_csv(tmp_path / "metrics.csv", index=False)
+    metrics_before = (tmp_path / "metrics.csv").read_bytes()
+    plot_output = tmp_path / "mobilenets" if edge_models is not None else None
+    figure_output = plot_output if plot_output is not None else tmp_path
+    expected_edges = [
+        ("custom-cnn", 73.4, plot_results.EDGE_COLORS[0]),
+        ("mobilenetv2-050", 88.8, plot_results.EDGE_COLORS[1]),
+        ("mobilenetv4-small", 90.8, plot_results.EDGE_COLORS[2]),
+    ]
+    if edge_models is not None:
+        expected_edges = [edge for edge in expected_edges if edge[0] in edge_models]
+        for filename in ("accuracy_vs_bytes.png", "accuracy_vs_quality.png"):
+            (tmp_path / filename).write_bytes(b"existing plot")
     figures = {}
     savefig = Figure.savefig
 
@@ -141,10 +155,16 @@ def test_separate_plots_have_their_own_legends(tmp_path, show):
         savefig(figure, path, **kwargs)
 
     with patch.object(Figure, "savefig", capture_figure), patch.object(plot_results.plt, "show") as display:
-        result = plot_results.plot_results(tmp_path, show=show)
-    assert result == tmp_path / "accuracy_vs_bytes.png"
+        result = plot_results.plot_results(
+            tmp_path, show=show, edge_models=edge_models, plot_output=plot_output,
+        )
+    assert result == figure_output / "accuracy_vs_bytes.png"
     assert set(figures) == {"accuracy_vs_bytes.png", "accuracy_vs_quality.png"}
     assert display.call_count == int(show)
+    assert (tmp_path / "metrics.csv").read_bytes() == metrics_before
+    if plot_output is not None:
+        for filename in figures:
+            assert (tmp_path / filename).read_bytes() == b"existing plot"
     for filename, figure in figures.items():
         assert len(figure.axes) == 1
         axis = figure.axes[0]
@@ -152,18 +172,32 @@ def test_separate_plots_have_their_own_legends(tmp_path, show):
         assert legend is not None
         assert [text.get_text() for text in legend.get_texts()] == [
             "Cloud ResNet-50",
-            "Edge custom-cnn, RAW frame",
-            "Edge mobilenetv2-050, RAW frame",
-            "Edge mobilenetv4-small, RAW frame",
+            *[f"Edge {name}, RAW frame" for name, _, _ in expected_edges],
             "Cloud ResNet-50, RAW frame",
         ]
+        colors = [to_rgba(line.get_color()) for line in axis.lines]
+        assert len(set(colors)) == len(colors)
+        assert colors == [
+            to_rgba(plot_results.CLOUD_COLOR),
+            *[to_rgba(color) for _, _, color in expected_edges],
+            to_rgba(plot_results.CLOUD_RAW_COLOR),
+        ]
+        assert [to_rgba(line.get_color()) for line in legend.get_lines()] == colors
         np.testing.assert_allclose(axis.lines[0].get_ydata(), [96.7, 86.0])
+        np.testing.assert_allclose(
+            [line.get_ydata()[0] for line in axis.lines[1:]],
+            [*[accuracy for _, accuracy, _ in expected_edges], 97.1],
+        )
         assert len(axis.collections) == 1
+        np.testing.assert_allclose(axis.collections[0].get_facecolor()[0, :3], colors[0][:3])
         assert not plot_results.plt.fignum_exists(figure.number)
-        with Image.open(tmp_path / filename) as image:
+        with Image.open(figure_output / filename) as image:
             image.verify()
     bytes_axis = figures["accuracy_vs_bytes.png"].axes[0]
     quality_axis = figures["accuracy_vs_quality.png"].axes[0]
+    assert [to_rgba(line.get_color()) for line in bytes_axis.lines] == [
+        to_rgba(line.get_color()) for line in quality_axis.lines
+    ]
     assert bytes_axis.get_xscale() == "log"
     assert bytes_axis.get_xlabel() == "Mean transmitted image bytes (log scale)"
     assert not bytes_axis.xaxis_inverted()
@@ -172,6 +206,24 @@ def test_separate_plots_have_their_own_legends(tmp_path, show):
     assert quality_axis.get_xlabel() == "JPEG quality"
     assert quality_axis.xaxis_inverted()
     np.testing.assert_array_equal(quality_axis.lines[0].get_xdata(), [90, 10])
+
+
+@pytest.mark.parametrize(
+    "edge_models, message",
+    [
+        ([], "Select at least one edge model"),
+        (["missing"], "Unknown edge models: missing"),
+        (["mobilenetv2-050", "missing"], "Unknown edge models: missing"),
+    ],
+)
+def test_plot_rejects_invalid_edge_selection(tmp_path, edge_models, message):
+    pd.DataFrame(
+        [{"Variant": "edge_mobilenetv2-050_raw", "Model": "mobilenetv2-050"}],
+    ).to_csv(tmp_path / "metrics.csv", index=False)
+    plot_output = tmp_path / "plots"
+    with pytest.raises(ValueError, match=message):
+        plot_results.plot_results(tmp_path, edge_models=edge_models, plot_output=plot_output)
+    assert not plot_output.exists()
 
 
 def test_end_to_end(tmp_path):

@@ -10,32 +10,66 @@ import pandas as pd
 from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parent / "experiments/matched_frames"
+CLOUD_COLOR = "#0072B2"
+CLOUD_RAW_COLOR = "#009E73"
+EDGE_COLORS = ("#D55E00", "#CC79A7", "#E69F00", "#000000", "#56B4E9")
 
 
-def plot_results(output: Path, show: bool = False) -> Path:
+def plot_results(
+    output: Path,
+    show: bool = False,
+    *,
+    edge_models: list[str] | None = None,
+    plot_output: Path | None = None,
+) -> Path:
     metrics = pd.read_csv(output / "metrics.csv")
     edge_rows = metrics.loc[metrics["Variant"].str.startswith("edge_")]
     if edge_rows.empty:
         raise ValueError(f"No edge model rows found in {output / 'metrics.csv'}")
+    edge_colors = {
+        edge["Variant"]: EDGE_COLORS[index % len(EDGE_COLORS)]
+        for index, (_, edge) in enumerate(edge_rows.iterrows())
+    }
+    if edge_models is not None:
+        if not edge_models:
+            raise ValueError("Select at least one edge model")
+        available = set(edge_rows["Model"])
+        missing = set(edge_models) - available
+        if missing:
+            raise ValueError(
+                f"Unknown edge models: {', '.join(sorted(missing))}. "
+                f"Available models: {', '.join(sorted(available))}"
+            )
+        edge_rows = edge_rows.loc[edge_rows["Model"].isin(edge_models)]
     raw = metrics.loc[metrics["Variant"] == "cloud_raw"].iloc[0]
     jpeg = metrics.loc[metrics["Variant"].str.startswith("cloud_q")].copy()
     jpeg["Quality"] = jpeg["Quality"].astype(int)
     jpeg = jpeg.sort_values("Quality", ascending=False)
+    plot_output = output if plot_output is None else plot_output
+    plot_output.mkdir(parents=True, exist_ok=True)
 
     bytes_figure, bytes_axis = plt.subplots(figsize=(8, 5))
     quality_figure, quality_axis = plt.subplots(figsize=(8, 5))
     for axis, x_column in ((bytes_axis, "MeanBytes"), (quality_axis, "Quality")):
-        axis.plot(jpeg[x_column], jpeg["Accuracy"] * 100, marker="o", label="Cloud ResNet-50")
+        axis.plot(
+            jpeg[x_column], jpeg["Accuracy"] * 100,
+            marker="o", color=CLOUD_COLOR, label="Cloud ResNet-50",
+        )
         axis.fill_between(
-            jpeg[x_column], jpeg["AccuracyCI95Low"] * 100, jpeg["AccuracyCI95High"] * 100, alpha=0.2
+            jpeg[x_column], jpeg["AccuracyCI95Low"] * 100, jpeg["AccuracyCI95High"] * 100,
+            color=CLOUD_COLOR, alpha=0.2,
         )
         for _, edge in edge_rows.iterrows():
             axis.axhline(
                 edge["Accuracy"] * 100,
+                color=edge_colors[edge["Variant"]],
                 linestyle="--",
                 label=f"Edge {edge['Model']}, RAW frame",
             )
-        axis.axhline(raw["Accuracy"] * 100, color="tab:green", linestyle=":", label="Cloud ResNet-50, RAW frame")
+        axis.axhline(
+            raw["Accuracy"] * 100,
+            color=CLOUD_RAW_COLOR, linestyle=":", label="Cloud ResNet-50, RAW frame",
+        )
         axis.set_ylabel("Top-1 accuracy (%)")
         axis.grid(True, alpha=0.3)
     bytes_axis.set_xscale("log")
@@ -47,8 +81,8 @@ def plot_results(output: Path, show: bool = False) -> Path:
     quality_axis.invert_xaxis()
     bytes_axis.legend(loc="lower right")
     quality_axis.legend(loc="lower left")
-    bytes_path = output / "accuracy_vs_bytes.png"
-    quality_path = output / "accuracy_vs_quality.png"
+    bytes_path = plot_output / "accuracy_vs_bytes.png"
+    quality_path = plot_output / "accuracy_vs_quality.png"
     for figure, path in ((bytes_figure, bytes_path), (quality_figure, quality_path)):
         figure.suptitle(
             "Edge vs cloud accuracy on identical 224x224 device frames\n"
@@ -66,7 +100,15 @@ def plot_results(output: Path, show: bool = False) -> Path:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--edge-model", action="append", dest="edge_models", metavar="NAME",
+                        help="Plot only this edge model; repeat to select multiple models")
+    parser.add_argument("--plot-output", type=Path,
+                        help="Directory for figures; defaults to the metrics directory")
     parser.add_argument("--show", action="store_true")
     arguments = parser.parse_args()
-    print(plot_results(arguments.output, arguments.show))
-    print(arguments.output / "accuracy_vs_quality.png")
+    bytes_path = plot_results(
+        arguments.output, arguments.show,
+        edge_models=arguments.edge_models, plot_output=arguments.plot_output,
+    )
+    print(bytes_path)
+    print(bytes_path.with_name("accuracy_vs_quality.png"))
