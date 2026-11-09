@@ -1,0 +1,15 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "infer_only",
+      "displayName": "Edge: USB upload and inference",
+      "binaryDir": "build/infer_only",
+      "cacheVariables": {
+        "FIRMWARE_APP": "infer_only",
+        "SDKCONFIG": "sdkconfig",
+        "SDKCONFIG_DEFAULTS": "sdkconfig.defaults"
+      }
+    }
+  ]
+}

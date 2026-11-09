@@ -88,4 +88,4 @@ The 10x slowdown is the direct cost of the 10 % duty cycle limit.
 - `lora_transmit()` in `common/lora/lora_handler.c` sets `next_tx_allowed_us` after each
   successful transmission and refuses to send before it, counting `duty_cycle_blocked`.
 - `lora_duty_cycle_wait_ms()` exposes the remaining wait; `send_packet()` in
-  `edge/main/edge_main.c` sleeps for it rather than failing the fragment.
+  `edge/apps/infer_only/main/edge_main.c` sleeps for it rather than failing the fragment.

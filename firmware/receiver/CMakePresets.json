@@ -1,0 +1,15 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "bridge_v1",
+      "displayName": "Receiver: USB bridge v1",
+      "binaryDir": "build/bridge_v1",
+      "cacheVariables": {
+        "FIRMWARE_APP": "bridge_v1",
+        "SDKCONFIG": "sdkconfig",
+        "SDKCONFIG_DEFAULTS": "sdkconfig.defaults"
+      }
+    }
+  ]
+}

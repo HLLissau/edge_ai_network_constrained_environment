@@ -18,30 +18,16 @@ This firmware runs on the **ESP32S3 receiver device** using **ESP-IDF** (Espress
 ## Project Structure
 
 ```
-firmware/receiver/
-├── CMakeLists.txt              # Root CMake configuration
-├── sdkconfig.defaults          # Default Kconfig configuration (ALL config here!)
-├── main/
-│   ├── CMakeLists.txt          # Main component CMake
-│   └── receiver_main.c        # Main application entry (app_main)
-├── components/
-│   ├── config/                 # Configuration headers (derived from sdkconfig)
-│   │   └── include/config.h    # Type definitions, error codes, config mappings
-│   ├── uart/                   # UART abstraction layer
-│   │   ├── uart_handler.c      # UART driver implementation
-│   │   └── include/uart_handler.h
-│   ├── lora/                   # LoRa abstraction layer
-│   │   ├── lora_handler.c      # LoRa handler (supports PoC and Production)
-│   │   └── include/lora_handler.h
-│   ├── message/                # Message processing
-│   │   ├── message.c           # Message generation/validation/parsing
-│   │   └── include/message.h   # Message definitions and types
-│   ├── statistics/             # Centralized statistics tracking
-│   │   ├── statistics.c        # Statistics implementation
-│   │   └── include/statistics.h
-│   └── cjson/                  # cJSON library (local copy)
-│       ├── cJSON.c
-│       └── include/cJSON.h
+firmware/
+├── receiver/
+│   ├── CMakeLists.txt
+│   ├── CMakePresets.json
+│   ├── apps/bridge_v1/main/
+│   │   ├── CMakeLists.txt
+│   │   └── receiver_main.c     # LoRa receiver -> USB CDC bridge
+│   ├── main/CMakeLists.txt     # Selects the app named by FIRMWARE_APP
+│   └── components/             # Configuration, statistics, and USB CDC
+└── common/                     # Shared LoRa and message components
 ```
 
 ## Features
@@ -145,10 +131,10 @@ cd $IDF_PATH/components
  git clone https://github.com/DaveGamble/cJSON.git
 ```
 
-### 4. Set Target Chip
+### 4. Build the firmware
 
 ```bash
-idf.py set-target esp32s3
+idf.py --preset bridge_v1 build
 ```
 
 ## Configuration

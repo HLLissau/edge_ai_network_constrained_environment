@@ -1,8 +1,10 @@
-# Main Component CMakeLists.txt
-# Edge Device Firmware - ESP-IDF
+if(NOT DEFINED FIRMWARE_APP OR FIRMWARE_APP STREQUAL "")
+    set(FIRMWARE_APP "infer_only")
+endif()
 
-idf_component_register(
-    SRCS "edge_main.c"
-    INCLUDE_DIRS "."
-    REQUIRES lora message config camera inference driver log esp_timer esp_driver_gpio esp_psram
-)
+set(app_component "${CMAKE_CURRENT_LIST_DIR}/../apps/${FIRMWARE_APP}/main/CMakeLists.txt")
+if(NOT EXISTS "${app_component}")
+    message(FATAL_ERROR "Unknown edge app '${FIRMWARE_APP}': ${app_component} does not exist")
+endif()
+
+include("${app_component}")

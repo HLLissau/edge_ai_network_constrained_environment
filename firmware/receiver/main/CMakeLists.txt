@@ -1,8 +1,10 @@
-# Main Component CMakeLists.txt
-# Receiver Firmware - ESP-IDF
+if(NOT DEFINED FIRMWARE_APP OR FIRMWARE_APP STREQUAL "")
+    set(FIRMWARE_APP "bridge_v1")
+endif()
 
-idf_component_register(
-    SRCS "receiver_main.c"
-    INCLUDE_DIRS "."
-    REQUIRES usb_cdc lora message config driver log esp_timer esp_driver_gpio statistics
-)
+set(app_component "${CMAKE_CURRENT_LIST_DIR}/../apps/${FIRMWARE_APP}/main/CMakeLists.txt")
+if(NOT EXISTS "${app_component}")
+    message(FATAL_ERROR "Unknown receiver app '${FIRMWARE_APP}': ${app_component} does not exist")
+endif()
+
+include("${app_component}")
