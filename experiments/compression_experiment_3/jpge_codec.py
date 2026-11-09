@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = HERE.parents[1]
 JPGE_DIR = ROOT / "firmware/edge/managed_components/espressif__esp32-camera/conversions"
 SOURCES = [JPGE_DIR / "jpge.cpp", HERE / "jpge_host/jpge_host.cpp"]
 INCLUDE_DIRS = [JPGE_DIR / "private_include", HERE / "jpge_host/esp_stub"]

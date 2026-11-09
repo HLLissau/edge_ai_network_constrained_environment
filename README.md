@@ -73,6 +73,11 @@ Camera → ESP32-S3 inference → LoRa → Receiver → UART-over-USB → Laptop
 │   ├── common/
 │   ├── edge/                       # Edge firmware for ImageWoof inference + LoRa TX
 │   └── receiver/                   # Receiver firmware for LoRa RX + UART forwarding
+├── experiments/                     # Offline compression / accuracy experiments
+│   ├── compression_experiment_1/
+│   ├── compression_experiment_2/
+│   ├── compression_experiment_3/
+│   └── imagewoof_resnet50/         # Shared ResNet-50 cloud classifier
 ├── laptop/                          # Laptop data ingestion and storage pipeline
 │   ├── src/
 │   ├── tests/
@@ -152,12 +157,12 @@ Docker environment as described in the training documentation.
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r laptop/tools/compression_experiment_2/requirements.txt
-python laptop/tools/compression_experiment_2/run_experiment.py
+python -m pip install -r experiments/compression_experiment_2/requirements.txt
+python experiments/compression_experiment_2/run_experiment.py
 ```
 
 The embedded CNN experiment is documented in
-[laptop/tools/compression_experiment_2/README.md](laptop/tools/compression_experiment_2/README.md).
+[experiments/compression_experiment_2/README.md](experiments/compression_experiment_2/README.md).
 Its default evaluates the complete ImageWoof holdout at the same JPEG qualities
 as experiment 1. The duplicate `.venv-1` was removed after validating the
 experiment in `.venv`. TensorBoard was retained in `.venv` and upgraded to 2.21

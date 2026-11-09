@@ -15,9 +15,9 @@ On-device (MobileNetV2-0.5, 160 MHz, arena in PSRAM, 50 images): 44/50 correct, 
 ## 1. Update graphs from earlier experiments with edge inference lines
 
 - [x] Add one horizontal edge-accuracy line per model (custom CNN, MobileNetV2-0.5, MobileNetV4-small) instead of the single "Edge int8 CNN" line.
-  - [x] `laptop/tools/compression_experiment_3/plot_results.py` (currently one `axhline` for the edge model).
-  - [x] `laptop/tools/compression_experiment_2/plot_comparison.py`.
-  - [x] `laptop/tools/compression_experiment_1/plot_comparison.py`.
+  - [x] `experiments/compression_experiment_3/plot_results.py` (currently one `axhline` for the edge model).
+  - [x] `experiments/compression_experiment_2/plot_comparison.py`.
+  - [x] `experiments/compression_experiment_1/plot_comparison.py`.
 - [x] Make `run_experiment.py` (exp. 3) accept several edge models (e.g. `--edge-model name=path.tflite` repeated) so each gets its own accuracy row and CI.
 - [x] Re-run experiment 3 (~25 min per model) and regenerate the figures.
 - [x] Update the edge/cloud crossover quality factor in `thesis_research_structure.md` for each model.

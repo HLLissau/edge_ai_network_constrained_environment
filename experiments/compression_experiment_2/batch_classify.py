@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MODEL = ROOT / "ImageWoofTraining/gen/imagewoof_model.tflite"
 DEFAULT_CONFIG = ROOT / "ImageWoofTraining/gen/export_config.json"
 SYNSETS = (

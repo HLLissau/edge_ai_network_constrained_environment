@@ -14,7 +14,7 @@ import pytest
 from PIL import Image
 
 EXPERIMENT = Path(__file__).resolve().parents[1]
-ROOT = EXPERIMENT.parents[2]
+ROOT = EXPERIMENT.parents[1]
 sys.path.insert(0, str(EXPERIMENT))
 sys.path.insert(0, str(ROOT / "laptop"))
 import jpge_codec  # noqa: E402
@@ -38,7 +38,7 @@ def test_rgb565_pack_is_big_endian_and_unpack_replicates_bits():
 
 
 def test_frames_match_previous_edge_preprocessing():
-    sys.path.insert(0, str(ROOT / "laptop/tools/compression_experiment_2"))
+    sys.path.insert(0, str(ROOT / "experiments/compression_experiment_2"))
     from batch_classify import prepare_image
 
     for size in [(320, 240), (240, 320), (500, 320)]:

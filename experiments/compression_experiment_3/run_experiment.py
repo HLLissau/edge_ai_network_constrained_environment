@@ -25,8 +25,8 @@ import numpy as np
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
-for path in (ROOT / "ImageWoofTraining", ROOT / "laptop/tools/imagewoof_resnet50", ROOT / "laptop/tools/compression_experiment_2"):
+ROOT = HERE.parents[1]
+for path in (ROOT / "ImageWoofTraining", ROOT / "experiments/imagewoof_resnet50", ROOT / "experiments/compression_experiment_2"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 

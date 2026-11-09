@@ -19,7 +19,7 @@ install this experiment's requirements:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r laptop/tools/compression_experiment_3/requirements.txt
+python -m pip install -r experiments/compression_experiment_3/requirements.txt
 ```
 
 The default dataset is `data/imagewoof2-320/val` (3,929 images). The default
@@ -37,15 +37,15 @@ have been trained and exported with RGB565 input
 Run the default model on the full holdout and all configured JPEG qualities:
 
 ```powershell
-python laptop/tools/compression_experiment_3/run_experiment.py
+python experiments/compression_experiment_3/run_experiment.py
 ```
 
 For a quick check, use one image from each class and two JPEG qualities:
 
 ```powershell
-python laptop/tools/compression_experiment_3/run_experiment.py `
+python experiments/compression_experiment_3/run_experiment.py `
   --limit-per-class 1 --qualities 90 10 `
-  --output laptop/tools/compression_experiment_3/experiments/smoke
+  --output experiments/compression_experiment_3/experiments/smoke
 ```
 
 To compare several edge models in one run, repeat `--edge-model NAME=PATH`.
@@ -53,7 +53,7 @@ Configs are picked up from beside each model when named `export_config.json`;
 use `--edge-config NAME=PATH` when a config has a different name:
 
 ```powershell
-python laptop/tools/compression_experiment_3/run_experiment.py `
+python experiments/compression_experiment_3/run_experiment.py `
   --edge-model custom-cnn=ImageWoofTraining/gen/imagewoof_model_custom_rgb565_224.tflite `
   --edge-config custom-cnn=ImageWoofTraining/gen/export_config_rgb565_224.json `
   --edge-model mobilenetv2-050=ImageWoofTraining/gen/mnv2_050/imagewoof_model.tflite `
@@ -66,7 +66,7 @@ Use `--model` and `--config` for the older single-model command, or pass
 `--input`, `--output`, `--threads`, `--batch-size`, and `--keep-jpeg` to adjust
 the run.
 
-Results go to `laptop/tools/compression_experiment_3/experiments/matched_frames`
+Results go to `experiments/compression_experiment_3/experiments/matched_frames`
 by default:
 
 - `metrics.csv` has accuracy, confidence intervals, class accuracy, image
@@ -80,17 +80,17 @@ by default:
 To redraw both plots from the saved metrics:
 
 ```powershell
-python laptop/tools/compression_experiment_3/plot_results.py
+python experiments/compression_experiment_3/plot_results.py
 ```
 
 To make a separate pair of plots for just the MobileNet models, select them
 by their saved names and choose another plot directory:
 
 ```powershell
-python laptop\tools\compression_experiment_3\plot_results.py `
+python experiments\compression_experiment_3\plot_results.py `
   --edge-model mobilenetv2-050 `
   --edge-model mobilenetv4-small `
-  --plot-output laptop\tools\compression_experiment_3\experiments\matched_frames_mobilenets
+  --plot-output experiments\compression_experiment_3\experiments\matched_frames_mobilenets
 ```
 
 This reuses the saved metrics without rerunning inference or changing the
