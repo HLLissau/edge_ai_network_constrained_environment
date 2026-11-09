@@ -18,6 +18,7 @@ def load_teacher_targets(
     width: int,
     cache_path: Path,
     batch_size: int = 32,
+    rgb565: bool = False,
 ) -> torch.Tensor:
     if not image_paths:
         raise ValueError("Cannot generate distillation targets for an empty dataset.")
@@ -31,6 +32,8 @@ def load_teacher_targets(
                 and cache["class_indices"].tolist() == class_indices
                 and int(cache["height"]) == height
                 and int(cache["width"]) == width
+                and "rgb565" in cache.files
+                and bool(cache["rgb565"]) == rgb565
             )
             if cache_matches:
                 targets = torch.from_numpy(cache["targets"].copy())
@@ -41,7 +44,7 @@ def load_teacher_targets(
 
     print(f"Generating ResNet-50 teacher targets for {len(image_paths)} training images.")
     teacher = tf.keras.applications.ResNet50(weights="imagenet")
-    target_dataset = ImageWoofDataset(image_paths, labels, height, width, training=False)
+    target_dataset = ImageWoofDataset(image_paths, labels, height, width, training=False, rgb565=rgb565)
     target_loader = DataLoader(target_dataset, batch_size=batch_size, shuffle=False)
     target_batches = []
 
@@ -67,6 +70,7 @@ def load_teacher_targets(
         class_indices=np.asarray(class_indices, dtype=np.int32),
         height=np.asarray(height, dtype=np.int32),
         width=np.asarray(width, dtype=np.int32),
+        rgb565=np.asarray(rgb565),
         targets=targets,
     )
     return torch.from_numpy(targets)

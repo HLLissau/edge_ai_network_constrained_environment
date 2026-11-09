@@ -12,8 +12,8 @@ From the repository root, using the shared Python 3.12 environment:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r laptop/tools/compression_experiment_2/requirements.txt
-python laptop/tools/compression_experiment_2/run_experiment.py
+python -m pip install -r experiments/compression_experiment_2/requirements.txt
+python experiments/compression_experiment_2/run_experiment.py
 ```
 
 Validated with TensorFlow 2.20 and 2.21. The existing repository `.venv` supports
@@ -28,7 +28,7 @@ Paths are relative to the script location, not the current working directory.
 Quick check with one image from each class:
 
 ```powershell
-python laptop/tools/compression_experiment_2/run_experiment.py --limit-per-class 1 --qualities 95 50 10 --output laptop/tools/compression_experiment_2/experiments/smoke
+python experiments/compression_experiment_2/run_experiment.py --limit-per-class 1 --qualities 95 50 10 --output experiments/compression_experiment_2/experiments/smoke
 ```
 
 Use `--input` to choose another labelled dataset, `--qualities` to change the
@@ -80,14 +80,14 @@ changing the accuracy denominator.
 Regenerate or display plots:
 
 ```powershell
-python laptop/tools/compression_experiment_2/plot_comparison.py
-python laptop/tools/compression_experiment_2/plot_comparison.py --show
+python experiments/compression_experiment_2/plot_comparison.py
+python experiments/compression_experiment_2/plot_comparison.py --show
 ```
 
 Standalone inference without JPEG re-encoding:
 
 ```powershell
-python laptop/tools/compression_experiment_2/batch_classify.py --output predictions.json
+python experiments/compression_experiment_2/batch_classify.py --output predictions.json
 ```
 
 ## Tests
@@ -97,5 +97,5 @@ labelled images, and temporary output directories. No hardware is needed.
 
 ```powershell
 python -m pip install pytest pytest-cov
-python -m pytest laptop/tools/compression_experiment_2/tests -o addopts="" --cov=batch_classify --cov=run_experiment --cov=plot_comparison --cov-report=term-missing --cov-fail-under=80
+python -m pytest experiments/compression_experiment_2/tests -o addopts="" --cov=batch_classify --cov=run_experiment --cov=plot_comparison --cov-report=term-missing --cov-fail-under=80
 ```

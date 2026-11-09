@@ -8,6 +8,7 @@ import numpy as np
 import seaborn as sns
 from PIL import Image
 
+from frames import pack_rgb565_be
 GENERATED_IMAGES_DIR = "../Documentation/GeneratedImages"
 
 
@@ -74,17 +75,10 @@ def plot_confusion_matrix(cm, class_names, title="Confusion Matrix"):
 
 
 def save_rgb565_binary(path: str | Path, rgb_image: np.ndarray) -> None:
+    """Write big-endian RGB565, the byte order the edge firmware decodes."""
     path = Path(path)
     ensure_dir(path.parent)
-    rgb_image = np.asarray(rgb_image, dtype=np.uint8)
-    red = (rgb_image[..., 0].astype(np.uint16) >> 3) & 0x1F
-    green = (rgb_image[..., 1].astype(np.uint16) >> 2) & 0x3F
-    blue = (rgb_image[..., 2].astype(np.uint16) >> 3) & 0x1F
-    rgb565 = (red << 11) | (green << 5) | blue
-    payload = np.empty((rgb565.size, 2), dtype=np.uint8)
-    payload[:, 0] = rgb565.reshape(-1) & 0xFF
-    payload[:, 1] = (rgb565.reshape(-1) >> 8) & 0xFF
-    path.write_bytes(payload.tobytes())
+    path.write_bytes(pack_rgb565_be(rgb_image))
 
 
 def write_manifest_csv(path: str | Path, rows: list[dict]) -> None:

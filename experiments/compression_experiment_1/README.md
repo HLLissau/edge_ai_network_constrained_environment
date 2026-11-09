@@ -1,0 +1,25 @@
+# JPEG Compression Experiment 1
+
+Measures how JPEG compression affects ImageWoof classification accuracy. It
+classifies the original validation images and JPEG-compressed copies at quality
+levels 95 down to 2 using ImageNet ResNet-50, then records accuracy for each
+quality level. The plot also compares the results with fixed edge-model
+baselines.
+
+## Setup and run
+
+The default dataset is `data/imagewoof2-320/val` in the repository root, with
+images grouped into ImageWoof class folders. From the repository root, install
+the dependencies and run the experiment from its folder:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r experiments/compression_experiment_1/requirements.txt
+Set-Location experiments\compression_experiment_1
+python run_experiment.py
+python plot_comparison.py
+```
+
+The first run may download ImageNet weights for ResNet-50. Results, compressed
+images, metrics, and plots are written under
+`experiments/jpeg_degradation/` inside this experiment folder.

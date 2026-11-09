@@ -16,6 +16,18 @@ class DepthwiseSeparableConv(nn.Module):
         return self.pointwise(self.depthwise(x))
 
 
+class GlobalAvgPool(nn.Module):
+    """Global average pooling written as sum * (1/N).
+
+    AdaptiveAvgPool2d/mean lower to an int8 MEAN that reuses the preceding conv's
+    quantization scale, which collapses the int8 model to a constant output. The
+    sum/mul form gets its own observer and only needs SUM/MUL/TRANSPOSE on device.
+    """
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x.sum(dim=(2, 3), keepdim=True) * (1.0 / (x.shape[2] * x.shape[3]))
+
+
 class ImageWoofCNN(nn.Module):
     """Small CNN matching the previous Keras architecture (input NCHW, float in [0, 1])."""
 
@@ -40,7 +52,7 @@ class ImageWoofCNN(nn.Module):
             nn.BatchNorm2d(96),
             nn.ReLU(inplace=True),
         )
-        self.global_pool = nn.AdaptiveAvgPool2d(1)
+        self.global_pool = GlobalAvgPool()
         self.dropout = nn.Dropout(0.3)
         self.fc1 = nn.Linear(96, 96)
         self.act1 = nn.ReLU(inplace=True)
@@ -52,3 +64,40 @@ class ImageWoofCNN(nn.Module):
         x = self.dropout(x)
         x = self.act1(self.fc1(x))
         return self.fc2(x)
+
+
+CUSTOM_ARCH = "custom"
+
+
+def fold_input_normalization(stem: nn.Conv2d, bn: nn.BatchNorm2d, mean, std) -> None:
+    """Fold (x - mean) / std into the stem so the network accepts raw [0, 1] pixels.
+
+    The device feeds [0, 1] RGB565 pixels; folding keeps the exported graph free of
+    float pre-processing ops. Only the zero-padded border differs from the original.
+    """
+    mean = torch.tensor(mean, dtype=stem.weight.dtype).view(1, 3, 1, 1)
+    std = torch.tensor(std, dtype=stem.weight.dtype).view(1, 3, 1, 1)
+    with torch.no_grad():
+        stem.weight.div_(std)
+        bn.running_mean.add_((stem.weight * mean).sum(dim=(1, 2, 3)))
+
+
+def build_model(arch: str, num_classes: int, pretrained: bool = False) -> nn.Module:
+    """Return the custom CNN or an ImageNet-pretrained timm backbone with a new head.
+
+    ``pretrained`` only matters for timm models: it loads ImageNet weights and folds
+    their input normalization into the stem. Exported checkpoints already contain the
+    folded weights, so rebuild them with ``pretrained=False`` before loading.
+    """
+    if arch == CUSTOM_ARCH:
+        return ImageWoofCNN(num_classes)
+
+    import timm
+
+    model = timm.create_model(arch, pretrained=pretrained, num_classes=num_classes)
+    if not hasattr(model, "conv_stem") or not hasattr(model, "global_pool"):
+        raise ValueError(f"Unsupported timm architecture '{arch}': expected an EfficientNet/MobileNet-style model.")
+    model.global_pool.pool = GlobalAvgPool()
+    if pretrained:
+        fold_input_normalization(model.conv_stem, model.bn1, model.pretrained_cfg["mean"], model.pretrained_cfg["std"])
+    return model

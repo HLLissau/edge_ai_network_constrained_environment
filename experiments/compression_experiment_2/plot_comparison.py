@@ -7,11 +7,15 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 BASE = Path(__file__).resolve().parent / "experiments/jpeg_degradation"
+EDGE_BASELINES = [
+    ("Custom CNN", 0.734),
+    ("MobileNetV2-0.5", 0.888),
+    ("MobileNetV4-small", 0.908),
+]
 
 
 def plot_results(output_dir: Path = BASE, show: bool = False):
     metrics = pd.read_csv(output_dir / "metrics.csv")
-    original = metrics.loc[metrics["Quality"] == "original"].iloc[0]
     compressed = metrics.loc[metrics["Quality"] != "original"].copy()
     compressed["Q"] = compressed["Quality"].str.removeprefix("quality_").astype(int)
     compressed = compressed.sort_values("Q", ascending=False)
@@ -30,7 +34,8 @@ def plot_results(output_dir: Path = BASE, show: bool = False):
             axis.plot(positions, overall, "s", label="Overall accuracy")
         else:
             axis.plot(positions, overall, "o-", label="Overall accuracy")
-        axis.axhline(original["Accuracy"], color="gray", linestyle="--", label="Original overall accuracy")
+        for model, accuracy in EDGE_BASELINES:
+            axis.axhline(accuracy, linestyle="--", label=f"Edge {model} ({accuracy:.1%})")
         axis.set_xticks(positions)
         axis.set_xticklabels([f"Q{quality}" for quality in positions], rotation=45, ha="right")
         axis.invert_xaxis()

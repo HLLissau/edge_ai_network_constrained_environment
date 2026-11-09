@@ -40,22 +40,22 @@ def infer_expected_label(image_path: Path) -> tuple[str, int, str]:
 
 
 def convert_image_to_rgb565(image_path: Path, output_path: Path | None = None) -> Path:
-    """Resize and convert a source image to the 320x240 raw RGB565 bytes expected by the edge upload port."""
+    """Cover-resize and centre-crop a source image to the 320x240 big-endian RGB565 frame the edge camera produces."""
     width, height = 320, 240
-    image = Image.open(image_path).convert("RGB").resize((width, height), Image.BILINEAR)
-    rgb = np.asarray(image, dtype=np.uint8)
+    image = Image.open(image_path).convert("RGB")
+    scale = max(width / image.width, height / image.height)
+    image = image.resize((round(image.width * scale), round(image.height * scale)), Image.BILINEAR)
+    left = round((image.width - width) / 2)
+    top = round((image.height - height) / 2)
+    rgb = np.asarray(image.crop((left, top, left + width, top + height)), dtype=np.uint8)
 
     red = (rgb[..., 0].astype(np.uint16) >> 3) & 0x1F
     green = (rgb[..., 1].astype(np.uint16) >> 2) & 0x3F
     blue = (rgb[..., 2].astype(np.uint16) >> 3) & 0x1F
     rgb565 = (red << 11) | (green << 5) | blue
 
-    payload = np.empty((rgb565.size, 2), dtype=np.uint8)
-    payload[:, 0] = rgb565.reshape(-1) & 0xFF
-    payload[:, 1] = (rgb565.reshape(-1) >> 8) & 0xFF
-
     target = output_path or image_path.with_suffix(".rgb565.raw")
-    target.write_bytes(payload.tobytes())
+    target.write_bytes(rgb565.astype(">u2").tobytes())
     return target
 
 

@@ -4,3 +4,4 @@ matplotlib
 pillow
 seaborn
 tensorflow>=2.16
+timm

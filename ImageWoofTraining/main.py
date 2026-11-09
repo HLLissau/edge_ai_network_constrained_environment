@@ -17,10 +17,13 @@ from torch.utils.data import DataLoader
 from dataset import ImageWoofDataset
 from distillation import distillation_loss, load_teacher_targets
 from export_model import export_reserved_holdout, save_export_artifacts
-from model_arch import ImageWoofCNN
+from model_arch import CUSTOM_ARCH, build_model
 from utils import ensure_dir, plot_confusion_matrix, write_json
 
 RANDOM_SEED = 42
+# "custom" is the from-scratch ImageWoofCNN; any other value is a timm model name
+# (e.g. "mobilenetv2_050.lamb_in1k") fine-tuned from ImageNet weights.
+ARCH = os.environ.get("IMAGEWOOF_ARCH", CUSTOM_ARCH).strip()
 INPUT_WIDTH = int(os.environ.get("IMAGEWOOF_INPUT_WIDTH", "224"))
 INPUT_HEIGHT = int(os.environ.get("IMAGEWOOF_INPUT_HEIGHT", "224"))
 UPLOAD_WIDTH = 320
@@ -37,6 +40,9 @@ CLASS_WEIGHT_MODE = os.environ.get("IMAGEWOOF_CLASS_WEIGHT", "off").strip().lowe
 DISTILLATION_WEIGHT = float(os.environ.get("IMAGEWOOF_DISTILLATION_WEIGHT", "0.2"))
 DISTILLATION_TEMPERATURE = float(os.environ.get("IMAGEWOOF_DISTILLATION_TEMPERATURE", "4.0"))
 TEACHER_TARGET_BATCH_SIZE = int(os.environ.get("IMAGEWOOF_TEACHER_BATCH_SIZE", "32"))
+RGB565_INPUT = os.environ.get("IMAGEWOOF_RGB565", "true").strip().lower() not in {
+    "0", "false", "no", "off"
+}
 EVALUATE_RESERVED = os.environ.get("IMAGEWOOF_EVALUATE_RESERVED", "true").strip().lower() not in {
     "0", "false", "no", "off"
 }
@@ -242,6 +248,7 @@ def main() -> None:
             width=INPUT_WIDTH,
             cache_path=TEACHER_TARGET_CACHE,
             batch_size=TEACHER_TARGET_BATCH_SIZE,
+            rgb565=RGB565_INPUT,
         )
 
     train_dataset = ImageWoofDataset(
@@ -252,10 +259,15 @@ def main() -> None:
         training=True,
         pad=AUGMENTATION_PAD,
         teacher_targets=teacher_targets,
+        rgb565=RGB565_INPUT,
     )
-    val_dataset = ImageWoofDataset(val_paths, val_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False)
+    val_dataset = ImageWoofDataset(
+        val_paths, val_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False, rgb565=RGB565_INPUT
+    )
     reserved_dataset = (
-        ImageWoofDataset(reserved_paths, reserved_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False)
+        ImageWoofDataset(
+            reserved_paths, reserved_labels, INPUT_HEIGHT, INPUT_WIDTH, training=False, rgb565=RGB565_INPUT
+        )
         if EVALUATE_RESERVED
         else None
     )
@@ -272,7 +284,7 @@ def main() -> None:
     class_weight = resolve_class_weight(train_labels)
     class_weight_tensor = torch.tensor(class_weight, dtype=torch.float32).to(device) if class_weight is not None else None
 
-    model = ImageWoofCNN(len(class_names)).to(device)
+    model = build_model(ARCH, len(class_names), pretrained=True).to(device)
     print(model)
     if DISTILLATION_WEIGHT > 0.0:
         print(
@@ -355,6 +367,8 @@ def main() -> None:
         input_height=INPUT_HEIGHT,
         output_dir=GEN_DIR,
         firmware_dir=FIRMWARE_DIR,
+        rgb565=RGB565_INPUT,
+        arch=ARCH,
     )
 
     if EVALUATE_RESERVED:
@@ -373,9 +387,13 @@ def main() -> None:
         GEN_DIR / "training_metadata.json",
         {
             "dataset_root": str(DATASET_ROOT),
+            "arch": ARCH,
+            "imagenet_pretrained": ARCH != CUSTOM_ARCH,
             "random_seed": RANDOM_SEED,
             "input_width": INPUT_WIDTH,
             "input_height": INPUT_HEIGHT,
+            "input_preprocessing": "cover resize, centre crop" + (", RGB565 round trip" if RGB565_INPUT else ""),
+            "rgb565_input": RGB565_INPUT,
             "batch_size": BATCH_SIZE,
             "validation_split": VALIDATION_SPLIT,
             "epochs": EPOCHS,

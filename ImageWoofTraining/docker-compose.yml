@@ -13,8 +13,11 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
       - OMP_NUM_THREADS=4
+      - TF_NUM_INTRAOP_THREADS=4
+      - TF_NUM_INTEROP_THREADS=1
+      - IMAGEWOOF_TEACHER_BATCH_SIZE=${IMAGEWOOF_TEACHER_BATCH_SIZE:-4}
     cpus: 16.0
-    mem_limit: 48g
+    mem_limit: 8g
     shm_size: 8g
     working_dir: /workspace/ImageWoofTraining
     command: python main.py

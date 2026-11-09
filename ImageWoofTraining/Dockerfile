@@ -18,6 +18,8 @@ COPY main.py .
 COPY export_model.py .
 COPY model_arch.py .
 COPY dataset.py .
+COPY distillation.py .
 COPY utils.py .
+COPY frames.py .
 
 CMD ["python", "main.py"]

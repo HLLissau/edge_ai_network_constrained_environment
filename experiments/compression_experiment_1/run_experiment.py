@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 # Configuration - UPDATE THIS TO YOUR IMAGE PATH
-DATA_PATH = Path("../../../data/imagewoof2-320/val")
+DATA_PATH = Path("../../data/imagewoof2-320/val")
 
 # Experiment directories
 BASE = Path("./experiments/jpeg_degradation")

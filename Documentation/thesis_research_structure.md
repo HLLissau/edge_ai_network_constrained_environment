@@ -127,11 +127,11 @@ size and latency come from the same inputs.
 ### E1 – Accuracy (ImageWoof holdout, 3,929 images)
 
 - Local model: int8 TFLite, **71.88%** on original images
-  ([metrics](../laptop/tools/compression_experiment_2/experiments/jpeg_degradation/metrics.csv)).
+  ([metrics](../experiments/compression_experiment_2/experiments/jpeg_degradation/metrics.csv)).
   Note: these saved results are from the 320×240-input model; current `main`
   documents a 224×224 model.
 - Remote proxy: ImageNet ResNet-50 restricted to the 10 classes, run locally
-  ([metrics](../laptop/tools/compression_experiment_1/experiments/jpeg_degradation/metrics.csv)).
+  ([metrics](../experiments/compression_experiment_1/experiments/jpeg_degradation/metrics.csv)).
   Quality 6: **77.70%**; quality 5: **69.81%**.
 - Crossover against the local uncompressed baseline lies between qualities 6 and 5.
   Pillow encoder, `optimize=True`; mean quality-6 size is about 3,132 bytes.
@@ -150,6 +150,124 @@ size and latency come from the same inputs.
   than the source files (mean 25,809 B) because the sources are already JPEG.
 - Accuracy was evaluated with desktop TensorFlow/TFLite, not on the ESP32-S3.
 
+#### Comparability check (2026-10-29)
+
+Deployed firmware model = `gen/imagewoof_model_distill02_224.tflite`
+(SHA-256 `b7b6652e…`, matches `models.c`). The saved E1 local results used the
+older `imagewoof_model_before_distillation_320x240.tflite` (`c1d15ace…`).
+Measured on the original holdout (3,929 images; `ILSVRC2012_val` subset n = 162):
+
+| Configuration | All | ILSVRC val subset |
+|---|---|---|
+| Local, deployed 224×224 int8, RGB | 74.12% | 80.25% |
+| Local, deployed 224×224 int8, RGB565 | 73.73% | 77.78% |
+| Local, deployed, PyTorch float (training log) | 74.45% | – |
+| Remote ResNet-50, stretch to 224×224 (as in E1) | 95.50% | 92.59% |
+| Remote ResNet-50, cover-resize + centre-crop 224×224 | 97.15% | 92.59% |
+| Remote ResNet-50, centre-crop 224×224, RGB565 | 97.17% | 92.59% |
+
+Pipeline facts relevant for a fair comparison:
+
+- Same 10 classes, same label order, same holdout (official ImageWoof `val`);
+  remote output restricted to the 10 ImageNet indices.
+- Student: trained on ImageWoof `train` with a 10% internal split for checkpoint
+  selection; distillation targets come from ResNet-50 on `train` only.
+- Student, distillation teacher and firmware all use cover-resize + centre-crop
+  224×224; E1 remote evaluation instead stretches the full image (aspect ratio lost).
+- E1 compresses the full ImageWoof-320 image, not the 224×224 frame that the
+  device transmits, so E1 bytes do not match E2 bytes.
+- Remaining inherent differences (state, do not remove): ImageNet training
+  overlap of ResNet-50, float32 vs int8, model size and compute.
+- Every model variant logs `reserved_accuracy` on the holdout; state that the
+  deployed variant was selected on the internal validation split, or the holdout
+  is no longer fully independent.
+- On-device preprocessing (RGB565, non-antialiased bilinear resize) differs
+  slightly from the Pillow path; `rgb565_upload` holdout files are stretched to
+  320×240, unlike the laptop evaluation.
+
+Recommended E1 protocol: centre-crop each holdout image to 224×224, apply RGB565
+quantisation, JPEG-encode that frame per quality, and feed the decoded 224×224
+image to both the deployed int8 model and ResNet-50. Report the ILSVRC val subset
+as a sensitivity check.
+
+#### Implemented matched-frame protocol (branch `accuracy-matched-frames`)
+
+Decisions: frame = central square → 224×224 big-endian RGB565; edge model
+retrained on RGB565-quantised frames; cloud JPEGs made with the firmware's
+`jpge` encoder compiled for the host.
+
+- `ImageWoofTraining/frames.py` defines the frame once; training, teacher
+  targets, holdout export, TFLite calibration and experiment 3 all use it.
+  `IMAGEWOOF_RGB565=true` (default) applies the RGB565 round trip with firmware
+  bit replication; the teacher cache is invalidated when the setting changes.
+- Fixed: RGB565 binaries (`save_rgb565_binary`, `upload_dataset_image.py`) were
+  little-endian, so UART-uploaded holdout frames had swapped colour bytes on
+  the device; now big-endian. The upload frame is cover-cropped to 320×240
+  instead of stretched.
+- `experiments/compression_experiment_3`: each edge int8 model on the RAW
+  frame (`edge_<name>_raw`), ResNet-50 on the RAW frame as decoded by the
+  laptop receiver (`cloud_raw`), and ResNet-50 on jpge JPEGs of the same
+  frame, quality 100–2 (`cloud_q<Q>`). Bytes are the actual transmitted sizes,
+  so E1 links to E2 through bytes/fragments. Metrics include a Wilson 95% CI
+  for every edge and cloud accuracy, per-model paired McNemar comparisons,
+  and the ILSVRC val subset.
+- **Offline rerun completed (2026-11-02):** all three RGB565 int8 models were
+  evaluated on the full 3,929-image holdout. Device flashing and on-device
+  measurement remain in E2. The run is reproducible with repeated
+  `--edge-model NAME=PATH` options; use `--edge-config NAME=PATH` for an export
+  config that is not named `export_config.json` beside its model.
+
+Full rerun (2026-11-02, matched RGB565 frames, firmware `jpge`, 244-byte
+fragments):
+
+| Variant | Accuracy (95% CI) | ILSVRC val | Mean bytes | Fragments |
+|---|---|---|---|---|
+| Cloud, RAW | 97.10% (96.53–97.58) | 92.6% | 100,352 | 412.0 |
+| Cloud, q15 | 91.78% (90.88–92.60) | 88.9% | 3,373 | 14.3 |
+| Cloud, q10 | 86.00% (84.88–87.05) | 85.2% | 2,732 | 11.7 |
+| Cloud, q8 | 80.30% (79.03–81.51) | 78.4% | 2,442 | 10.5 |
+| Cloud, q7 | 76.64% (75.29–77.93) | 72.2% | 2,301 | 9.9 |
+| Cloud, q6 | 69.05% (67.59–70.48) | 66.0% | 2,153 | 9.3 |
+
+Cloud remains above 95% through q50 (6,694 bytes). The full-holdout
+cloud/edge accuracy crossovers are model-dependent:
+
+- **Custom CNN (73.43%):** between q7 (76.64%, 2,301 bytes) and q6 (69.05%,
+  2,153 bytes), about 9–10 fragments.
+- **MobileNetV2-0.5 (88.80%):** between q15 (91.78%, 3,373 bytes) and q10
+  (86.00%, 2,732 bytes), about 12–14 fragments.
+- **MobileNetV4-conv-small (90.79%):** also between q15 and q10, with the
+  same byte/fragment range. At q15, cloud is only 0.99 percentage points
+  higher; the paired McNemar p-value is 0.0466.
+
+For these crossover comparisons, discordant counts are listed as cloud-only
+correct / edge-only correct: custom CNN at q7, 639/513 (p = 2.3e-4), and q6,
+530/702 (p = 1.1e-6); MobileNetV2-0.5 at q15, 270/153 (p = 1.4e-8), and q10,
+240/350 (p = 6.8e-6); MobileNetV4-conv-small at q15, 202/163 (p = 0.0466),
+and q10, 174/362 (p = 3.3e-16).
+
+On the 162-image ILSVRC validation subset, the crossovers shift to q8–q7 for
+the custom CNN (78.4% vs. 72.2%), q95–q90 for MobileNetV2-0.5 (93.2% vs.
+92.0%), and q20–q15 for MobileNetV4-conv-small (92.0% vs. 88.9%).
+
+#### Edge model candidates (2026-11-02 rerun, matched RGB565 frames, int8, all 3,929 holdout images)
+
+All students are distilled from ResNet-50 on RGB565 frames.
+ImageNet-pretrained backbones are fine-tuned with timm (`IMAGEWOOF_ARCH`).
+
+| Edge model | int8 holdout (95% CI) | Float | Worst class | Model size | MACs | TFLM arena |
+|---|---|---|---|---|---|---|
+| Custom CNN, from scratch | 73.43% (72.02–74.79) | 73.48% | 50.0% | 70 KB | 129 M | 1.52 MB |
+| **MobileNetV2-0.5 (deployed)** | **88.80% (87.78–89.75)** | 90.30% | 78.1% | 1.0 MB | 96 M | 1.32 MB |
+| MobileNetV4-conv-small | 90.79% (89.84–91.65) | 91.22% | 71.9% | 2.9 MB | 185 M | 0.93 MB |
+
+- **Pretrained backbones and leakage:** they have seen most holdout images
+  during ImageNet pretraining, as has the ResNet-50 cloud model. The
+  from-scratch CNN has not, so it is the leakage-free edge baseline.
+- **Quantization fixes:** the int8 export required two fixes.
+  - Global pooling must be written as sum × 1/N; `MEAN` reused the conv's scale
+    and collapsed the model to a single class.
+  - Residual adds need explicit annotation; otherwise they run in float.
 ### E2 – Image-transfer latency
 
 Results: [SF7](../laptop/results/sf7-crc-results.tex),

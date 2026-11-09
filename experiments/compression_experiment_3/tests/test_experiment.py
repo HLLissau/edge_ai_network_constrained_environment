@@ -1,0 +1,278 @@
+import io
+import json
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+import matplotlib
+matplotlib.use("Agg")
+from matplotlib.colors import to_rgba
+from matplotlib.figure import Figure
+import numpy as np
+import pandas as pd
+import pytest
+from PIL import Image
+
+EXPERIMENT = Path(__file__).resolve().parents[1]
+ROOT = EXPERIMENT.parents[1]
+sys.path.insert(0, str(EXPERIMENT))
+sys.path.insert(0, str(ROOT / "laptop"))
+import jpge_codec  # noqa: E402
+import plot_results  # noqa: E402
+import run_experiment  # noqa: E402
+from frames import model_frame, pack_rgb565_be, rgb565_round_trip, unpack_rgb565_be  # noqa: E402
+
+
+def random_rgb(height, width, seed=0):
+    return np.random.default_rng(seed).integers(0, 256, (height, width, 3), dtype=np.uint8)
+
+
+def test_rgb565_pack_is_big_endian_and_unpack_replicates_bits():
+    payload = pack_rgb565_be(np.array([[[255, 0, 0], [0, 255, 0], [0, 0, 255]]], dtype=np.uint8))
+    assert payload == bytes([0xF8, 0x00, 0x07, 0xE0, 0x00, 0x1F])
+    np.testing.assert_array_equal(
+        unpack_rgb565_be(payload, 1, 3), [[[255, 0, 0], [0, 255, 0], [0, 0, 255]]]
+    )
+    with pytest.raises(ValueError, match="RGB565 pixels"):
+        unpack_rgb565_be(payload, 2, 3)
+
+
+def test_frames_match_previous_edge_preprocessing():
+    sys.path.insert(0, str(ROOT / "experiments/compression_experiment_2"))
+    from batch_classify import prepare_image
+
+    for size in [(320, 240), (240, 320), (500, 320)]:
+        image = Image.fromarray(random_rgb(size[1], size[0]))
+        frame = np.asarray(model_frame(image, 224, 224), dtype=np.float32) / 255.0
+        np.testing.assert_array_equal(frame, prepare_image(image, 224, 224))
+        quantised = np.asarray(rgb565_round_trip(model_frame(image, 224, 224)), dtype=np.float32) / 255.0
+        np.testing.assert_array_equal(quantised, prepare_image(image, 224, 224, rgb565=True))
+
+
+def test_training_utils_write_firmware_byte_order(tmp_path):
+    from utils import save_rgb565_binary
+
+    rgb = random_rgb(4, 5)
+    save_rgb565_binary(tmp_path / "frame.bin", rgb)
+    assert (tmp_path / "frame.bin").read_bytes() == pack_rgb565_be(rgb)
+
+
+def test_training_dataset_applies_rgb565(tmp_path):
+    from dataset import ImageWoofDataset
+
+    path = tmp_path / "sample.png"
+    Image.fromarray(random_rgb(240, 320)).save(path)
+    tensor, _ = ImageWoofDataset([str(path)], [0], 224, 224, training=False, rgb565=True)[0]
+    expected = np.asarray(rgb565_round_trip(model_frame(Image.open(path), 224, 224)), dtype=np.float32) / 255.0
+    np.testing.assert_allclose(tensor.numpy().transpose(1, 2, 0), expected, atol=1e-7)
+    tensor, _ = ImageWoofDataset([str(path)], [0], 224, 224, training=True, rgb565=True)[0]
+    levels = np.unique(np.rint(tensor.numpy()[0] * 255).astype(int))
+    assert set(levels) <= {(v << 3) | (v >> 2) for v in range(32)}
+
+
+def test_teacher_cache_requires_matching_rgb565(tmp_path):
+    from distillation import load_teacher_targets
+
+    cache = tmp_path / "targets.npz"
+    targets = np.full((1, 2), 0.5, dtype=np.float32)
+    common = dict(image_paths=np.asarray(["a.jpg"]), class_indices=np.asarray([1, 2], dtype=np.int32),
+                  height=np.asarray(224, dtype=np.int32), width=np.asarray(224, dtype=np.int32), targets=targets)
+    arguments = dict(image_paths=["a.jpg"], labels=[0], class_indices=[1, 2], height=224, width=224,
+                     cache_path=cache, rgb565=True)
+    np.savez_compressed(cache, rgb565=np.asarray(True), **common)
+    np.testing.assert_array_equal(load_teacher_targets(**arguments).numpy(), targets)
+    for stale in ({}, {"rgb565": np.asarray(False)}):
+        np.savez_compressed(cache, **stale, **common)
+        with patch.dict(sys.modules, {"tensorflow": None}), pytest.raises(ImportError):
+            load_teacher_targets(**arguments)
+
+
+def test_receiver_conversion_matches_laptop_receiver():
+    from src.processor import _rgb565_to_rgb_bytes
+
+    frame = np.random.default_rng(1).integers(0, 65536, 224 * 224).astype(">u2").tobytes()
+    expected = np.frombuffer(_rgb565_to_rgb_bytes(frame), dtype=np.uint8).reshape(224, 224, 3)
+    np.testing.assert_array_equal(run_experiment.receiver_rgb(frame), expected)
+
+
+def test_jpge_encoder_matches_device_settings():
+    frame = pack_rgb565_be(np.asarray(model_frame(Image.fromarray(random_rgb(240, 320)), 224, 224)))
+    high = jpge_codec.encode_rgb565_be(frame, 224, 224, 90)
+    low = jpge_codec.encode_rgb565_be(frame, 224, 224, 10)
+    assert high == jpge_codec.encode_rgb565_be(frame, 224, 224, 90)
+    assert len(low) < len(high)
+    with Image.open(io.BytesIO(high)) as image:
+        assert image.size == (224, 224) and image.mode == "RGB"
+        from PIL import JpegImagePlugin
+
+        assert JpegImagePlugin.get_sampling(image) == 2  # 4:2:0, jpge H2V2
+    assert run_experiment.decode_jpeg(high).shape == (224, 224, 3)
+    with pytest.raises(ValueError, match="RGB565 bytes"):
+        jpge_codec.encode_rgb565_be(frame[:-2], 224, 224, 90)
+    with pytest.raises(ValueError, match="2-100"):
+        jpge_codec.encode_rgb565_be(frame, 224, 224, 1)
+
+
+def test_statistics():
+    assert run_experiment.mcnemar_exact(0, 0) == 1.0
+    assert run_experiment.mcnemar_exact(10, 0) == pytest.approx(2 * 0.5**10)
+    low, high = run_experiment.wilson_interval(50, 100)
+    assert low < 0.5 < high
+
+
+@pytest.mark.parametrize("show", [False, True])
+@pytest.mark.parametrize("edge_models", [None, ["mobilenetv2-050", "mobilenetv4-small"]])
+def test_separate_plots_have_their_own_legends(tmp_path, show, edge_models):
+    pd.DataFrame(
+        [
+            ["edge_custom-cnn_raw", "custom-cnn", None, 3929, .734, .720, .748, 100352],
+            ["edge_mobilenetv2-050_raw", "mobilenetv2-050", None, 3929, .888, .878, .897, 100352],
+            ["edge_mobilenetv4-small_raw", "mobilenetv4-small", None, 3929, .908, .898, .917, 100352],
+            ["cloud_raw", "cloud", None, 3929, .971, .965, .976, 100352],
+            ["cloud_q10", "cloud", 10, 3929, .860, .849, .871, 2732],
+            ["cloud_q90", "cloud", 90, 3929, .967, .961, .972, 16259],
+        ],
+        columns=["Variant", "Model", "Quality", "Images", "Accuracy",
+                 "AccuracyCI95Low", "AccuracyCI95High", "MeanBytes"],
+    ).to_csv(tmp_path / "metrics.csv", index=False)
+    metrics_before = (tmp_path / "metrics.csv").read_bytes()
+    plot_output = tmp_path / "mobilenets" if edge_models is not None else None
+    figure_output = plot_output if plot_output is not None else tmp_path
+    expected_edges = [
+        ("custom-cnn", 73.4, plot_results.EDGE_COLORS[0]),
+        ("mobilenetv2-050", 88.8, plot_results.EDGE_COLORS[1]),
+        ("mobilenetv4-small", 90.8, plot_results.EDGE_COLORS[2]),
+    ]
+    if edge_models is not None:
+        expected_edges = [edge for edge in expected_edges if edge[0] in edge_models]
+        for filename in ("accuracy_vs_bytes.png", "accuracy_vs_quality.png"):
+            (tmp_path / filename).write_bytes(b"existing plot")
+    figures = {}
+    savefig = Figure.savefig
+
+    def capture_figure(figure, path, **kwargs):
+        figures[Path(path).name] = figure
+        savefig(figure, path, **kwargs)
+
+    with patch.object(Figure, "savefig", capture_figure), patch.object(plot_results.plt, "show") as display:
+        result = plot_results.plot_results(
+            tmp_path, show=show, edge_models=edge_models, plot_output=plot_output,
+        )
+    assert result == figure_output / "accuracy_vs_bytes.png"
+    assert set(figures) == {"accuracy_vs_bytes.png", "accuracy_vs_quality.png"}
+    assert display.call_count == int(show)
+    assert (tmp_path / "metrics.csv").read_bytes() == metrics_before
+    if plot_output is not None:
+        for filename in figures:
+            assert (tmp_path / filename).read_bytes() == b"existing plot"
+    for filename, figure in figures.items():
+        assert len(figure.axes) == 1
+        axis = figure.axes[0]
+        legend = axis.get_legend()
+        assert legend is not None
+        assert [text.get_text() for text in legend.get_texts()] == [
+            "Cloud ResNet-50",
+            *[f"Edge {name}, RAW frame" for name, _, _ in expected_edges],
+            "Cloud ResNet-50, RAW frame",
+        ]
+        colors = [to_rgba(line.get_color()) for line in axis.lines]
+        assert len(set(colors)) == len(colors)
+        assert colors == [
+            to_rgba(plot_results.CLOUD_COLOR),
+            *[to_rgba(color) for _, _, color in expected_edges],
+            to_rgba(plot_results.CLOUD_RAW_COLOR),
+        ]
+        assert [to_rgba(line.get_color()) for line in legend.get_lines()] == colors
+        np.testing.assert_allclose(axis.lines[0].get_ydata(), [96.7, 86.0])
+        np.testing.assert_allclose(
+            [line.get_ydata()[0] for line in axis.lines[1:]],
+            [*[accuracy for _, accuracy, _ in expected_edges], 97.1],
+        )
+        assert len(axis.collections) == 1
+        np.testing.assert_allclose(axis.collections[0].get_facecolor()[0, :3], colors[0][:3])
+        assert not plot_results.plt.fignum_exists(figure.number)
+        with Image.open(figure_output / filename) as image:
+            image.verify()
+    bytes_axis = figures["accuracy_vs_bytes.png"].axes[0]
+    quality_axis = figures["accuracy_vs_quality.png"].axes[0]
+    assert [to_rgba(line.get_color()) for line in bytes_axis.lines] == [
+        to_rgba(line.get_color()) for line in quality_axis.lines
+    ]
+    assert bytes_axis.get_xscale() == "log"
+    assert bytes_axis.get_xlabel() == "Mean transmitted image bytes (log scale)"
+    assert not bytes_axis.xaxis_inverted()
+    np.testing.assert_array_equal(bytes_axis.lines[0].get_xdata(), [16259, 2732])
+    assert quality_axis.get_xscale() == "linear"
+    assert quality_axis.get_xlabel() == "JPEG quality"
+    assert quality_axis.xaxis_inverted()
+    np.testing.assert_array_equal(quality_axis.lines[0].get_xdata(), [90, 10])
+
+
+@pytest.mark.parametrize(
+    "edge_models, message",
+    [
+        ([], "Select at least one edge model"),
+        (["missing"], "Unknown edge models: missing"),
+        (["mobilenetv2-050", "missing"], "Unknown edge models: missing"),
+    ],
+)
+def test_plot_rejects_invalid_edge_selection(tmp_path, edge_models, message):
+    pd.DataFrame(
+        [{"Variant": "edge_mobilenetv2-050_raw", "Model": "mobilenetv2-050"}],
+    ).to_csv(tmp_path / "metrics.csv", index=False)
+    plot_output = tmp_path / "plots"
+    with pytest.raises(ValueError, match=message):
+        plot_results.plot_results(tmp_path, edge_models=edge_models, plot_output=plot_output)
+    assert not plot_output.exists()
+
+
+def test_end_to_end(tmp_path):
+    dataset = tmp_path / "input"
+    for index, (_, synset, _) in enumerate(run_experiment.IMAGEWOOF_CLASSES):
+        folder = dataset / synset
+        folder.mkdir(parents=True)
+        Image.fromarray(random_rgb(240, 320, index)).save(folder / f"ILSVRC2012_val_{index}.JPEG")
+        Image.fromarray(random_rgb(320, 240, index + 50)).save(folder / f"{synset}_{index}.JPEG")
+    output = tmp_path / "output"
+    arguments = ["run_experiment", "--input", str(dataset), "--output", str(output), "--limit-per-class", "2",
+                 "--qualities", "90", "10", "--keep-jpeg", "--threads", "2",
+                 "--edge-model", f"custom-cnn={run_experiment.DEFAULT_MODEL}",
+                 "--edge-config", f"custom-cnn={run_experiment.DEFAULT_CONFIG}",
+                 "--edge-model", f"mobile-test={run_experiment.DEFAULT_MODEL}"]
+    with patch.object(sys, "argv", arguments):
+        run_experiment.main()
+    metrics = pd.read_csv(output / "metrics.csv")
+    assert metrics["Variant"].tolist() == [
+        "edge_custom-cnn_raw", "edge_mobile-test_raw", "cloud_raw", "cloud_q90", "cloud_q10"
+    ]
+    assert (metrics["Images"] == 20).all()
+    assert (metrics["IlsvrcValImages"] == 10).all()
+    assert metrics.loc[0, "MeanBytes"] == 224 * 224 * 2
+    assert metrics.loc[0, "MeanFragments"] == np.ceil(224 * 224 * 2 / 244)
+    assert metrics.loc[2, "OnlyCloudCorrectVs_custom-cnn"] == metrics.loc[2, "OnlyCloudCorrectVs_mobile-test"]
+    assert metrics.loc[2, "OnlyEdgeCorrectVs_custom-cnn"] == metrics.loc[2, "OnlyEdgeCorrectVs_mobile-test"]
+    assert metrics.loc[2, "McNemarPValueVs_custom-cnn"] == metrics.loc[2, "McNemarPValueVs_mobile-test"]
+    assert metrics.loc[3, "MeanBytes"] < metrics.loc[2, "MeanBytes"]
+    records = json.loads((output / "results/cloud_q10.json").read_text())
+    assert len(records) == 20 and len(records[0]["scores"]) == 10
+    assert len(list((output / "jpeg").rglob("*.jpg"))) == 40
+    metadata = json.loads((output / "metadata.json").read_text())
+    assert metadata["frame"]["raw_bytes"] == 100352
+    assert len(metadata["edge_models"]) == 2
+    assert metadata["edge_models"][0]["input_shape"][-2:] == [224, 224]
+    assert metadata["edge_models"][0]["config"] == str(run_experiment.DEFAULT_CONFIG.resolve())
+    for filename in ("accuracy_vs_bytes.png", "accuracy_vs_quality.png"):
+        with Image.open(output / filename) as image:
+            assert image.width > 100
+
+
+def test_invalid_arguments():
+    with patch.object(sys, "argv", ["run_experiment", "--qualities", "1"]), pytest.raises(SystemExit):
+        run_experiment.main()
+
+
+def test_unknown_class(tmp_path):
+    (tmp_path / "unknown").mkdir()
+    Image.new("RGB", (5, 5)).save(tmp_path / "unknown/a.jpg")
+    with pytest.raises(ValueError, match="Unknown class"):
+        run_experiment.discover_samples(tmp_path)

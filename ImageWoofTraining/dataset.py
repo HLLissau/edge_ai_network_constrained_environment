@@ -7,21 +7,15 @@ import torchvision.transforms.functional as TF
 import torch
 from torch.utils.data import Dataset
 
-
-def resize_image_to_cover(image: Image.Image, height: int, width: int) -> Image.Image:
-    scale = max(width / image.width, height / image.height)
-    resized_size = (round(image.width * scale), round(image.height * scale))
-    return image.resize(resized_size, Image.BILINEAR)
-
-
-def center_crop_image(image: Image.Image, height: int, width: int) -> Image.Image:
-    left = round((image.width - width) / 2)
-    top = round((image.height - height) / 2)
-    return image.crop((left, top, left + width, top + height))
+from frames import center_crop_image, resize_image_to_cover, rgb565_round_trip
 
 
 class ImageWoofDataset(Dataset):
-    """Reads JPEGs from disk and applies the same augmentations as the previous tf.data pipeline."""
+    """Reads JPEGs from disk and applies the same augmentations as the previous tf.data pipeline.
+
+    With ``rgb565`` enabled, every sample is reduced to the device's RGB565 colour
+    precision after cropping and augmentation, matching on-device inference input.
+    """
 
     def __init__(
         self,
@@ -32,6 +26,7 @@ class ImageWoofDataset(Dataset):
         training: bool,
         pad: int = 8,
         teacher_targets: torch.Tensor | None = None,
+        rgb565: bool = False,
     ):
         self.paths = paths
         self.labels = labels
@@ -40,6 +35,7 @@ class ImageWoofDataset(Dataset):
         self.training = training
         self.pad = pad
         self.teacher_targets = teacher_targets
+        self.rgb565 = rgb565
 
     def __len__(self) -> int:
         return len(self.paths)
@@ -64,6 +60,9 @@ class ImageWoofDataset(Dataset):
             image = TF.adjust_saturation(image, random.uniform(0.9, 1.1))
         else:
             image = center_crop_image(image, self.height, self.width)
+
+        if self.rgb565:
+            image = rgb565_round_trip(image)
 
         tensor = TF.to_tensor(image)  # float32 in [0, 1], shape CHW
         if self.teacher_targets is not None:

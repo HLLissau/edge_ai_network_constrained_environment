@@ -11,6 +11,7 @@
 #include "inference.h"
 #include "models.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "imagewoof_labels.h"
 
 static const char* TAG = "InferenceWrapper";
@@ -67,11 +68,17 @@ extern "C" bool inference_wrapper_run(const uint8_t *frame_buffer, inference_res
         return false;
     }
 
+    const int64_t t_start_us = esp_timer_get_time();
     image_preprocess(frame_buffer, s_rgb_buffer, s_resized_buffer, s_input_tensor);
     inference_set_input(s_input_tensor);
+    const int64_t t_preprocessed_us = esp_timer_get_time();
 
     float prediction[NUM_CLASSES] = {0.0f};
-    if (!inference_predict(prediction)) {
+    const bool predicted = inference_predict(prediction);
+    const int64_t t_end_us = esp_timer_get_time();
+    ESP_LOGI(TAG, "Timing: preprocess=%lld us, invoke=%lld us",
+             (long long)(t_preprocessed_us - t_start_us), (long long)(t_end_us - t_preprocessed_us));
+    if (!predicted) {
         ESP_LOGE(TAG, "Inference failed");
         result->class_name = s_error_name;
         result->accuracy = 0.0f;
