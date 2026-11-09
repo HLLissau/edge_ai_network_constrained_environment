@@ -1,0 +1,23 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "sf7",
+      "displayName": "LoRa experiment: SF7",
+      "binaryDir": "build/sf7",
+      "cacheVariables": {
+        "SDKCONFIG": "build/sf7/sdkconfig",
+        "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.sf7"
+      }
+    },
+    {
+      "name": "sf12",
+      "displayName": "LoRa experiment: SF12",
+      "binaryDir": "build/sf12",
+      "cacheVariables": {
+        "SDKCONFIG": "build/sf12/sdkconfig",
+        "SDKCONFIG_DEFAULTS": "sdkconfig.defaults;sdkconfig.defaults.sf12"
+      }
+    }
+  ]
+}

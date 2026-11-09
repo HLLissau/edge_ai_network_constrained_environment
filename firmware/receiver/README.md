@@ -4,7 +4,7 @@
 
 ## Overview
 
-This firmware runs on the **ESP32S3 receiver device** using **ESP-IDF** (Espressif IoT Development Framework). It receives JSON messages from the edge device over LoRa (RFM96W 433 MHz) and forwards them to the laptop via UART-over-USB for processing and storage in PostgreSQL. The active project direction is the ImageWoof edge-classification workflow, where the receiver acts as the LoRa-to-UART bridge between the trained classifier and the laptop ingestion layer.
+This firmware runs on the **ESP32S3 receiver device** using **ESP-IDF** (Espressif IoT Development Framework). The `bridge_v1` baseline receives JSON messages from the edge device over LoRa (RFM96W 433 MHz) and forwards them to the laptop over USB CDC for processing and storage in PostgreSQL. The isolated `bridge_v2` app contains the tagged image-transfer experiment receiver.
 
 **✅ Status: Built, flashed, and forwarding messages in validation mode**
 - Hardware: ESP32S3 receiver connected on COM6
@@ -22,9 +22,9 @@ firmware/
 ├── receiver/
 │   ├── CMakeLists.txt
 │   ├── CMakePresets.json
-│   ├── apps/bridge_v1/main/
-│   │   ├── CMakeLists.txt
-│   │   └── receiver_main.c     # LoRa receiver -> USB CDC bridge
+│   ├── apps/
+│   │   ├── bridge_v1/main/     # Baseline LoRa receiver -> USB CDC bridge
+│   │   └── bridge_v2/          # Isolated image-transfer experiment receiver
 │   ├── main/CMakeLists.txt     # Selects the app named by FIRMWARE_APP
 │   └── components/             # Configuration, statistics, and USB CDC
 └── common/                     # Shared LoRa and message components
@@ -136,6 +136,23 @@ cd $IDF_PATH/components
 ```bash
 idf.py --preset bridge_v1 build
 ```
+
+### Build the versioned image-transfer experiment
+
+The tagged experiment receiver uses its own ESP-IDF project root and does not
+change the `bridge_v1` baseline. Build the matching receiver profile from
+`apps/bridge_v2`:
+
+```bash
+cd firmware/receiver/apps/bridge_v2
+idf.py --preset sf7 build
+# or
+idf.py --preset sf12 build
+```
+
+Pair `sf7` with the edge `lora_experiment` `sf7` preset, or `sf12` with `sf12`.
+Do not mix profiles; the radio settings must match at both ends of the LoRa link.
+See the edge README for the corresponding edge build commands.
 
 ## Configuration
 

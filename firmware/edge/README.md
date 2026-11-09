@@ -13,9 +13,9 @@ firmware/
 ├── edge/
 │   ├── CMakeLists.txt
 │   ├── CMakePresets.json
-│   ├── apps/infer_only/main/
-│   │   ├── CMakeLists.txt
-│   │   └── edge_main.c         # USB upload -> inference -> LoRa result
+│   ├── apps/
+│   │   ├── infer_only/main/    # USB image upload -> inference -> LoRa result
+│   │   └── lora_experiment/    # Isolated image-transfer experiment (SF7/SF12)
 │   ├── main/CMakeLists.txt     # Selects the app named by FIRMWARE_APP
 │   ├── components/             # Camera, configuration, and inference
 │   └── docs/
@@ -81,6 +81,23 @@ idf.py --preset infer_only build
 idf.py --preset infer_only --port COM3 flash
 idf.py --preset infer_only --port COM3 monitor
 ```
+
+## Versioned LoRa Image-Transfer Experiment
+
+The tagged image-transfer experiment is an isolated ESP-IDF project under
+`apps/lora_experiment`; it does not replace the `infer_only` baseline. Build the
+edge profile from that project root:
+
+```bash
+cd firmware/edge/apps/lora_experiment
+idf.py --preset sf7 build
+# or
+idf.py --preset sf12 build
+```
+
+Use the receiver `bridge_v2` project with the matching spreading-factor preset.
+Pair SF7 with SF7 and SF12 with SF12; these presets keep the experiment radio
+settings aligned across the link. See the receiver README for its build commands.
 
 ## Configuration
 

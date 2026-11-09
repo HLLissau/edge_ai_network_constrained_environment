@@ -1,0 +1,5 @@
+## IDF Component Manager Manifest File
+dependencies:
+  espressif/esp-tflite-micro: "*"
+  idf:
+    version: ">=4.1.0"

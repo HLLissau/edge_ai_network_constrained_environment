@@ -1,0 +1,293 @@
+#include "message_protocol.h"
+
+#include <string.h>
+#include <stdio.h>
+
+#define MESSAGE_MAGIC_0 0x4C
+#define MESSAGE_MAGIC_1 0x52
+#define MESSAGE_VERSION 2
+
+static void write_u16(uint8_t *buffer, uint16_t value)
+{
+    buffer[0] = (uint8_t)(value >> 8);
+    buffer[1] = (uint8_t)value;
+}
+
+static uint32_t read_u32(const uint8_t *buffer)
+{
+    return ((uint32_t)buffer[0] << 24) | ((uint32_t)buffer[1] << 16) |
+           ((uint32_t)buffer[2] << 8) | buffer[3];
+}
+
+static uint16_t read_u16(const uint8_t *buffer)
+{
+    return ((uint16_t)buffer[0] << 8) | buffer[1];
+}
+
+static void write_u32(uint8_t *buffer, uint32_t value)
+{
+    buffer[0] = (uint8_t)(value >> 24);
+    buffer[1] = (uint8_t)(value >> 16);
+    buffer[2] = (uint8_t)(value >> 8);
+    buffer[3] = (uint8_t)value;
+}
+
+static bool encode_packet(uint8_t *packet, size_t packet_size, message_type_t type,
+                          uint16_t message_id, uint16_t fragment_index, uint16_t fragment_count,
+                          const uint8_t *payload, size_t payload_length, size_t *encoded_length)
+{
+    if (packet == NULL || (payload == NULL && payload_length != 0) || encoded_length == NULL ||
+        payload_length > MESSAGE_MAX_PAYLOAD_SIZE ||
+        packet_size < MESSAGE_HEADER_SIZE + payload_length || fragment_count == 0 || fragment_index >= fragment_count) {
+        return false;
+    }
+
+    packet[0] = MESSAGE_MAGIC_0;
+    packet[1] = MESSAGE_MAGIC_1;
+    packet[2] = MESSAGE_VERSION;
+    packet[3] = (uint8_t)type;
+    write_u16(&packet[4], message_id);
+    write_u16(&packet[6], fragment_index);
+    write_u16(&packet[8], fragment_count);
+    packet[10] = (uint8_t)payload_length;
+    if (payload_length != 0) {
+        memcpy(&packet[MESSAGE_HEADER_SIZE], payload, payload_length);
+    }
+    *encoded_length = MESSAGE_HEADER_SIZE + payload_length;
+    return true;
+}
+
+bool message_encode_result(uint8_t *packet, size_t packet_size, uint16_t message_id,
+                           const char *label, uint16_t confidence_per_mille,
+                           size_t *encoded_length)
+{
+    if (label == NULL) {
+        return false;
+    }
+
+    size_t label_length = strnlen(label, MESSAGE_MAX_RESULT_LABEL_LENGTH + 1);
+    if (label_length == 0 || label_length > MESSAGE_MAX_RESULT_LABEL_LENGTH) {
+        return false;
+    }
+
+    uint8_t payload[MESSAGE_MAX_RESULT_LABEL_LENGTH + 3];
+    payload[0] = (uint8_t)label_length;
+    memcpy(&payload[1], label, label_length);
+    write_u16(&payload[label_length + 1], confidence_per_mille);
+    return encode_packet(packet, packet_size, MESSAGE_TYPE_RESULT, message_id, 0, 1, payload,
+                         label_length + 3, encoded_length);
+}
+
+bool message_encode_image_fragment(uint8_t *packet, size_t packet_size, uint16_t message_id,
+                                   uint16_t fragment_index, uint16_t fragment_count,
+                                   const uint8_t *image_data, size_t image_data_length,
+                                   size_t *encoded_length)
+{
+    return encode_packet(packet, packet_size, MESSAGE_TYPE_IMAGE, message_id, fragment_index,
+                         fragment_count, image_data, image_data_length, encoded_length);
+}
+
+bool message_encode_image_metadata(uint8_t *packet, size_t packet_size, uint16_t message_id,
+                                   const message_image_metadata_t *metadata, size_t *encoded_length)
+{
+    if (metadata == NULL || metadata->image_size == 0 || metadata->image_size > MESSAGE_MAX_IMAGE_SIZE ||
+        (metadata->image_format != MESSAGE_IMAGE_FORMAT_RAW &&
+         metadata->image_format != MESSAGE_IMAGE_FORMAT_JPEG) ||
+        (metadata->image_format == MESSAGE_IMAGE_FORMAT_RAW && metadata->jpeg_quality != 0) ||
+        (metadata->has_retry_metrics &&
+         (metadata->ack_timeout_ms == 0 || metadata->data_ack_timeouts > metadata->data_retries)) ||
+        (metadata->image_format == MESSAGE_IMAGE_FORMAT_JPEG &&
+         (metadata->jpeg_quality < 2 || metadata->jpeg_quality > 100))) {
+        return false;
+    }
+
+    uint8_t payload[MESSAGE_IMAGE_METADATA_SIZE];
+    write_u32(&payload[0], metadata->image_size);
+    payload[4] = (uint8_t)metadata->image_format;
+    payload[5] = metadata->jpeg_quality;
+    write_u32(&payload[6], metadata->sender_elapsed_ms);
+    write_u16(&payload[10], metadata->data_retries);
+    write_u16(&payload[12], metadata->data_ack_timeouts);
+    write_u32(&payload[14], metadata->ack_timeout_ms);
+    return encode_packet(packet, packet_size, MESSAGE_TYPE_IMAGE_METADATA, message_id, 0, 1, payload,
+                         metadata->has_retry_metrics ? sizeof(payload) : MESSAGE_IMAGE_METADATA_LEGACY_SIZE,
+                         encoded_length);
+}
+
+bool message_encode_ack(uint8_t *packet, size_t packet_size, uint16_t message_id,
+                        uint16_t fragment_index, uint16_t fragment_count, size_t *encoded_length)
+{
+    return encode_packet(packet, packet_size, MESSAGE_TYPE_ACK, message_id, fragment_index,
+                         fragment_count, NULL, 0, encoded_length);
+}
+
+bool message_encode_start(uint8_t *packet, size_t packet_size, uint16_t command_id, size_t *encoded_length)
+{
+    return encode_packet(packet, packet_size, MESSAGE_TYPE_START, command_id, 0, 1, NULL, 0, encoded_length);
+}
+
+bool message_encode_experiment_status(uint8_t *packet, size_t packet_size, uint16_t command_id,
+                                      message_experiment_status_t status, size_t *encoded_length)
+{
+    if (status < MESSAGE_EXPERIMENT_ACCEPTED || status > MESSAGE_EXPERIMENT_UNREACHABLE) {
+        return false;
+    }
+    uint8_t payload = (uint8_t)status;
+    return encode_packet(packet, packet_size, MESSAGE_TYPE_EXPERIMENT_STATUS, command_id, 0, 1,
+                         &payload, 1, encoded_length);
+}
+
+bool message_decode(const uint8_t *packet, size_t packet_length, message_packet_t *message)
+{
+    if (packet == NULL || message == NULL || packet_length < MESSAGE_HEADER_SIZE ||
+        packet[0] != MESSAGE_MAGIC_0 || packet[1] != MESSAGE_MAGIC_1 || packet[2] != MESSAGE_VERSION ||
+        (packet[3] != MESSAGE_TYPE_RESULT && packet[3] != MESSAGE_TYPE_IMAGE &&
+         packet[3] != MESSAGE_TYPE_ACK && packet[3] != MESSAGE_TYPE_IMAGE_METADATA &&
+         packet[3] != MESSAGE_TYPE_START && packet[3] != MESSAGE_TYPE_EXPERIMENT_STATUS) ||
+        packet[10] != packet_length - MESSAGE_HEADER_SIZE) {
+        return false;
+    }
+
+    uint16_t fragment_index = read_u16(&packet[6]);
+    uint16_t fragment_count = read_u16(&packet[8]);
+    if (fragment_count == 0 || fragment_index >= fragment_count) {
+        return false;
+    }
+    if (packet[3] == MESSAGE_TYPE_START &&
+        (fragment_index != 0 || fragment_count != 1 || packet[10] != 0)) {
+        return false;
+    }
+    if (packet[3] == MESSAGE_TYPE_EXPERIMENT_STATUS &&
+        (fragment_index != 0 || fragment_count != 1 || packet[10] != 1 ||
+         packet[MESSAGE_HEADER_SIZE] < MESSAGE_EXPERIMENT_ACCEPTED ||
+         packet[MESSAGE_HEADER_SIZE] > MESSAGE_EXPERIMENT_UNREACHABLE)) {
+        return false;
+    }
+
+    message->type = (message_type_t)packet[3];
+    message->message_id = read_u16(&packet[4]);
+    message->fragment_index = fragment_index;
+    message->fragment_count = fragment_count;
+    message->payload = &packet[MESSAGE_HEADER_SIZE];
+    message->payload_length = packet[10];
+    return true;
+}
+
+bool message_decode_image_metadata(const message_packet_t *message, message_image_metadata_t *metadata)
+{
+    if (message == NULL || metadata == NULL || message->type != MESSAGE_TYPE_IMAGE_METADATA ||
+        message->fragment_index != 0 || message->fragment_count != 1 ||
+        (message->payload_length != MESSAGE_IMAGE_METADATA_SIZE &&
+         message->payload_length != MESSAGE_IMAGE_METADATA_LEGACY_SIZE)) {
+        return false;
+    }
+
+    metadata->image_size = read_u32(&message->payload[0]);
+    metadata->image_format = (message_image_format_t)message->payload[4];
+    metadata->jpeg_quality = message->payload[5];
+    metadata->sender_elapsed_ms = read_u32(&message->payload[6]);
+    metadata->has_retry_metrics = message->payload_length == MESSAGE_IMAGE_METADATA_SIZE;
+    metadata->data_retries = metadata->has_retry_metrics ? read_u16(&message->payload[10]) : 0;
+    metadata->data_ack_timeouts = metadata->has_retry_metrics ? read_u16(&message->payload[12]) : 0;
+    metadata->ack_timeout_ms = metadata->has_retry_metrics ? read_u32(&message->payload[14]) : 0;
+    if (metadata->has_retry_metrics &&
+        (metadata->ack_timeout_ms == 0 || metadata->data_ack_timeouts > metadata->data_retries)) {
+        return false;
+    }
+    return metadata->image_size > 0 && metadata->image_size <= MESSAGE_MAX_IMAGE_SIZE &&
+           ((metadata->image_format == MESSAGE_IMAGE_FORMAT_RAW && metadata->jpeg_quality == 0) ||
+            (metadata->image_format == MESSAGE_IMAGE_FORMAT_JPEG &&
+             metadata->jpeg_quality >= 2 && metadata->jpeg_quality <= 100));
+}
+
+bool message_image_fragment_is_valid(const message_packet_t *message)
+{
+    const size_t maximum_fragments =
+        (MESSAGE_MAX_IMAGE_SIZE + MESSAGE_MAX_PAYLOAD_SIZE - 1) / MESSAGE_MAX_PAYLOAD_SIZE;
+    if (message == NULL || message->type != MESSAGE_TYPE_IMAGE ||
+        message->fragment_count == 0 || message->fragment_count > maximum_fragments ||
+        message->fragment_index >= message->fragment_count ||
+        message->payload == NULL || message->payload_length == 0 ||
+        message->payload_length > MESSAGE_MAX_PAYLOAD_SIZE) {
+        return false;
+    }
+    const size_t offset = (size_t)message->fragment_index * MESSAGE_MAX_PAYLOAD_SIZE;
+    return offset + message->payload_length <= MESSAGE_MAX_IMAGE_SIZE &&
+           (message->fragment_index + 1 == message->fragment_count ||
+            message->payload_length == MESSAGE_MAX_PAYLOAD_SIZE);
+}
+
+bool message_format_image_measurements(char *json, size_t capacity, uint16_t message_id,
+                                        uint32_t receive_duration_ms,
+                                        const message_image_metadata_t *metadata, size_t *json_length)
+{
+    if (json == NULL || capacity == 0 || metadata == NULL || json_length == NULL ||
+        metadata->image_size == 0 || metadata->image_size > MESSAGE_MAX_IMAGE_SIZE ||
+        (metadata->image_format != MESSAGE_IMAGE_FORMAT_RAW &&
+         metadata->image_format != MESSAGE_IMAGE_FORMAT_JPEG) ||
+        (metadata->has_retry_metrics &&
+         (metadata->ack_timeout_ms == 0 || metadata->data_ack_timeouts > metadata->data_retries))) {
+        return false;
+    }
+
+    const bool is_raw = metadata->image_format == MESSAGE_IMAGE_FORMAT_RAW;
+    char quality[4] = "0";
+    if (!is_raw) {
+        snprintf(quality, sizeof(quality), "%u", metadata->jpeg_quality);
+    }
+    char retry_fields[192] = "";
+    if (metadata->has_retry_metrics) {
+        const int length = snprintf(retry_fields, sizeof(retry_fields),
+                                    ",\"data_retries\":%u,\"data_ack_timeouts\":%u,"
+                                    "\"ack_timeout_ms\":%lu,\"expected_retry_delay_ms\":%llu",
+                                    metadata->data_retries, metadata->data_ack_timeouts,
+                                    (unsigned long)metadata->ack_timeout_ms,
+                                    (unsigned long long)metadata->data_ack_timeouts *
+                                        metadata->ack_timeout_ms);
+        if (length < 0 || (size_t)length >= sizeof(retry_fields)) {
+            return false;
+        }
+    }
+    const int length = snprintf(json, capacity,
+                                "{\"image_number\":%u,\"image_size_bytes\":%lu,"
+                                "\"transfer_duration_ms\":%lu,\"image_type\":\"%s\","
+                                "\"jpeg_quality\":%s,\"compression_ratio\":%.6f,"
+                                "\"raw_size_bytes\":%u,\"sender_elapsed_ms\":%lu%s}",
+                                message_id, (unsigned long)metadata->image_size,
+                                (unsigned long)receive_duration_ms, is_raw ? "RAW" : "JPEG",
+                                is_raw ? "null" : quality,
+                                (double)MESSAGE_RAW_IMAGE_SIZE / metadata->image_size,
+                                MESSAGE_RAW_IMAGE_SIZE, (unsigned long)metadata->sender_elapsed_ms,
+                                retry_fields);
+    if (length < 0 || (size_t)length >= capacity) {
+        return false;
+    }
+    *json_length = (size_t)length;
+    return true;
+}
+
+bool message_encode_uart_image_header(uint8_t header[MESSAGE_UART_IMAGE_HEADER_SIZE], uint16_t message_id,
+                                      size_t image_size, message_image_format_t image_format,
+                                      uint8_t jpeg_quality, size_t metadata_size)
+{
+    if (header == NULL || image_size == 0 || image_size > MESSAGE_MAX_IMAGE_SIZE ||
+        metadata_size == 0 || metadata_size > MESSAGE_MAX_METADATA_SIZE ||
+        (image_format != MESSAGE_IMAGE_FORMAT_RAW && image_format != MESSAGE_IMAGE_FORMAT_JPEG) ||
+        (image_format == MESSAGE_IMAGE_FORMAT_RAW && jpeg_quality != 0) ||
+        (image_format == MESSAGE_IMAGE_FORMAT_JPEG && (jpeg_quality < 2 || jpeg_quality > 100))) {
+        return false;
+    }
+
+    header[0] = 0x4C;
+    header[1] = 0x55;
+    header[2] = MESSAGE_VERSION;
+    header[3] = MESSAGE_TYPE_IMAGE;
+    write_u16(&header[4], message_id);
+    write_u16(&header[6], MESSAGE_RAW_IMAGE_WIDTH);
+    write_u16(&header[8], MESSAGE_RAW_IMAGE_HEIGHT);
+    header[10] = (uint8_t)image_format;
+    header[11] = jpeg_quality;
+    write_u32(&header[12], (uint32_t)image_size);
+    write_u32(&header[16], (uint32_t)metadata_size);
+    return true;
+}
