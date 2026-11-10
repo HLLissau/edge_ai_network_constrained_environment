@@ -80,6 +80,29 @@ The firmware uses a custom partition table (`firmware/edge/partitions.csv`,
 
 ## Run
 
+The verified workflow is:
+
+```bash
+source ../.venv/bin/activate
+cd ImageWoofTraining
+python -m pip install -r requirements.txt
+python -m pip install -r requirements-export.txt
+python main.py
+python export_tflite.py
+```
+
+This creates the export artifacts needed by the experiment pipeline in `gen/`.
+
+For a fast CPU smoke test while validating the pipeline end-to-end, use:
+
+```bash
+source ../.venv/bin/activate
+IMAGEWOOF_EPOCHS=1 IMAGEWOOF_DISTILLATION_WEIGHT=0 IMAGEWOOF_BATCH_SIZE=64 IMAGEWOOF_PARALLEL_CALLS=8 python main.py
+python export_tflite.py
+```
+
+`export_model.py` is a helper module and not a direct script entrypoint; the real packaging step is `export_tflite.py`.
+
 Initialize local settings once:
 
 ```bash

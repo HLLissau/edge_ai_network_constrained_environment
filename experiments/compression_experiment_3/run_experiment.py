@@ -226,6 +226,23 @@ def edge_model_spec(value: str, fallback_config: Path = DEFAULT_CONFIG) -> EdgeM
     return EdgeModelSpec(name, slug, model_path, config)
 
 
+def ensure_edge_model_files(edge_models: list[EdgeModelSpec]) -> None:
+    missing = []
+    for spec in edge_models:
+        for label, path in (("model", spec.model_path), ("config", spec.config_path)):
+            if not path.exists():
+                missing.append((label, path))
+    if not missing:
+        return
+    missing_text = "\n".join(f" - {label}: {path}" for label, path in missing)
+    raise FileNotFoundError(
+        "Missing edge model artifacts required by Experiment 3. "
+        "Train/export the ImageWoof model first, then rerun this script.\n"
+        f"{missing_text}\n"
+        "Typical export step: cd ImageWoofTraining && python main.py && python export_tflite.py"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
@@ -271,6 +288,7 @@ def main() -> None:
         model_path = args.model or DEFAULT_MODEL
         config_path = args.config or DEFAULT_CONFIG
         edge_models = [EdgeModelSpec("edge", "edge", model_path, config_path)]
+    ensure_edge_model_files(edge_models)
     qualities = sorted(set(args.qualities), reverse=True)
 
     samples = discover_samples(args.input.resolve())
