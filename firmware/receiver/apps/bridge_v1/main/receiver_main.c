@@ -71,14 +71,8 @@ static const lora_rfm96w_config_t g_lora_config = {
     .rst_pin = LORA_RST_PIN,
     .irq_pin = LORA_IRQ_PIN,
     .clock_speed_hz = LORA_SPI_CLOCK_SPEED,
-    .frequency_mhz = LORA_FREQUENCY,
-    .bandwidth_khz = LORA_BANDWIDTH,
-    .spreading_factor = LORA_SPREADING_FACTOR,
-    .coding_rate = LORA_CODING_RATE,
-    .tx_power = LORA_TX_POWER,
-    .sync_word = LORA_SYNC_WORD,
-    .preamble_length = LORA_PREAMBLE_LENGTH,
-    .duty_cycle_percent = LORA_DUTY_CYCLE_PERCENT,
+    LORA_PROFILE_RADIO_FIELDS,
+    .duty_cycle_percent = LORA_PROFILE_DUTY_CYCLE_PERCENT,
     .verify_version = false,
 };
 
@@ -136,9 +130,16 @@ static bool send_fragment_ack(const message_packet_t *message)
 {
     uint8_t ack_packet[MESSAGE_HEADER_SIZE];
     size_t ack_length = 0;
-    return message_encode_ack(ack_packet, sizeof(ack_packet), message->message_id, message->fragment_index,
-                              message->fragment_count, &ack_length) &&
-           lora_transmit(&g_lora, ack_packet, ack_length) == (int)ack_length;
+    if (!message_encode_ack(ack_packet, sizeof(ack_packet), message->message_id, message->fragment_index,
+                            message->fragment_count, &ack_length)) {
+        return false;
+    }
+    vTaskDelay(3);
+    uint32_t wait_ms = lora_duty_cycle_wait_ms(&g_lora);
+    if (wait_ms > 0) {
+        vTaskDelay(pdMS_TO_TICKS(wait_ms) + 1);
+    }
+    return lora_transmit(&g_lora, ack_packet, ack_length) == (int)ack_length;
 }
 
 static bool forward_result_packet(const uint8_t *packet, size_t packet_length, const message_packet_t *message)

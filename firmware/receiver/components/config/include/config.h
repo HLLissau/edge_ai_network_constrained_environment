@@ -17,6 +17,7 @@
 #pragma once
 
 #include "sdkconfig.h"
+#include "lora_profile.h"
 
 // Note: This header uses GPIO_NUM_* and UART_NUM_* types.
 // Components that include this header should also include:
@@ -116,22 +117,6 @@
 #define LORA_MOSI_PIN        GPIO_NUM_13
 #define LORA_RST_PIN         GPIO_NUM_9
 #define LORA_IRQ_PIN         GPIO_NUM_10
-
-// ============================================================================
-// LoRa PARAMETERS (EU/DK 433 MHz SRD band)
-// ============================================================================
-// ERC REC 70-03 / EU 2017/1483: 433.050-434.790 MHz, max 10 mW e.r.p.,
-// duty cycle <= 10%. Modulation bandwidth must stay <= 250 kHz, otherwise the
-// limit drops to 1 mW e.r.p.
-
-#define LORA_FREQUENCY       434.0f
-#define LORA_SPREADING_FACTOR 7
-#define LORA_BANDWIDTH       125.0f
-#define LORA_CODING_RATE     5
-#define LORA_TX_POWER        10      // dBm conducted; subtract antenna gain to stay <= 10 mW e.r.p.
-#define LORA_SYNC_WORD       0x12
-#define LORA_PREAMBLE_LENGTH 8
-#define LORA_DUTY_CYCLE_PERCENT 10
 
 // ============================================================================
 // SPI CONFIGURATION

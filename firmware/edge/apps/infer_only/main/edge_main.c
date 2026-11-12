@@ -69,14 +69,8 @@ static const lora_rfm96w_config_t g_lora_config = {
     .rst_pin = LORA_RST_PIN,
     .irq_pin = LORA_IRQ_PIN,
     .clock_speed_hz = 1000000,
-    .frequency_mhz = LORA_FREQUENCY,
-    .bandwidth_khz = LORA_BANDWIDTH,
-    .spreading_factor = LORA_SPREADING_FACTOR,
-    .coding_rate = LORA_CODING_RATE,
-    .tx_power = LORA_TX_POWER,
-    .sync_word = LORA_SYNC_WORD,
-    .preamble_length = LORA_PREAMBLE_LENGTH,
-    .duty_cycle_percent = LORA_DUTY_CYCLE_PERCENT,
+    LORA_PROFILE_RADIO_FIELDS,
+    .duty_cycle_percent = LORA_PROFILE_DUTY_CYCLE_PERCENT,
     .verify_version = true,
 };
 
@@ -161,7 +155,7 @@ static bool send_packet(const uint8_t *packet, size_t packet_length)
     uint32_t duty_cycle_wait_ms = lora_duty_cycle_wait_ms(&g_lora);
     if (duty_cycle_wait_ms > 0) {
         ESP_LOGD(TAG, "Duty cycle: waiting %" PRIu32 " ms before TX", duty_cycle_wait_ms);
-        vTaskDelay(pdMS_TO_TICKS(duty_cycle_wait_ms));
+        vTaskDelay(pdMS_TO_TICKS(duty_cycle_wait_ms) + 1);
     }
 
     if (lora_transmit(&g_lora, packet, packet_length) != (int)packet_length) {

@@ -82,21 +82,19 @@ static void configure_radio(lora_rfm96w_t *radio, const lora_rfm96w_config_t *co
 
     uint8_t modulation_config_2 = read_register(radio, RFM96W_REG_MODULATION_CONFIG2);
     modulation_config_2 = (modulation_config_2 & 0x0B) |
-                          ((config->spreading_factor << 4) & 0xF0) | RFM96W_MODEM_PAYLOAD_CRC_ON;
+                          ((config->spreading_factor << 4) & 0xF0) |
+                          (LORA_PROFILE_PAYLOAD_CRC_ENABLED ? RFM96W_MODEM_PAYLOAD_CRC_ON : 0);
     write_register(radio, RFM96W_REG_MODULATION_CONFIG2, modulation_config_2);
-    const bool low_rate = (1U << config->spreading_factor) * 1000.0f /
-                           config->bandwidth_khz >= 16000.0f;
+    const bool low_rate = lora_profile_low_data_rate(config->spreading_factor,
+                                                     (uint32_t)(config->bandwidth_khz * 1000.0f));
     write_register(radio, 0x26, low_rate ? 0x0C : 0x04);
 
-    uint8_t bandwidth = config->bandwidth_khz <= 7.8f ? 0 : config->bandwidth_khz <= 10.4f ? 1 :
-                        config->bandwidth_khz <= 15.6f ? 2 : config->bandwidth_khz <= 20.8f ? 3 :
-                        config->bandwidth_khz <= 31.25f ? 4 : config->bandwidth_khz <= 41.7f ? 5 :
-                        config->bandwidth_khz <= 62.5f ? 6 : config->bandwidth_khz <= 125.0f ? 7 :
-                        config->bandwidth_khz <= 250.0f ? 8 : 9;
+    uint8_t bandwidth = lora_profile_bandwidth_code((uint32_t)(config->bandwidth_khz * 1000.0f));
     uint8_t modulation_config_1 = read_register(radio, RFM96W_REG_MODULATION_CONFIG1);
     modulation_config_1 = (modulation_config_1 & 0x0F) | (bandwidth << 4);
     write_register(radio, RFM96W_REG_MODULATION_CONFIG1, modulation_config_1);
-    modulation_config_1 = (modulation_config_1 & 0xF0) | (((config->coding_rate - 4) << 1) & 0x0E);
+    modulation_config_1 = (modulation_config_1 & 0xF0) | (((config->coding_rate - 4) << 1) & 0x0E) |
+                          (LORA_PROFILE_IMPLICIT_HEADER ? 1 : 0);
     write_register(radio, RFM96W_REG_MODULATION_CONFIG1, modulation_config_1);
 
     uint8_t pa_config = 0;
@@ -120,10 +118,11 @@ bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
     const int64_t maximum_airtime = lora_airtime_us(config->spreading_factor, bandwidth_hz,
                                                   config->coding_rate, config->preamble_length, 255);
     if (!lora_pa_boost_register(config->tx_power, &pa_config) ||
-        config->bandwidth_khz != 500.0f ||
-        config->frequency_mhz != 433.92f || config->tx_power != 2 ||
+        config->bandwidth_khz != LORA_PROFILE_BANDWIDTH_KHZ ||
+        config->frequency_mhz != LORA_PROFILE_FREQUENCY_MHZ ||
+        config->tx_power != LORA_PROFILE_TX_POWER_DBM ||
         maximum_airtime <= 0 || maximum_airtime >= LORA_TX_TIMEOUT_MS * 1000LL) {
-        ESP_LOGE(TAG, "Unsupported SRD profile: require 433.92 MHz, BW500, PA_BOOST 2 dBm, SF7-12");
+        ESP_LOGE(TAG, "Unsupported common LoRa profile or SF outside 7-12");
         return false;
     }
 
@@ -171,11 +170,13 @@ bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
 
     set_mode(radio, RFM96W_MODE_SLEEP);
     configure_radio(radio, config);
-    const uint8_t expected_modem_1 = 0x90 | ((config->coding_rate - 4) << 1);
-    const uint8_t expected_modem_2 = (config->spreading_factor << 4) | RFM96W_MODEM_PAYLOAD_CRC_ON;
-    const uint8_t expected_modem_3 =
-        (1U << config->spreading_factor) * 1000.0f / config->bandwidth_khz >= 16000.0f ?
-        0x0C : 0x04;
+    const uint8_t expected_modem_1 = (lora_profile_bandwidth_code(bandwidth_hz) << 4) |
+                                     ((config->coding_rate - 4) << 1) |
+                                     (LORA_PROFILE_IMPLICIT_HEADER ? 1 : 0);
+    const uint8_t expected_modem_2 = (config->spreading_factor << 4) |
+                                     (LORA_PROFILE_PAYLOAD_CRC_ENABLED ? RFM96W_MODEM_PAYLOAD_CRC_ON : 0);
+    const uint8_t expected_modem_3 = lora_profile_low_data_rate(config->spreading_factor, bandwidth_hz) ?
+                                     0x0C : 0x04;
     const uint32_t frequency = (uint32_t)((config->frequency_mhz * 1000000.0f) / 61.03515625f);
     if (read_register(radio, RFM96W_REG_PA_CONFIG) != pa_config ||
         read_register(radio, 0x4D) != 0x84 ||
@@ -192,7 +193,7 @@ bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
     set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
     ESP_LOGI(TAG, "SRD profile: %.2f MHz, SF%u, BW%.0f kHz, CR4/%u, preamble %u, PA_BOOST %d dBm, duty %u%%",
              config->frequency_mhz, config->spreading_factor, config->bandwidth_khz,
-             config->coding_rate, config->preamble_length, config->tx_power, LORA_DUTY_PERCENT);
+             config->coding_rate, config->preamble_length, config->tx_power, LORA_PROFILE_DUTY_CYCLE_PERCENT);
     return true;
 }
 
@@ -280,7 +281,8 @@ bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length)
         return false;
     }
     if ((irq_flags & RFM96W_IRQ_PAYLOAD_CRC_ERROR) ||
-        !(read_register(radio, RFM96W_REG_HOP_CHANNEL) & RFM96W_RX_PAYLOAD_CRC_ON)) {
+        (LORA_PROFILE_PAYLOAD_CRC_ENABLED &&
+         !(read_register(radio, RFM96W_REG_HOP_CHANNEL) & RFM96W_RX_PAYLOAD_CRC_ON))) {
         ESP_LOGW(TAG, "Discarded packet with missing or invalid payload CRC");
         write_register(radio, RFM96W_REG_IRQ_FLAGS, irq_flags);
         set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);

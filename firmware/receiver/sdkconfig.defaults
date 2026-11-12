@@ -34,28 +34,8 @@ CONFIG_UART_BAUD_RATE=115200
 CONFIG_SPI_MASTER_ISR_IN_IRAM=y
 CONFIG_SPI_MASTER_IN_IRAM=y
 
-# Default SPI bus for LoRa
-CONFIG_LORA_SPI_HOST=SPI2_HOST
-CONFIG_LORA_SPI_CLOCK_SPEED=SPI_MASTER_FREQ_10M
-
-# LoRa SPI pins
-CONFIG_LORA_SCK_PIN=11
-CONFIG_LORA_MISO_PIN=12
-CONFIG_LORA_MOSI_PIN=13
-CONFIG_LORA_CS_PIN=8
-
-# LoRa control pins
-CONFIG_LORA_RST_PIN=9
-CONFIG_LORA_IRQ_PIN=10
-
-# LoRa radio parameters (EU/DK 433 MHz SRD band: 10 mW e.r.p., <=10% duty cycle)
-CONFIG_LORA_FREQUENCY=434.0
-CONFIG_LORA_SPREADING_FACTOR=12
-CONFIG_LORA_BANDWIDTH=125.0
-CONFIG_LORA_CODING_RATE=5
-CONFIG_LORA_TX_POWER=10
-CONFIG_LORA_SYNC_WORD=0x12
-CONFIG_LORA_PREAMBLE_LENGTH=8
+# Board wiring is defined in components/config/include/config.h; RF settings
+# are shared through common/lora_profile.
 
 # ============================================================================
 # FreeRTOS Configuration

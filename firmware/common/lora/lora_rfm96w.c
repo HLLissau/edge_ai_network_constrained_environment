@@ -1,4 +1,5 @@
 #include "lora_rfm96w.h"
+#include "lora_profile.h"
 
 #include <string.h>
 
@@ -19,6 +20,7 @@
 #define RFM96W_REG_RX_NB_BYTES 0x13
 #define RFM96W_REG_PACKET_RSSI_VALUE 0x1A
 #define RFM96W_REG_RSSI_VALUE 0x1B
+#define RFM96W_REG_HOP_CHANNEL 0x1C
 #define RFM96W_REG_MODULATION_CONFIG1 0x1D
 #define RFM96W_REG_MODULATION_CONFIG2 0x1E
 #define RFM96W_REG_PREAMBLE_MSB 0x20
@@ -42,6 +44,8 @@
 #define RFM96W_IRQ_TX_DONE 0x08
 #define RFM96W_IRQ_FHSS_CHANGE_CHANNEL 0x02
 #define RFM96W_IRQ_CAD_DETECTED 0x01
+#define RFM96W_RX_PAYLOAD_CRC_ON 0x40
+#define RFM96W_MODEM_PAYLOAD_CRC_ON 0x04
 #define RFM96W_TX_TIMEOUT_MS 12000
 
 static const char *TAG = "RFM96W";
@@ -84,24 +88,25 @@ static void configure_radio(lora_rfm96w_t *radio, const lora_rfm96w_config_t *co
     write_register(radio, RFM96W_REG_FRF_LSB, frequency & 0xFF);
 
     uint8_t modulation_config_2 = read_register(radio, RFM96W_REG_MODULATION_CONFIG2);
-    modulation_config_2 = (modulation_config_2 & 0x0F) | ((config->spreading_factor << 4) & 0xF0);
+    modulation_config_2 = (modulation_config_2 & 0x0B) |
+                          ((config->spreading_factor << 4) & 0xF0) |
+                          (LORA_PROFILE_PAYLOAD_CRC_ENABLED ? RFM96W_MODEM_PAYLOAD_CRC_ON : 0);
     write_register(radio, RFM96W_REG_MODULATION_CONFIG2, modulation_config_2);
-    write_register(radio, 0x26, config->spreading_factor > 6 ? 0x0C : 0x04);
 
-    uint8_t bandwidth = config->bandwidth_khz <= 7.8f ? 0 : config->bandwidth_khz <= 10.4f ? 1 :
-                        config->bandwidth_khz <= 15.6f ? 2 : config->bandwidth_khz <= 20.8f ? 3 :
-                        config->bandwidth_khz <= 31.25f ? 4 : config->bandwidth_khz <= 41.7f ? 5 :
-                        config->bandwidth_khz <= 62.5f ? 6 : config->bandwidth_khz <= 125.0f ? 7 :
-                        config->bandwidth_khz <= 250.0f ? 8 : 9;
+    uint8_t bandwidth = lora_profile_bandwidth_code((uint32_t)(config->bandwidth_khz * 1000.0f));
     static const float bandwidth_table[] = {7.8f, 10.4f, 15.6f, 20.8f, 31.25f, 41.7f, 62.5f, 125.0f, 250.0f, 500.0f};
     radio->bandwidth_khz = bandwidth_table[bandwidth];
+    const bool low_rate = lora_profile_low_data_rate(config->spreading_factor,
+                                                     (uint32_t)(radio->bandwidth_khz * 1000.0f));
+    write_register(radio, 0x26, low_rate ? 0x0C : 0x04);
     radio->spreading_factor = config->spreading_factor;
     radio->coding_rate = config->coding_rate;
     radio->preamble_length = config->preamble_length;
     uint8_t modulation_config_1 = read_register(radio, RFM96W_REG_MODULATION_CONFIG1);
     modulation_config_1 = (modulation_config_1 & 0x0F) | (bandwidth << 4);
     write_register(radio, RFM96W_REG_MODULATION_CONFIG1, modulation_config_1);
-    modulation_config_1 = (modulation_config_1 & 0xF1) | (((config->coding_rate - 4) << 1) & 0x0E);
+    modulation_config_1 = (modulation_config_1 & 0xF0) | (((config->coding_rate - 4) << 1) & 0x0E) |
+                          (LORA_PROFILE_IMPLICIT_HEADER ? 1 : 0);
     write_register(radio, RFM96W_REG_MODULATION_CONFIG1, modulation_config_1);
 
     // RFM96W breakout modules only bond out PA_BOOST to the antenna (RFO is unconnected),
@@ -133,6 +138,13 @@ uint8_t lora_rfm96w_read_register(lora_rfm96w_t *radio, uint8_t reg)
 bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
 {
     if (radio == NULL || config == NULL) {
+        return false;
+    }
+    if (config->spreading_factor < 7 || config->spreading_factor > 12 ||
+        config->bandwidth_khz <= 0.0f || config->coding_rate < 5 ||
+        config->coding_rate > 8 || config->preamble_length < 6 ||
+        config->duty_cycle_percent > 100) {
+        ESP_LOGE(TAG, "Invalid LoRa radio configuration");
         return false;
     }
 
@@ -182,6 +194,9 @@ bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
     set_mode(radio, RFM96W_MODE_SLEEP);
     configure_radio(radio, config);
     set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
+    ESP_LOGI(TAG, "LoRa profile: %.2f MHz, SF%u, BW%.0f kHz, CR4/%u, preamble %u, PA_BOOST %d dBm, duty %u%%",
+             config->frequency_mhz, config->spreading_factor, radio->bandwidth_khz,
+             config->coding_rate, config->preamble_length, config->tx_power, config->duty_cycle_percent);
     ESP_LOGI(TAG, "SX1276 config: op=0x%02X frf=%02X%02X%02X modem1=0x%02X modem2=0x%02X pa=0x%02X sync=0x%02X irq=0x%02X",
              read_register(radio, RFM96W_REG_OP_MODE),
              read_register(radio, RFM96W_REG_FRF_MSB),
@@ -280,30 +295,29 @@ bool lora_rfm96w_packet_available(lora_rfm96w_t *radio)
     return false;
 }
 
-// Semtech SX1276 airtime formula, explicit header, CRC off, LDRO as set in configure_radio().
 uint32_t lora_rfm96w_airtime_us(const lora_rfm96w_t *radio, size_t payload_length)
 {
-    if (radio == NULL || radio->spreading_factor == 0 || radio->bandwidth_khz <= 0.0f) {
+    if (radio == NULL || radio->bandwidth_khz <= 0.0f) {
         return 0;
     }
-
-    const int sf = radio->spreading_factor;
-    const int de = sf > 6 ? 1 : 0;
-    const float symbol_us = (float)(1u << sf) * 1000.0f / radio->bandwidth_khz;
-
-    int numerator = 8 * (int)payload_length - 4 * sf + 28;
-    int denominator = 4 * (sf - 2 * de);
-    int payload_symbols = 8;
-    if (numerator > 0) {
-        payload_symbols += ((numerator + denominator - 1) / denominator) * radio->coding_rate;
-    }
-
-    return (uint32_t)(((float)radio->preamble_length + 4.25f + (float)payload_symbols) * symbol_us);
+    const int64_t airtime = lora_profile_airtime_us(radio->spreading_factor,
+        (uint32_t)(radio->bandwidth_khz * 1000.0f), radio->coding_rate,
+        radio->preamble_length, payload_length);
+    return airtime > 0 && airtime <= UINT32_MAX ? (uint32_t)airtime : 0;
 }
 
 bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length)
 {
     if (radio == NULL || radio->spi_handle == NULL || buffer == NULL || length == NULL) {
+        return false;
+    }
+    const uint8_t irq_flags = read_register(radio, RFM96W_REG_IRQ_FLAGS);
+    if ((irq_flags & RFM96W_IRQ_PAYLOAD_CRC_ERROR) ||
+        (LORA_PROFILE_PAYLOAD_CRC_ENABLED &&
+         !(read_register(radio, RFM96W_REG_HOP_CHANNEL) & RFM96W_RX_PAYLOAD_CRC_ON))) {
+        ESP_LOGW(TAG, "Discarded packet with missing or invalid payload CRC");
+        write_register(radio, RFM96W_REG_IRQ_FLAGS, irq_flags);
+        set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
         return false;
     }
     uint8_t received_length = read_register(radio, RFM96W_REG_RX_NB_BYTES);

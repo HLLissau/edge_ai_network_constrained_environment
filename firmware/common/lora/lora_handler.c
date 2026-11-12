@@ -64,17 +64,25 @@ int lora_transmit(lora_handler_t *handler, const uint8_t *data, size_t length)
         return 0;
     }
 
-    if (!lora_rfm96w_transmit(&handler->radio, data, length)) {
-        handler->send_errors++;
-        return 0;
-    }
-
     handler->last_airtime_us = lora_rfm96w_airtime_us(&handler->radio, length);
+    int64_t started_us = esp_timer_get_time();
+    bool transmitted = lora_rfm96w_transmit(&handler->radio, data, length);
+    int64_t finished_us = esp_timer_get_time();
+    int64_t charged_airtime_us = handler->last_airtime_us;
+    if (!transmitted && finished_us - started_us > charged_airtime_us) {
+        charged_airtime_us = finished_us - started_us;
+    }
     if (handler->duty_cycle_percent > 0 && handler->duty_cycle_percent < 100) {
         // Off time so that airtime / (airtime + off time) equals the duty cycle limit.
-        int64_t off_time_us = (int64_t)handler->last_airtime_us *
-                              (100 - handler->duty_cycle_percent) / handler->duty_cycle_percent;
-        handler->next_tx_allowed_us = esp_timer_get_time() + off_time_us;
+        int64_t off_time_us = (charged_airtime_us *
+                               (100 - handler->duty_cycle_percent) +
+                               handler->duty_cycle_percent - 1) / handler->duty_cycle_percent;
+        handler->next_tx_allowed_us = finished_us + off_time_us;
+    }
+
+    if (!transmitted) {
+        handler->send_errors++;
+        return 0;
     }
 
     handler->messages_sent++;

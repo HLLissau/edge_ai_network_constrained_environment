@@ -8,6 +8,7 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "lora_handler.h"
+#include "lora_profile.h"
 
 static const char *TAG = "HELLO_EDGE";
 
@@ -21,14 +22,8 @@ static const lora_rfm96w_config_t s_lora_config = {
     .rst_pin = 9,
     .irq_pin = 10,
     .clock_speed_hz = 1000000,
-    .frequency_mhz = 434.0f,
-    .bandwidth_khz = 125.0f,
-    .spreading_factor = 7,
-    .coding_rate = 5,
-    .tx_power = 10,
-    .sync_word = 0x12,
-    .preamble_length = 8,
-    .duty_cycle_percent = 10,
+    LORA_PROFILE_RADIO_FIELDS,
+    .duty_cycle_percent = LORA_PROFILE_DUTY_CYCLE_PERCENT,
     .verify_version = true,
 };
 

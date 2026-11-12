@@ -98,58 +98,23 @@ idf.py --preset sf12 build
 Use the receiver `bridge_v2` project with the matching spreading-factor preset.
 Pair SF7 with SF7 and SF12 with SF12; these presets keep the experiment radio
 settings aligned across the link. See the receiver README for its build commands.
+The baseline, hello and experiment variants use the
+[shared LoRa profile](../common/lora_profile/README.md); only the experiment
+may select a non-default spreading factor.
 
 ## Configuration
 
 Use `menuconfig` or `sdkconfig.defaults` to tune the platform settings for:
 - camera resolution and format
 - model output handling
-- LoRa radio settings
 - UART debug settings
 - message buffer sizing
+
+LoRa radio parameters are defined by the shared profile, not `sdkconfig.defaults`.
 
 ## Notes on the old PoC
 
 The earlier face-recognition PoC is not the active baseline for this directory. The active project direction is a compact ImageWoof classifier on the ESP32-S3-Sense, and the generated model files should be treated as the source of truth for inference behavior.
-
----
-    int16_t state = lora.begin(LORA_FREQUENCY, 
-                               LORA_BANDWIDTH, 
-                               LORA_SPREADING_FACTOR,
-                               LORA_CODING_RATE,
-                               LORA_SYNC_WORD,
-                               LORA_TX_POWER,
-                               0);
-    
-    if (state != RADIOLIB_ERR_NONE) {
-        ESP_LOGE(TAG_LORA, "Failed to initialize LoRa: %d", state);
-        return false;
-    }
-    
-    handler->initialized = true;
-    return true;
-}
-
-int lora_transmit(lora_handler_t* handler, const char* message) {
-    int16_t state = lora.transmit(message);
-    
-    if (state == RADIOLIB_ERR_NONE) {
-        handler->messages_sent++;
-        return strlen(message);
-    }
-    
-    handler->send_errors++;
-    return 0;
-}
-```
-
-### 2. Add RadioLib to Project
-
-Add to `CMakeLists.txt`:
-```cmake
-# Add RadioLib component (if using)
-set(EXTRA_COMPONENT_DIRS ${EXTRA_COMPONENT_DIRS} $ENV{IDF_PATH}/examples/common_components/radio)
-```
 
 ## Debugging
 
@@ -212,7 +177,7 @@ python laptop/tools/upload_image_uart.py COM8 path/to/image.raw
 ### External Libraries
 
 - **cJSON** - JSON parsing (included in ESP-IDF examples)
-- **RadioLib** - For LoRa (add when implementing real LoRa transmission)
+- The shared RFM96W driver implements LoRa transmission.
 
 ## Memory Usage
 

@@ -51,7 +51,7 @@ int main(void)
         }
         assert(total_airtime <= hour_us / 10);
         // Even a window crossing a packet boundary has <= one extra bounded TX.
-        assert(hour_us * LORA_DUTY_PERCENT / 100 +
+        assert(hour_us * LORA_PROFILE_DUTY_CYCLE_PERCENT / 100 +
                LORA_TX_TIMEOUT_MS * 1000LL + 20000 < hour_us / 10);
     }
     assert(LORA_ACK_TIMEOUT_MS * 1000LL >

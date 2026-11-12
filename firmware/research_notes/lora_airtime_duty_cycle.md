@@ -2,6 +2,11 @@
 
 Date: 2026-09-02
 
+**Historical analysis:** The calculations below describe the former 434 MHz,
+125 kHz, CRC-off baseline. They are not the current firmware configuration.
+See [the shared radio profile](../common/lora_profile/README.md) for the current
+433.92 MHz, 500 kHz, CRC-enabled settings and airtime.
+
 ## Regulatory basis
 
 Denmark follows the CEPT/EU harmonised SRD rules (ERC REC 70-03, EU Decision 2017/1483),

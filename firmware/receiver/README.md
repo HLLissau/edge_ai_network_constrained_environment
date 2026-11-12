@@ -45,8 +45,8 @@ firmware/
 ## Architecture Improvements
 
 ### Configuration System
-- **Single Source of Truth**: All configuration values are now in `sdkconfig.defaults`
-- **No Hardcoded Values**: `config.h` only contains macros that map to `CONFIG_*` values
+- **Shared RF settings**: All firmware uses the [common LoRa profile](../common/lora_profile/README.md).
+- **Board wiring**: SPI and GPIO assignments remain in the local `config.h`.
 - **Standardized Error Codes**: New `receiver_error_t` enum for consistent error handling
 
 ### Message Processing
@@ -156,8 +156,10 @@ See the edge README for the corresponding edge build commands.
 
 ## Configuration
 
-**All configuration is now done through Kconfig (`sdkconfig.defaults` or `menuconfig`).**
-The `config.h` file only contains derived macros and type definitions.
+Platform options can be set through Kconfig (`sdkconfig.defaults` or
+`menuconfig`). Board wiring is in `config.h`; RF settings are in the
+[common LoRa profile](../common/lora_profile/README.md). Only the image
+experiment exposes a spreading-factor override.
 
 ### Via menuconfig
 
@@ -168,36 +170,13 @@ idf.py menuconfig
 
 ### Via sdkconfig.defaults
 
-Edit `sdkconfig.defaults` to change default configuration. All values are pulled from here:
+Edit `sdkconfig.defaults` to change supported Kconfig defaults:
 
 ```ini
 # ==========================================================================
-# UART Configuration
+# USB / UART Configuration
 # ==========================================================================
-CONFIG_UART_PORT=UART_NUM_0
-CONFIG_UART_TXD_PIN=43
-CONFIG_UART_RXD_PIN=44
 CONFIG_UART_BAUD_RATE=115200
-
-# ==========================================================================
-# LoRa / SPI Configuration
-# ==========================================================================
-CONFIG_LORA_SPI_HOST=SPI2_HOST
-CONFIG_LORA_SPI_CLOCK_SPEED=SPI_MASTER_FREQ_10M
-CONFIG_LORA_CS_PIN=8
-CONFIG_LORA_SCK_PIN=11
-CONFIG_LORA_MISO_PIN=12
-CONFIG_LORA_MOSI_PIN=13
-CONFIG_LORA_RST_PIN=9
-CONFIG_LORA_IRQ_PIN=10
-
-CONFIG_LORA_FREQUENCY=434.0
-CONFIG_LORA_SPREADING_FACTOR=12
-CONFIG_LORA_BANDWIDTH=125.0
-CONFIG_LORA_CODING_RATE=5
-CONFIG_LORA_TX_POWER=10
-CONFIG_LORA_SYNC_WORD=0x12
-CONFIG_LORA_PREAMBLE_LENGTH=8
 
 # ==========================================================================
 # Test Mode Configuration
@@ -213,12 +192,6 @@ CONFIG_MAX_MESSAGE_SIZE=512
 CONFIG_MAX_BITSTRING_SIZE=1024
 
 # ==========================================================================
-# Statistics Configuration
-# ==========================================================================
-CONFIG_STATISTICS_ENABLED=y
-CONFIG_STATISTICS_INTERVAL_SEC=10
-
-# ==========================================================================
 # Debug Configuration
 # ==========================================================================
 CONFIG_DEBUG_ENABLED=y
@@ -228,22 +201,19 @@ CONFIG_DEBUG_LEVEL=3
 # LED Configuration
 # ==========================================================================
 CONFIG_LED_FEEDBACK_ENABLED=y
-CONFIG_LED_PIN=2
 ```
 
 ### Pin Assignments
 
-| Component | Pin | CONFIG_* Value |
-|-----------|-----|----------------|
-| UART TXD | 43 | CONFIG_UART_TXD_PIN |
-| UART RXD | 44 | CONFIG_UART_RXD_PIN |
-| LoRa CS | 8 | CONFIG_LORA_CS_PIN |
-| LoRa RST | 9 | CONFIG_LORA_RST_PIN |
-| LoRa IRQ | 10 | CONFIG_LORA_IRQ_PIN |
-| LoRa SCK | 11 | CONFIG_LORA_SCK_PIN |
-| LoRa MISO | 12 | CONFIG_LORA_MISO_PIN |
-| LoRa MOSI | 13 | CONFIG_LORA_MOSI_PIN |
-| LED | 2 | CONFIG_LED_PIN |
+| Component | Pin |
+|-----------|-----|
+| LoRa CS | 8 |
+| LoRa RST | 9 |
+| LoRa IRQ | 10 |
+| LoRa SCK | 11 |
+| LoRa MISO | 12 |
+| LoRa MOSI | 13 |
+| LED | 2 |
 
 ## Build & Flash
 
@@ -339,80 +309,8 @@ CONFIG_TEST_MODE=n
 
 Or via menuconfig: `Receiver Configuration` → `Test Mode` = OFF
 
-### 2. Implement Real LoRa Receiver
-
-Replace `lora_handler.c` with RadioLib implementation:
-
-```c
-#include "RadioLib.h"
-
-RFM96W lora = new Module(LORA_CS_PIN, LORA_IRQ_PIN, LORA_RST_PIN);
-
-bool lora_init(lora_handler_t* handler) {
-    // Initialize SPI
-    spi_bus_config_t buscfg = {
-        .miso_io_num = LORA_MISO_PIN,
-        .mosi_io_num = LORA_MOSI_PIN,
-        .sclk_io_num = LORA_SCK_PIN,
-        .quadwp_io_num = -1,
-        .quadhd_io_num = -1,
-        .max_transfer_sz = 32,
-    };
-    
-    spi_device_interface_config_t devcfg = {
-        .clock_speed_hz = 10 * 1000 * 1000, // 10 MHz
-        .mode = 0,
-        .spics_io_num = LORA_CS_PIN,
-        .queue_size = 1,
-    };
-    
-    spi_device_handle_t spi;
-    spi_bus_initialize(LORA_SPI_HOST, &buscfg, SPI_DMA_CH_AUTO);
-    spi_bus_add_device(LORA_SPI_HOST, &devcfg, &spi);
-    
-    // Initialize RFM96W
-    int16_t state = lora.begin(LORA_FREQUENCY, 
-                               LORA_BANDWIDTH, 
-                               LORA_SPREADING_FACTOR,
-                               LORA_CODING_RATE,
-                               LORA_SYNC_WORD,
-                               LORA_TX_POWER,
-                               0);
-    
-    if (state != RADIOLIB_ERR_NONE) {
-        ESP_LOGE(TAG_LORA, "Failed to initialize LoRa: %d", state);
-        return false;
-    }
-    
-    lora.startReceive();
-    handler->initialized = true;
-    return true;
-}
-
-int lora_receive(lora_handler_t* handler, char* buffer, size_t buffer_size) {
-    String str;
-    int16_t state = lora.readData(str);
-    
-    if (state == RADIOLIB_ERR_NONE) {
-        size_t len = str.length();
-        if (len >= buffer_size) len = buffer_size - 1;
-        memcpy(buffer, str.c_str(), len);
-        buffer[len] = '\0';
-        lora.startReceive();
-        return len;
-    }
-    
-    return 0;
-}
-```
-
-### 3. Add RadioLib to Project
-
-Add to `CMakeLists.txt`:
-```cmake
-# Add RadioLib component (if using)
-set(EXTRA_COMPONENT_DIRS ${EXTRA_COMPONENT_DIRS} $ENV{IDF_PATH}/examples/common_components/radio)
-```
+The shared RFM96W driver already implements LoRa reception. Flash a matching
+edge firmware using the same radio profile and compatible message protocol.
 
 ## Debugging
 
@@ -459,7 +357,7 @@ Debug messages appear on the same UART used for data (UART0). Use `idf.py monito
 ### External Libraries
 
 - **cJSON** - JSON parsing (included in ESP-IDF examples)
-- **RadioLib** - For LoRa (add when implementing real LoRa)
+- The shared RFM96W driver implements LoRa reception.
 
 ## Memory Usage
 

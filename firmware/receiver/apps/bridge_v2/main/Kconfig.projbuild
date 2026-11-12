@@ -62,56 +62,11 @@ menu "Receiver Configuration"
         help
             Enable LED status feedback
 
-    config LORA_FREQUENCY
-        float "LoRa Frequency (MHz)"
-        default 433.92
-        help
-            RFM96W frequency in MHz
-
-    config LORA_SPREADING_FACTOR
-        int "LoRa Spreading Factor"
-        default 7
-        range 7 12
-        help
-            LoRa spreading factor
-
     config LORA_EXPERIMENT_SF
         int "Experiment spreading factor"
         default 7
         range 7 12
         help
             Radio spreading factor selected by the SF7 or SF12 build preset
-
-    config LORA_BANDWIDTH
-        float "LoRa Bandwidth (kHz)"
-        default 500.0
-        help
-            LoRa bandwidth in kHz
-
-    config LORA_CODING_RATE
-        int "LoRa Coding Rate"
-        default 5
-        range 5 8
-        help
-            LoRa coding rate denominator (4/5, 4/6, 4/7, 4/8)
-
-    config LORA_TX_POWER
-        int "LoRa TX Power (dBm)"
-        default 2
-        range 2 20
-        help
-            Transmission power in dBm
-
-    config LORA_SYNC_WORD
-        hex "LoRa Sync Word"
-        default 0x12
-        help
-            LoRa sync word for packet synchronization
-
-    config LORA_PREAMBLE_LENGTH
-        int "LoRa Preamble Length"
-        default 8
-        help
-            Length of preamble in symbols
 
 endmenu

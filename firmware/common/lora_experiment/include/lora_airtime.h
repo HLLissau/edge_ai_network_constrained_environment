@@ -3,9 +3,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "lora_profile.h"
 
-// Conservative pacing below Denmark's 10% ceiling leaves rolling-window margin.
-#define LORA_DUTY_PERCENT 9
 #define LORA_ACK_TIMEOUT_MS 5000
 #define LORA_START_RESPONSE_TIMEOUT_US 10000000LL
 #define LORA_TX_TIMEOUT_MS 12000

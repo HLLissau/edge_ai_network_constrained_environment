@@ -9,6 +9,11 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "sdkconfig.h"
+#ifdef LORA_PROFILE_SPREADING_FACTOR
+#error "Include experiment config.h before lora_profile.h"
+#endif
+#define LORA_PROFILE_EXPERIMENT_SF CONFIG_LORA_EXPERIMENT_SF
+#include "lora_profile.h"
 
 // ============================================================================
 // DEBUG CONFIGURATION
@@ -34,16 +39,8 @@ typedef enum {
 #define TAG_MESSAGE "MSG"
 
 // ============================================================================
-// LoRa CONFIGURATION (RFM96W 433 MHz)
+// LoRa PIN CONFIGURATION
 // ============================================================================
-
-#define LORA_FREQUENCY 433.92
-#define LORA_BANDWIDTH 500.0
-#define LORA_SPREADING_FACTOR CONFIG_LORA_EXPERIMENT_SF
-#define LORA_CODING_RATE 5    // Must match receiver (was 8)
-#define LORA_SYNC_WORD 0x12
-#define LORA_TX_POWER 2
-#define LORA_PREAMBLE_LENGTH 8
 
 // SPI Configuration - USING LOWER GPIO NUMBERS
 // Xiao ESP32S3 Sense physical pins: CS=D3, SCK=D8, MISO=D5, MOSI=D4, RST=D2, IRQ=D0

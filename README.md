@@ -39,6 +39,8 @@ Camera frame → edge model inference → encoded result payload → LoRa transm
 - `ImageWoofTraining/`: training, export, and model packaging pipeline
 - `firmware/edge/`: edge firmware for capture, inference, and LoRa transmit flow
 - `firmware/receiver/`: receiver firmware for LoRa receive and UART forwarding
+- [Shared radio profile](firmware/common/lora_profile/README.md): common RF settings and experiment spreading-factor overrides
+- [verify-firmware.ps1](firmware/tools/verify-firmware.ps1): reruns the host tests and builds every firmware variant
 - `laptop/`: ingestion, validation, and database integration code
 - `experiments/`: offline performance, compression, and accuracy evaluations
 
