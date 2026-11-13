@@ -23,6 +23,7 @@ static uint16_t get_pixel(const uint8_t *buffer, int width, int x, int y)
 
 int main(void)
 {
+    assert(CAMERA_CAPTURE_WIDTH == 240 && CAMERA_CAPTURE_HEIGHT == 240);
     assert(CAMERA_FRAME_WIDTH == 224 && CAMERA_FRAME_HEIGHT == 224);
     assert(CAMERA_FRAME_SIZE == 100352);
     assert(CAMERA_FRAME_SIZE == MESSAGE_RAW_IMAGE_SIZE);
@@ -60,30 +61,12 @@ int main(void)
         }
     }
 
-    // All pixels outside the centered 240x240 crop must be excluded.
-    for (int y = 0; y < CAMERA_CAPTURE_HEIGHT; ++y)
-    {
-        for (int x = 0; x < CAMERA_CAPTURE_WIDTH; ++x)
-        {
-            set_pixel(source, CAMERA_CAPTURE_WIDTH, x, y,
-                      x >= 40 && x < 280 ? 0x001f : 0xf800);
-        }
-    }
-    camera_resize_frame(source, frame);
-    for (int y = 0; y < CAMERA_FRAME_HEIGHT; ++y)
-    {
-        for (int x = 0; x < CAMERA_FRAME_WIDTH; ++x)
-        {
-            assert(get_pixel(frame, CAMERA_FRAME_WIDTH, x, y) == 0x001f);
-        }
-    }
-
-    // Preserve all four crop corners, including the final source row/column.
+    // Preserve the full square capture, including all four corners.
     memset(source, 0, source_size);
-    set_pixel(source, CAMERA_CAPTURE_WIDTH, 40, 0, 0xf800);
-    set_pixel(source, CAMERA_CAPTURE_WIDTH, 279, 0, 0x07e0);
-    set_pixel(source, CAMERA_CAPTURE_WIDTH, 40, 239, 0x001f);
-    set_pixel(source, CAMERA_CAPTURE_WIDTH, 279, 239, 0xffff);
+    set_pixel(source, CAMERA_CAPTURE_WIDTH, 0, 0, 0xf800);
+    set_pixel(source, CAMERA_CAPTURE_WIDTH, 239, 0, 0x07e0);
+    set_pixel(source, CAMERA_CAPTURE_WIDTH, 0, 239, 0x001f);
+    set_pixel(source, CAMERA_CAPTURE_WIDTH, 239, 239, 0xffff);
     camera_resize_frame(source, frame);
     assert(get_pixel(frame, CAMERA_FRAME_WIDTH, 0, 0) == 0xf800);
     assert(get_pixel(frame, CAMERA_FRAME_WIDTH, 223, 0) == 0x07e0);
@@ -102,10 +85,10 @@ int main(void)
     camera_resize_frame(source, frame);
     for (int x = 0; x < CAMERA_FRAME_WIDTH; ++x)
     {
-        const float sx = 40.0f + x * (239.0f / 223.0f);
+        const float sx = x * (239.0f / 223.0f);
         const int x0 = (int)sx;
         const float weight = sx - x0;
-        const int x1 = x0 < 279 ? x0 + 1 : x0;
+        const int x1 = x0 < 239 ? x0 + 1 : x0;
         const int expected = (int)lroundf((x0 & 31) * (1.0f - weight) + (x1 & 31) * weight);
         const uint16_t actual = get_pixel(frame, CAMERA_FRAME_WIDTH, x, 113);
         assert(abs((actual >> 11) - expected) <= 1);
@@ -138,6 +121,6 @@ int main(void)
     free(source);
     free(guarded);
     free(tensor_guarded);
-    puts("Image pipeline tests passed: 224x224 crop/resize, RGB565 byte order, NCHW quantization");
+    puts("Image pipeline tests passed: 240x240 to 224x224 resize, RGB565 byte order, NCHW quantization");
     return 0;
 }

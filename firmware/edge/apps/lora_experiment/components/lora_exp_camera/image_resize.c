@@ -3,13 +3,11 @@
 
 void camera_resize_frame(const uint8_t *source, uint8_t *destination)
 {
-    const int crop_size = CAMERA_CAPTURE_HEIGHT;
-    const int offset_x = (CAMERA_CAPTURE_WIDTH - crop_size) / 2;
-    _Static_assert(CAMERA_CAPTURE_WIDTH >= CAMERA_CAPTURE_HEIGHT,
-                  "Square crop expects a landscape capture");
+    _Static_assert(CAMERA_CAPTURE_WIDTH == CAMERA_CAPTURE_HEIGHT && CAMERA_CAPTURE_WIDTH > 1,
+                  "Camera capture must be square and larger than one pixel");
     _Static_assert(CAMERA_FRAME_WIDTH == CAMERA_FRAME_HEIGHT && CAMERA_FRAME_WIDTH > 1,
                   "Experiment output must be square and larger than one pixel");
-    const float ratio = (float)(crop_size - 1) / (CAMERA_FRAME_WIDTH - 1);
+    const float ratio = (float)(CAMERA_CAPTURE_WIDTH - 1) / (CAMERA_FRAME_WIDTH - 1);
     const int shifts[] = {11, 5, 0};
     const int masks[] = {31, 63, 31};
 
@@ -17,19 +15,19 @@ void camera_resize_frame(const uint8_t *source, uint8_t *destination)
     {
         const float source_y = y * ratio;
         const int y0 = (int)source_y;
-        const int y1 = y0 < crop_size - 1 ? y0 + 1 : y0;
+        const int y1 = y0 < CAMERA_CAPTURE_HEIGHT - 1 ? y0 + 1 : y0;
         const float wy = source_y - y0;
         for (int x = 0; x < CAMERA_FRAME_WIDTH; ++x)
         {
             const float source_x = x * ratio;
             const int x0 = (int)source_x;
-            const int x1 = x0 < crop_size - 1 ? x0 + 1 : x0;
+            const int x1 = x0 < CAMERA_CAPTURE_WIDTH - 1 ? x0 + 1 : x0;
             const float wx = source_x - x0;
             const int indices[] = {
-                (y0 * CAMERA_CAPTURE_WIDTH + offset_x + x0) * 2,
-                (y0 * CAMERA_CAPTURE_WIDTH + offset_x + x1) * 2,
-                (y1 * CAMERA_CAPTURE_WIDTH + offset_x + x0) * 2,
-                (y1 * CAMERA_CAPTURE_WIDTH + offset_x + x1) * 2,
+                (y0 * CAMERA_CAPTURE_WIDTH + x0) * 2,
+                (y0 * CAMERA_CAPTURE_WIDTH + x1) * 2,
+                (y1 * CAMERA_CAPTURE_WIDTH + x0) * 2,
+                (y1 * CAMERA_CAPTURE_WIDTH + x1) * 2,
             };
             const float weights[] = {
                 (1.0f - wx) * (1.0f - wy), wx * (1.0f - wy),

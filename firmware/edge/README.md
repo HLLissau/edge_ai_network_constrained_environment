@@ -102,15 +102,22 @@ The baseline, hello and experiment variants use the
 [shared LoRa profile](../common/lora_profile/README.md); only the experiment
 may select a non-default spreading factor.
 
+The camera experiment requests `FRAMESIZE_240X240` and captures a 240x240 RGB565
+frame. It bilinearly resizes the full square to 224x224 without a software crop.
+The resulting RGB565 frame is still 100,352 bytes and is shared by local inference,
+raw image transfer, and software JPEG encoding. The model input and image-transfer
+dimensions remain 224x224.
+
 ## Configuration
 
 Use `menuconfig` or `sdkconfig.defaults` to tune the platform settings for:
-- camera resolution and format
 - model output handling
 - UART debug settings
 - message buffer sizing
 
 LoRa radio parameters are defined by the shared profile, not `sdkconfig.defaults`.
+Camera capture resolution and pixel format are set in each app's camera component,
+not through `menuconfig`.
 
 ## Notes on the old PoC
 
@@ -141,9 +148,10 @@ boot banner immediately.
 
 ### Image Upload
 
-The edge no longer captures frames from the camera at runtime. Instead, it waits for
-raw RGB565 image bytes on **CDC port 1** and runs inference automatically once a full
-frame (`CAMERA_FRAME_SIZE` bytes) has been received — no command/handshake needed.
+The separate `infer_only` baseline does not capture frames from the camera at
+runtime. It continues to accept 320x240 raw RGB565 images on **CDC port 1** and runs
+inference automatically once a full frame (`CAMERA_FRAME_SIZE`, 153,600 bytes) has
+been received — no command/handshake needed.
 
 The helper script `laptop/tools/upload_image_uart.py` sends a raw image file to CDC port 1:
 
