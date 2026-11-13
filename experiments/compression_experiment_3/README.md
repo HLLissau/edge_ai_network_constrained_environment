@@ -9,8 +9,7 @@ as-is or as a JPEG.
 
 The frame is made by resizing and centre-cropping each ImageWoof image, then
 packing it as big-endian RGB565. The edge model and the ResNet-50 cloud model
-use the same frame so the comparison focuses on the effect of transmission and
-compression.
+use the same frame.
 
 ## Setup
 
@@ -93,8 +92,7 @@ python experiments\compression_experiment_3\plot_results.py `
   --plot-output experiments\compression_experiment_3\experiments\matched_frames_mobilenets
 ```
 
-This reuses the saved metrics without rerunning inference or changing the
-original figures. Selected models keep their existing line colors.
+Plots reuse the saved metrics. Selected models keep their existing line colors.
 
 ## Limitations
 
@@ -102,9 +100,8 @@ original figures. Selected models keep their existing line colors.
   from ImageNet's training set. Its measured accuracy may therefore be
   optimistic. The 162 ImageNet validation images provide a smaller
   cross-check.
-- The dataset frames use Pillow's resize path; the camera resizes its own
-  240×240 crop differently. Desktop TFLite can also differ from TFLite Micro
-  on the device.
+- Dataset frames use Pillow's resize path; camera frames use the firmware's
+  bilinear resizer. Desktop TFLite can also differ from TFLite Micro on the device.
 - The JPEGs are decoded with Pillow. This is an accuracy comparison, not a
   live cloud or network test, and it does not measure transfer time or energy.
 
@@ -114,5 +111,4 @@ In the full-holdout run, the custom CNN reached 73.43% accuracy, MobileNetV2-0.5
 reached 88.80%, and MobileNetV4-small reached 90.79%. The cloud model stayed
 more accurate until about JPEG quality 7 for the custom CNN, and quality 15
 for either MobileNet. Below those ranges, local inference had the higher
-accuracy. These results help show when compression starts to change the
-accuracy trade-off; separate experiments cover transfer time and energy.
+accuracy.

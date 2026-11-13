@@ -1,7 +1,7 @@
 # Embedded AI Edge Device with ImageWoof Workflow
 
 ## Project Overview
-This repository supports a master's thesis project in embedded AI for network-constrained devices. The active system is now centered on an ESP32-S3-Sense edge device running a compact ImageWoof classifier and sending inference results to a receiver over LoRa, which then forwards the data to a laptop for processing and storage.
+This repository supports a master's thesis project in embedded AI for network-constrained devices. An ESP32-S3-Sense edge device runs a compact ImageWoof classifier and sends inference results to a receiver over LoRa. The receiver forwards the data to a laptop for processing and storage.
 
 **System Architecture:**
 - **Edge Device**: ESP32S3 Sense with camera and RFM96W 433 MHz LoRa module
@@ -13,8 +13,6 @@ This repository supports a master's thesis project in embedded AI for network-co
 ---
 
 ## Current Project Direction
-
-The repository has shifted away from the earlier facial-recognition proof-of-concept. The active implementation is an ImageWoof-based image-classification pipeline.
 
 ### Current objective
 Build and validate the end-to-end pipeline:
@@ -97,7 +95,7 @@ The edge firmware uses the exported model to classify live camera frames and sen
 The receiver ensures that the LoRa messages are captured reliably and forwarded over UART to the laptop pipeline.
 
 ### Data handling
-The laptop side validates, stores, and analyses the received payloads, allowing benchmarking of inference, message reliability, and system timing.
+The laptop side validates, stores, and analyses the received payloads.
 
 ---
 
@@ -111,11 +109,6 @@ The laptop side validates, stores, and analyses the received payloads, allowing 
 
 ---
 
-## Notes
-
-This repository still contains older documentation and a legacy facial-recognition prototype, but these should be treated as historical reference material. The active development direction is the ImageWoof-based embedded classification workflow.
-
----
 ### Hardware Verification
 - [ ] RFM96W module responds on edge ESP32S3
 - [ ] RFM96W module responds on receiver ESP32S3
@@ -176,8 +169,6 @@ This repository still contains older documentation and a legacy facial-recogniti
 ## Testing Requirements
 
 ### Rigid Testing Enforcement
-To prevent regressions and ensure system reliability:
-
 1. **Before Implementation**
    - Write tests first (TDD approach)
    - Tests define expected behavior before code is written

@@ -4,7 +4,7 @@
 
 ## Overview
 
-This firmware runs on the **Seed Studio Xiao ESP32S3 Sense** edge device. It captures camera input, runs a compact ImageWoof model on the device, and transmits inference results via LoRa (RFM96W 433 MHz) to the receiver device. The project has moved away from the earlier face-recognition PoC and is now structured around the ImageWoof classification workflow.
+This firmware runs on the **Seed Studio Xiao ESP32S3 Sense** edge device. It captures camera input, runs a compact ImageWoof model on the device, and transmits inference results via LoRa (RFM96W 433 MHz) to the receiver device.
 
 ## Project Structure
 
@@ -29,7 +29,6 @@ firmware/
 - **Compact ML Inference**: Runs a TensorFlow Lite ImageWoof classifier on the edge device
 - **Camera pipeline**: Captures and preprocesses frames for model input
 - **LoRa transmit path**: Sends classification results to the receiver
-- **Modular design**: Clear separation between camera, inference, LoRa, and message layers
 - **Statistics and debug output**: Tracks transmission health and device status
 
 ## Message Types
@@ -82,11 +81,10 @@ idf.py --preset infer_only --port COM3 flash
 idf.py --preset infer_only --port COM3 monitor
 ```
 
-## Versioned LoRa Image-Transfer Experiment
+## LoRa Image-Transfer Experiment
 
-The tagged image-transfer experiment is an isolated ESP-IDF project under
-`apps/lora_experiment`; it does not replace the `infer_only` baseline. Build the
-edge profile from that project root:
+The image-transfer experiment is a standalone ESP-IDF project under
+`apps/lora_experiment`. Build the edge profile from that project root:
 
 ```bash
 cd firmware/edge/apps/lora_experiment
@@ -96,17 +94,14 @@ idf.py --preset sf12 build
 ```
 
 Use the receiver `bridge_v2` project with the matching spreading-factor preset.
-Pair SF7 with SF7 and SF12 with SF12; these presets keep the experiment radio
-settings aligned across the link. See the receiver README for its build commands.
+Pair SF7 with SF7 and SF12 with SF12. See the receiver README for its build commands.
 The baseline, hello and experiment variants use the
 [shared LoRa profile](../common/lora_profile/README.md); only the experiment
 may select a non-default spreading factor.
 
-The camera experiment requests `FRAMESIZE_240X240` and captures a 240x240 RGB565
-frame. It bilinearly resizes the full square to 224x224 without a software crop.
-The resulting RGB565 frame is still 100,352 bytes and is shared by local inference,
-raw image transfer, and software JPEG encoding. The model input and image-transfer
-dimensions remain 224x224.
+The camera experiment captures 240x240 RGB565 frames (`FRAMESIZE_240X240`) and
+bilinearly resizes them to 224x224. The 100,352-byte RGB565 frame is used for
+local inference, raw image transfer, and software JPEG encoding.
 
 ## Configuration
 
@@ -115,13 +110,7 @@ Use `menuconfig` or `sdkconfig.defaults` to tune the platform settings for:
 - UART debug settings
 - message buffer sizing
 
-LoRa radio parameters are defined by the shared profile, not `sdkconfig.defaults`.
-Camera capture resolution and pixel format are set in each app's camera component,
-not through `menuconfig`.
-
-## Notes on the old PoC
-
-The earlier face-recognition PoC is not the active baseline for this directory. The active project direction is a compact ImageWoof classifier on the ESP32-S3-Sense, and the generated model files should be treated as the source of truth for inference behavior.
+LoRa radio parameters are defined by the shared profile.
 
 ## Debugging
 
@@ -148,10 +137,9 @@ boot banner immediately.
 
 ### Image Upload
 
-The separate `infer_only` baseline does not capture frames from the camera at
-runtime. It continues to accept 320x240 raw RGB565 images on **CDC port 1** and runs
-inference automatically once a full frame (`CAMERA_FRAME_SIZE`, 153,600 bytes) has
-been received — no command/handshake needed.
+The `infer_only` app accepts 320x240 raw RGB565 images on **CDC port 1** and runs
+inference automatically after receiving a full frame (`CAMERA_FRAME_SIZE`,
+153,600 bytes).
 
 The helper script `laptop/tools/upload_image_uart.py` sends a raw image file to CDC port 1:
 

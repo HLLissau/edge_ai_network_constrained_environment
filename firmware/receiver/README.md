@@ -34,29 +34,28 @@ firmware/
 
 - **ESP-IDF Native**: Uses ESP-IDF APIs (UART driver, FreeRTOS, esp_log)
 - **FreeRTOS Multitasking**: Separate tasks for receiver, forwarder, and statistics
-- **Modular Architecture**: Clean separation of concerns with proper component structure
-- **Validation Mode**: Generates synthetic payloads when `CONFIG_TEST_MODE=y` so the end-to-end pipeline can be checked before real imagewoof inference output is active
+- **Validation Mode**: Generates synthetic payloads when `CONFIG_TEST_MODE=y`
 - **Centralized Statistics**: Thread-safe statistics tracking with mutex protection
 - **LED Feedback**: Visual status indication (GPIO 2)
 - **JSON Validation**: Efficient single-parse validation with `message_validate_and_detect()`
 - **Line-delimited JSON**: Matches laptop receiver expectations
-- **Message Queue**: Decouples receiver and forwarder tasks for better modularity
+- **Message Queue**: Queues messages between receiver and forwarder tasks
 
-## Architecture Improvements
+## Components
 
 ### Configuration System
 - **Shared RF settings**: All firmware uses the [common LoRa profile](../common/lora_profile/README.md).
 - **Board wiring**: SPI and GPIO assignments remain in the local `config.h`.
-- **Standardized Error Codes**: New `receiver_error_t` enum for consistent error handling
+- **Error Codes**: `receiver_error_t` enum
 
 ### Message Processing
-- **Single JSON Parse**: `message_validate_and_detect()` validates and detects type in one parse (3x faster)
+- **Single JSON Parse**: `message_validate_and_detect()` validates and detects type in one parse
 - **Buffer-based Generation**: `message_generate_*_to_buffer()` functions avoid heap allocation
-- **Memory Safety**: Added `message_strlcpy()` for safe string copying
+- **String Copying**: `message_strlcpy()`
 
 ### Task Architecture
 - **Receiver Task**: Handles LoRa receiving only
-- **Forwarder Task**: NEW - Handles message forwarding via UART
+- **Forwarder Task**: Handles message forwarding via UART
 - **Message Queue**: Decouples receiver and forwarder (configurable depth)
 - **Statistics Task**: Periodic statistics reporting with configurable interval
 
@@ -139,9 +138,7 @@ idf.py --preset bridge_v1 build
 
 ### Build the versioned image-transfer experiment
 
-The tagged experiment receiver uses its own ESP-IDF project root and does not
-change the `bridge_v1` baseline. Build the matching receiver profile from
-`apps/bridge_v2`:
+Build the image-transfer experiment receiver from `apps/bridge_v2`:
 
 ```bash
 cd firmware/receiver/apps/bridge_v2
@@ -151,7 +148,6 @@ idf.py --preset sf12 build
 ```
 
 Pair `sf7` with the edge `lora_experiment` `sf7` preset, or `sf12` with `sf12`.
-Do not mix profiles; the radio settings must match at both ends of the LoRa link.
 See the edge README for the corresponding edge build commands.
 
 ## Configuration
@@ -253,7 +249,6 @@ When `TEST_MODE=y` (default):
 1. The receiver **generates synthetic messages** instead of listening for LoRa
 2. Alternates between `results` and `rawData` message types
 3. Sends messages continuously via UART to the laptop
-4. Allows validation of the **Receiver → Laptop → PostgreSQL** pipeline before real ImageWoof inference traffic is active
 
 ### Expected Output
 
@@ -309,8 +304,8 @@ CONFIG_TEST_MODE=n
 
 Or via menuconfig: `Receiver Configuration` → `Test Mode` = OFF
 
-The shared RFM96W driver already implements LoRa reception. Flash a matching
-edge firmware using the same radio profile and compatible message protocol.
+Flash matching edge firmware using the same radio profile and a compatible
+message protocol.
 
 ## Debugging
 
@@ -373,12 +368,10 @@ Debug messages appear on the same UART used for data (UART0). Use `idf.py monito
 - Message queue: Configurable (default: 10 messages × pointer size)
 - Heap: ~2KB for dynamic allocations
 
-**Note:** The forwarder task was added to decouple message receiving from forwarding, improving modularity and maintainability.
-
 ## Performance Considerations
 
 ### Message Processing
-- **JSON Parsing**: Single-parse validation (`message_validate_and_detect()`) is ~3x faster than previous multi-parse approach
+- **JSON Parsing**: Single-parse validation (`message_validate_and_detect()`)
 - **Buffer-based Generation**: Avoids heap allocation overhead for message generation
 - **Message Queue**: Configurable depth (MESSAGE_QUEUE_LENGTH) for different workloads
 
@@ -387,18 +380,9 @@ Debug messages appear on the same UART used for data (UART0). Use `idf.py monito
 - Message queue depth: Configurable (default: 10)
 - Task priorities: Receiver (5) > Forwarder (3) > Statistics (1)
 - CPU usage: <10% in test mode, <20% with real LoRa
-- **Improvement**: Decoupled tasks allow better CPU utilization
 
 ## Future Enhancements
 
-### ✅ Implemented in this Refactoring
-1. **Message Queuing** - Decouples receiver and forwarder tasks with FreeRTOS queue
-2. **Centralized Statistics** - Thread-safe statistics module with comprehensive metrics
-3. **Single-Parse JSON Validation** - Efficient message validation with `message_validate_and_detect()`
-4. **Buffer-based Message Generation** - Avoids heap allocation for embedded efficiency
-5. **Standardized Error Codes** - `receiver_error_t` enum for consistent error handling
-
-### 📋 Remaining Enhancements
 1. **Over-the-Air (OTA) Updates** - Remote firmware updates
 2. **Deep Sleep** - Power saving between messages
 3. **Error Recovery** - Automatic retry on failed transmissions
@@ -406,14 +390,6 @@ Debug messages appear on the same UART used for data (UART0). Use `idf.py monito
 5. **Configuration via UART** - Remote configuration updates
 6. **Bidirectional UART** - Add UART receive capability for commands
 7. **Message Persistence** - Store messages to flash if UART fails
-
-## Directory Structure Note
-
-This structure follows ESP-IDF best practices:
-- `main/` - Application code
-- `components/` - Reusable components (currently empty, for future use)
-- `CMakeLists.txt` - Build configuration
-- `sdkconfig.defaults` - Default Kconfig settings
 
 ## License
 

@@ -1,9 +1,7 @@
 # Embedded ImageWoof CNN JPEG Experiment
 
-Runs the deployed quantized TensorFlow Lite model on a laptop, without an ESP32,
-training, or downloading model weights. The default model is
-`ImageWoofTraining/gen/imagewoof_model.tflite`, verified byte-for-byte against
-`firmware/edge/components/inference/models.c` when this experiment was set up.
+Runs the deployed quantized TensorFlow Lite model on a laptop. The default model is
+`ImageWoofTraining/gen/imagewoof_model.tflite`.
 Labels and dimensions come from `ImageWoofTraining/gen/export_config.json`.
 
 ## Run
@@ -16,14 +14,13 @@ python -m pip install -r experiments/compression_experiment_2/requirements.txt
 python experiments/compression_experiment_2/run_experiment.py
 ```
 
-Validated with TensorFlow 2.20 and 2.21. The existing repository `.venv` supports
-both training and this experiment.
+Validated with TensorFlow 2.20 and 2.21.
 
-The default evaluates **all 3,929 holdout images** from `data/imagewoof2-320/val`,
-not the training split. It uses experiment 1's quality sweep:
+The default evaluates **all 3,929 holdout images** from `data/imagewoof2-320/val`.
+It uses experiment 1's quality sweep:
 95, 90, 80, 70, 60, 50, 40, 30, 20, 15, 10, 9, 8, 7, 6, 5, 4, 3, 2.
 This makes 78,580 inference calls, including the original-image baseline.
-Paths are relative to the script location, not the current working directory.
+Paths are relative to the script location.
 
 Quick check with one image from each class:
 
@@ -42,8 +39,8 @@ preserve an earlier run. The CSV and metadata describe only the latest run.
 
 Each quality re-encodes the source image independently with Pillow's JPEG
 encoder (`optimize=True`, default chroma subsampling), then decodes it for
-inference. No quality is derived from another compressed version. Original
-images are decoded without re-encoding; the dataset itself already uses JPEG.
+inference. Original images are decoded without re-encoding; the dataset itself
+already uses JPEG.
 
 Preprocessing matches the training holdout: RGB conversion, aspect-preserving
 bilinear resize, center crop to 320x240, and float normalization to [0,1].
@@ -56,8 +53,8 @@ not reported as probabilities.
 the firmware's bit-replication rule before normalization. This simulates color
 precision loss, not the camera's framing/resizing, firmware runtime, LoRa, or
 hardware timing. Desktop TFLite and TFLite Micro kernels can differ slightly.
-The export calibration code stretches images rather than center-cropping;
-this experiment deliberately uses the training holdout preprocessing.
+Export calibration stretches images; this experiment uses the center-cropped
+training holdout preprocessing.
 
 ## Outputs
 
@@ -69,13 +66,12 @@ Under `experiments/jpeg_degradation` by default:
   and mean encoded bytes at each quality.
 - `metadata.json`: model SHA-256, dataset, preprocessing, tensor quantization,
   class order, JPEG settings and quality levels.
-- `accuracy_line.png` and `accuracy_with_spread.png`: numeric Q spacing;
-  original accuracy is a horizontal reference because originals have no Q.
+- `accuracy_line.png` and `accuracy_with_spread.png`: numeric Q spacing,
+  with original-image accuracy shown as a horizontal reference.
 
 Compressed JPEGs are kept only with `--keep-compressed`; otherwise each is
-encoded and decoded in memory to avoid filling disk with 19 dataset copies.
-Unreadable images and unknown classes fail the run rather than silently
-changing the accuracy denominator.
+encoded and decoded in memory.
+Unreadable images and unknown classes fail the run.
 
 Regenerate or display plots:
 

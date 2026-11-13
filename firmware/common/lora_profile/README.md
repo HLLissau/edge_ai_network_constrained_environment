@@ -18,11 +18,8 @@ airtime assumptions.
 | Header | Explicit |
 | TX duty-cycle limit | 9% |
 
-Frequency and bandwidth are defined in integer Hz. Derived MHz/kHz constants
-allow use in the existing drivers' static configuration initializers. GPIO
-wiring, SPI settings, and device-version checks do not belong in this profile.
-Low-data-rate optimization must be derived from the effective SF and bandwidth,
-as in the experiment driver, rather than forced on for every SF.
+Frequency and bandwidth are defined in integer Hz, with derived MHz/kHz
+constants. Derive low-data-rate optimization from the effective SF and bandwidth.
 
 The TX power is conducted power, not effective radiated power. Verify the
 complete antenna and feed-line setup against the applicable local limits before
@@ -37,33 +34,26 @@ headers map that selection to `LORA_PROFILE_EXPERIMENT_SF` before including
 the profile. Include the experiment's `config.h` before `lora_profile.h` or
 `lora_handler.h`; the config header rejects the reverse order. The provided
 `sf7` and `sf12` presets select the same SF on both
-devices. Select matching presets on edge and bridge: separately built firmware
-cannot enforce that the other radio has the same settings. Other profile
-parameters are fixed for all builds.
+devices. Select matching presets on edge and bridge. Other profile parameters
+are fixed for all builds.
 
 Applications use `LORA_PROFILE_RADIO_FIELDS` for static radio initialization;
-board-specific SPI, pins and version checks stay local. Radio settings are not
-configured through the receiver's `sdkconfig.defaults` or its menuconfig,
-except for the image experiment's SF.
+board-specific SPI, pins and version checks stay local.
 
-The switch to this profile changes the baseline and hello radio settings and
-enables payload CRC. Flash matching updated firmware on both radios; old
+Flash matching firmware on both radios; old
 firmware using the former 434 MHz / 125 kHz / CRC-off profile cannot be paired
 with it. Shared RF settings do not make the baseline, image-experiment and
 hello application protocols interchangeable.
 
 ## Image-transfer measurements
 
-The profile matches the current experiment's RF settings and its airtime
-calculator's explicit-header, CRC-enabled assumptions. For a full 255-byte
-packet, calculated airtime is **99.904 ms at SF7** and **1927.168 ms at SF12**.
-SF overrides therefore affect both airtime and the duty-cycle waiting time.
+For a full 255-byte packet, calculated airtime is **99.904 ms at SF7** and
+**1927.168 ms at SF12**, with an explicit header and payload CRC.
 
 The firmware's `sender_elapsed_ms` measures from the first data transmission
 until the final data ACK. It includes duty-cycle waits, ACK waits and retries;
-it is not accumulated RF airtime. The firmware's image metadata currently does
-not include SF, so retain the effective radio settings alongside experiment
-results when comparing runs.
+it is not accumulated RF airtime. Image metadata omits SF; record the effective
+radio settings alongside each run.
 
 ## Host validation
 
@@ -75,8 +65,7 @@ powershell -ExecutionPolicy Bypass -File firmware\tools\verify-firmware.ps1
 ```
 
 Each variant builds in `firmware\build\verify\<variant>` with an sdkconfig regenerated from the
-checked-in `sdkconfig.defaults*` files on every run, so tracked `sdkconfig` files and existing preset
-build directories are not used or modified. Use `-Target bridge_v2_sf7,lora_experiment_sf7` to limit the
+checked-in `sdkconfig.defaults*` files on every run. Use `-Target bridge_v2_sf7,lora_experiment_sf7` to limit the
 builds, `-Clean` for a full rebuild, `-SkipFirmware` for host tests only, and `-IdfPath` when ESP-IDF is
 not at the default location. Build logs are written to `firmware\build\verify\<variant>.log`; the script
 exits non-zero on any failure.
@@ -96,7 +85,7 @@ if ($LASTEXITCODE -eq 0) { & "$env:TEMP\test_lora_profile.exe" }
 Repeat with `-DLORA_PROFILE_EXPERIMENT_SF=7` through `12` to check overrides.
 Values `6` and `13` must fail compilation. The tests check the fixed settings,
 effective SF, packet airtime, and compatibility with the current experiment's
-duty-cycle scheduler and ACK/TX timeouts. Hardware validation is still required.
+duty-cycle scheduler and ACK/TX timeouts. Hardware validation is required.
 
 The baseline handler's duty-cycle and failed-transmit tests can be run with:
 

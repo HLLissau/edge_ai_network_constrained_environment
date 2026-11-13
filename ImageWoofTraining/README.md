@@ -9,8 +9,8 @@ edge vision experiment on the ESP32-S3-Sense.
   classifier (PyTorch), with GPU acceleration for student training when available.
 - Caches teacher predictions for training-split images in `gen/teacher_targets.npz`;
   the official validation split is not used to generate distillation targets.
-- Quantizes the trained model to int8 TFLite in a separate step (`litert-torch`
-  is Linux-only, so this runs in Docker regardless of host OS).
+- Quantizes the trained model to int8 TFLite in a separate Docker step
+  using the Linux-only `litert-torch` library.
 - Exports the model as `models.c` / `models.h` into the ESP32 firmware tree.
 - Reserves the official validation split as a holdout set for later edge-side
   testing, including UART-friendly RGB565 binaries.
@@ -47,8 +47,7 @@ The `val/` split is reserved for the later edge evaluation set.
   frame shared with the ResNet-50 teacher and the cloud; see `frames.py`)
 - Input format: RGB565 colour precision (`IMAGEWOOF_RGB565=true`). Training,
   teacher targets, holdout and export calibration see each frame after an
-  RGB565 round trip with firmware bit-replication expansion, i.e. the colours
-  the ESP32-S3 camera path delivers.
+  RGB565 round trip with firmware bit-replication expansion.
 - Model: int8 student distilled from ImageNet ResNet-50. `IMAGEWOOF_ARCH=custom`
   (default) trains the small CNN in `model_arch.py` from scratch; a timm model
   name fine-tunes an ImageNet-pretrained MobileNet backbone instead (see
@@ -60,12 +59,11 @@ The `val/` split is reserved for the later edge evaluation set.
 Set `IMAGEWOOF_ARCH` to a timm model name to fine-tune an ImageNet-pretrained
 backbone, for example `mobilenetv2_050.lamb_in1k` or
 `mobilenetv4_conv_small.e2400_r224_in1k`. Use ReLU-only models without
-squeeze-excite or hard-swish; they quantize cleanly and need no extra
-firmware ops. `build_model` in `model_arch.py`:
+squeeze-excite or hard-swish. `build_model` in `model_arch.py`:
 
 - replaces the head with a 10-class classifier;
-- folds the ImageNet mean/std into the stem conv, so the model still takes
-  `[0, 1]` RGB565 pixels like the firmware delivers;
+- folds the ImageNet mean/std into the stem conv and accepts RGB input
+  normalized to `[0, 1]`;
 - replaces global average pooling with `GlobalAvgPool` (sum × 1/N).
 
 Suggested fine-tuning settings: `IMAGEWOOF_BATCH_SIZE=32`,
@@ -75,8 +73,7 @@ Caveat for the thesis: ImageWoof images come from ImageNet, so a pretrained
 backbone has seen most holdout images during pretraining. The ResNet-50 cloud
 model has the same exposure, but the from-scratch custom CNN does not.
 
-The firmware uses a custom partition table (`firmware/edge/partitions.csv`,
-6 MB app) because these models are 1–3 MB.
+The firmware uses a 6 MB app partition defined in `firmware/edge/partitions.csv`.
 
 ## Run
 
@@ -93,15 +90,13 @@ python export_tflite.py
 
 This creates the export artifacts needed by the experiment pipeline in `gen/`.
 
-For a fast CPU smoke test while validating the pipeline end-to-end, use:
+CPU smoke test:
 
 ```bash
 source ../.venv/bin/activate
 IMAGEWOOF_EPOCHS=1 IMAGEWOOF_DISTILLATION_WEIGHT=0 IMAGEWOOF_BATCH_SIZE=64 IMAGEWOOF_PARALLEL_CALLS=8 python main.py
 python export_tflite.py
 ```
-
-`export_model.py` is a helper module and not a direct script entrypoint; the real packaging step is `export_tflite.py`.
 
 Initialize local settings once:
 
@@ -173,12 +168,9 @@ virtual environment instead of Docker. The Docker training image is CPU-only.
   The first line printed by training should be similar to:
   `Using device: cuda (AMD Radeon RX 7900 XTX)`.
 
-On a machine without a supported GPU, just use `./run.sh` (Docker, CPU) as normal.
-The native GPU command and Docker CPU command use the same training code and
-settings; only the runtime environment differs.
+On a machine without a supported GPU, use `./run.sh` (Docker, CPU).
 
-Training settings are centralized in `.env` in this folder. Edit that file
-instead of passing long environment-variable lists on the command line.
+Configure training settings in this folder's `.env`.
 
 Key settings in `.env`:
 
@@ -193,13 +185,12 @@ Key settings in `.env`:
 - `IMAGEWOOF_DISTILLATION_WEIGHT` (default `0.2`; set `0` to disable distillation)
 - `IMAGEWOOF_DISTILLATION_TEMPERATURE` (default `4.0`)
 - `IMAGEWOOF_TEACHER_BATCH_SIZE` (default `32`; ResNet-50 target-generation batch size)
-  Docker Compose defaults to `4` to reduce peak memory during teacher-target
-  generation; set this variable in `.env` to override it.
+  Docker Compose defaults to `4`; set this variable in `.env` to override it.
 - `IMAGEWOOF_RGB565` (default `true`; train on RGB565-quantised frames. The
   teacher-target cache records this setting and is regenerated when it changes
   or when an older cache lacks it)
 
-`IMAGEWOOF_PREFETCH_BUFFER` no longer applies (that was a `tf.data` setting) and is ignored if still present in `.env`.
+`IMAGEWOOF_PREFETCH_BUFFER` is ignored.
 
 If Docker is still killed with code `137`, reduce `IMAGEWOOF_BATCH_SIZE`
 first (for example `2`) and lower `IMAGEWOOF_PARALLEL_CALLS` to `1`.
@@ -214,10 +205,8 @@ Docker resource knobs:
 
 ## Quantized export (required, runs after training)
 
-Training writes `gen/model_checkpoint.pt` and `gen/export_config.json` but does
-**not** produce the `.tflite`/firmware files itself, because the quantization
-library (`litert-torch`) only supports Linux. Run the export stage in Docker
-(works the same on both machines):
+Training writes `gen/model_checkpoint.pt` and `gen/export_config.json`.
+Run the export stage in Docker:
 
 ```bash
 docker compose -f docker-compose.export.yml up --build
@@ -226,12 +215,9 @@ docker compose -f docker-compose.export.yml up --build
 This reads the checkpoint from `gen/`, performs int8 static PT2E quantization
 using the representative images saved during training, and writes the
 `.tflite` plus firmware files. Residual adds are quantized by
-`ResidualAddQuantizer`; the stock annotator misses them under current
-`torch.export`.
+`ResidualAddQuantizer`.
 
-`requirements-export.txt` is pinned. An unpinned rebuild once changed how global
-pooling was lowered (int8 `MEAN` sharing the previous conv's scale), and every
-prediction collapsed to one class. After changing any pin, re-check int8 holdout
+After changing any pin in `requirements-export.txt`, re-check int8 holdout
 accuracy against the float model.
 
 ## Output

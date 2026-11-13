@@ -61,7 +61,7 @@ python plot_comparison.py
 This experiment writes its outputs under `experiments/compression_experiment_1/experiments/` and produces metrics and plots for the JPEG-quality sweep.
 
 ### 2. Compression Experiment 2
-Runs a quantized TensorFlow Lite ImageWoof model directly on the laptop to study JPEG-quality degradation without requiring the ESP32 hardware. It evaluates the full holdout set and supports quick smoke checks with a limited subset.
+Runs a quantized TensorFlow Lite ImageWoof model on the laptop to evaluate JPEG-quality degradation. It evaluates the full holdout set and supports smoke checks with a limited subset.
 
 #### Compile and run
 ```powershell
@@ -81,7 +81,7 @@ python experiments/compression_experiment_2/plot_comparison.py
 ```
 
 ### 3. Compression Experiment 3
-Compares JPEG-compressed cloud inference against edge-device inference using the same device-style frame setup, making it useful for evaluating where compression starts to change the accuracy trade-off.
+Compares JPEG-compressed cloud inference against edge-device inference using the same device-style frame.
 
 #### Prerequisite
 The edge model must exist before this experiment runs:
@@ -117,10 +117,7 @@ cd ..
 python experiments/compression_experiment_3/run_experiment.py
 ```
 
-> `ImageWoofTraining/export_model.py` is a helper module, not a standalone entrypoint. The required artifacts are created by `main.py` and then packaged by `export_tflite.py`.
-
 #### Quick smoke test
-Use the project’s reduced CPU-friendly run to generate the artifacts and validate the path without waiting for a full training run:
 ```bash
 cd ImageWoofTraining
 source ../.venv/bin/activate
@@ -172,5 +169,3 @@ python classify.py "C:\path\to\image.jpg" --top 5
 3. Flash the edge firmware in `firmware/edge/`
 4. Flash the receiver firmware in `firmware/receiver/`
 5. Validate the total pipeline using the laptop-side ingestion tools
-
-This README focuses on the current active ImageWoof workflow and the experiment-driven evaluation path used to tune the network-constrained deployment.
