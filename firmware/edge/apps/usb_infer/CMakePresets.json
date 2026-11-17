@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "usb_infer",
+      "displayName": "USB inference app",
+      "binaryDir": "build/usb_infer",
+      "cacheVariables": {
+        "SDKCONFIG": "build/usb_infer/sdkconfig",
+        "SDKCONFIG_DEFAULTS": "sdkconfig.defaults"
+      }
+    }
+  ]
+}

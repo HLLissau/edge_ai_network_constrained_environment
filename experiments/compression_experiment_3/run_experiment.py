@@ -33,6 +33,7 @@ for path in (ROOT / "ImageWoofTraining", ROOT / "experiments/imagewoof_resnet50"
 from frames import model_frame, pack_rgb565_be, unpack_rgb565_be  # noqa: E402
 from classify import IMAGEWOOF_CLASSES  # noqa: E402
 import jpge_codec  # noqa: E402
+import edge_device  # noqa: E402
 
 FRAME_SIZE = 224
 FRAGMENT_PAYLOAD = 244  # image bytes per LoRa fragment in the image-transfer protocol
@@ -104,6 +105,54 @@ class EdgeModelSpec:
     slug: str
     model_path: Path
     config_path: Path
+
+
+class DeviceEdgeModel:
+    """Edge model that runs on a usb_infer board: the frame is uploaded over USB, inference happens on the ESP32-S3."""
+
+    def __init__(self, device: "edge_device.EdgeDevice", info: "edge_device.DeviceInfo"):
+        self.device = device
+        self.info = info
+        self.timings: list[tuple[int, int]] = []
+
+    @classmethod
+    def connect(cls, port: str, spec: EdgeModelSpec, prompt=input) -> "DeviceEdgeModel":
+        """Open the board and make sure it holds `spec.model_path`; otherwise wait for the user to flash it."""
+        import serial
+
+        class_names = json.loads(spec.config_path.read_text(encoding="utf-8")).get("class_names")
+        if class_names != BREEDS:
+            raise ValueError("Edge model class order differs from the ImageNet class mapping")
+        size, crc = edge_device.model_identity(spec.model_path)
+        while True:
+            try:
+                device = edge_device.EdgeDevice(port)
+                info = device.info()
+            except (serial.SerialException, edge_device.EdgeDeviceError) as error:
+                prompt(f"Cannot reach the usb_infer board on {port}: {error}\nFix the connection, then press Enter to retry...")
+                continue
+            if info.frame_bytes != edge_device.FRAME_BYTES or info.num_classes != len(BREEDS):
+                device.close()
+                raise ValueError(f"Board reports frame {info.frame_bytes} B / {info.num_classes} classes; expected {edge_device.FRAME_BYTES} B / {len(BREEDS)}")
+            if (info.model_bytes, info.model_crc32) == (size, crc):
+                return cls(device, info)
+            device.close()
+            prompt(
+                f"The board holds a different model ({info.model_bytes} B, crc32 {info.model_crc32:08x}) "
+                f"than {spec.name} ({size} B, crc32 {crc:08x}).\n"
+                f"Flash it: idf.py -DUSB_INFER_MODEL={spec.model_path.resolve()} build flash "
+                "(in firmware/edge/apps/usb_infer), then press Enter..."
+            )
+
+    def predict(self, frame: bytes) -> tuple[str, list[float]]:
+        result = self.device.infer(frame)
+        if result.top_class >= len(BREEDS):
+            raise edge_device.EdgeDeviceError(f"Device returned class index {result.top_class}")
+        self.timings.append((result.preprocess_us, result.invoke_us))
+        return BREEDS[result.top_class], list(result.scores)
+
+    def close(self) -> None:
+        self.device.close()
 
 
 class CloudModel:
@@ -243,10 +292,7 @@ def ensure_edge_model_files(edge_models: list[EdgeModelSpec]) -> None:
     )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+def add_edge_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model", type=Path, help="Single edge model (legacy; use --edge-model for named models)")
     parser.add_argument("--config", type=Path, help="Export config for --model")
     parser.add_argument(
@@ -257,14 +303,15 @@ def main() -> None:
         "--edge-config", action="append", default=[], metavar="NAME=PATH",
         type=named_path, help="Override the export config for a named --edge-model",
     )
-    parser.add_argument("--qualities", type=int, nargs="+", default=QUALITIES)
-    parser.add_argument("--limit-per-class", type=positive_integer)
-    parser.add_argument("--threads", type=positive_integer, default=4)
-    parser.add_argument("--batch-size", type=positive_integer, default=64)
-    parser.add_argument("--keep-jpeg", action="store_true", help="Write every encoded JPEG under output/jpeg")
-    args = parser.parse_args()
-    if any(quality < 2 or quality > 100 for quality in args.qualities):
-        parser.error("JPEG qualities must be between 2 and 100 (firmware limit)")
+    parser.add_argument(
+        "--edge-device", metavar="PORT",
+        help="Run the edge model on a usb_infer board (firmware/edge/apps/usb_infer) via this serial port "
+             "(its protocol port, CDC 1, not the console/log port) instead of the desktop TFLite emulation",
+    )
+    parser.add_argument("--threads", type=positive_integer, default=4, help="TFLite threads for the desktop emulation")
+
+
+def resolve_edge_models(parser: argparse.ArgumentParser, args: argparse.Namespace) -> list[EdgeModelSpec]:
     if args.edge_model and (args.model is not None or args.config is not None):
         parser.error("--edge-model cannot be combined with --model or --config")
     if args.edge_model:
@@ -289,6 +336,72 @@ def main() -> None:
         config_path = args.config or DEFAULT_CONFIG
         edge_models = [EdgeModelSpec("edge", "edge", model_path, config_path)]
     ensure_edge_model_files(edge_models)
+    return edge_models
+
+
+@dataclass
+class EdgeRun:
+    predictions: list[tuple[str, list[float]]]
+    metadata: dict
+    timings_us: list[tuple[int, int]] | None  # per-image (preprocess, invoke) when run on a board
+
+
+def run_edge_model(spec: EdgeModelSpec, frames: list[bytes], device_port: str | None, threads: int) -> EdgeRun:
+    """Classify every frame with one edge model, on a usb_infer board if `device_port` is given."""
+    on_device = device_port is not None
+    print(f"Edge model {spec.name} on RAW frames ({'on device' if on_device else 'desktop emulation'})...", flush=True)
+    edge = DeviceEdgeModel.connect(device_port, spec) if on_device else EdgeModel(spec.model_path, spec.config_path, threads)
+    predictions = []
+    for index, frame in enumerate(frames, 1):
+        predictions.append(edge.predict(frame))
+        if index % 25 == 0 or index == len(frames):
+            print(f"  {index}/{len(frames)}", flush=True)
+    metadata = {
+        "name": spec.name,
+        "model": str(spec.model_path.resolve()),
+        "model_sha256": hashlib.sha256(spec.model_path.read_bytes()).hexdigest(),
+        "config": str(spec.config_path.resolve()),
+        "trained_with_rgb565": json.loads(spec.config_path.read_text(encoding="utf-8")).get("rgb565"),
+    }
+    if not on_device:
+        metadata.update(backend="desktop TFLite emulation", input_shape=edge.interpreter.input["shape"].tolist())
+        return EdgeRun(predictions, metadata, None)
+    timings = list(edge.timings)
+    metadata.update(
+        backend="usb_infer board", port=device_port, board_model_bytes=edge.info.model_bytes,
+        board_model_crc32=f"{edge.info.model_crc32:08x}",
+        mean_preprocess_ms=float(np.mean([t[0] for t in timings])) / 1000,
+        mean_invoke_ms=float(np.mean([t[1] for t in timings])) / 1000,
+    )
+    edge.close()
+    return EdgeRun(predictions, metadata, timings)
+
+
+def annotate_edge_run(run: EdgeRun, records: list[dict], metric: dict) -> None:
+    """Add the backend and, for a board, the per-image latency to an edge variant's records and metric row."""
+    if run.timings_us is None:
+        metric["Backend"] = "desktop_emulation"
+        return
+    for record, (preprocess_us, invoke_us) in zip(records, run.timings_us):
+        record["device_preprocess_us"], record["device_invoke_us"] = preprocess_us, invoke_us
+    metric["Backend"] = "device"
+    metric["MeanPreprocessMs"] = run.metadata["mean_preprocess_ms"]
+    metric["MeanInvokeMs"] = run.metadata["mean_invoke_ms"]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    add_edge_arguments(parser)
+    parser.add_argument("--qualities", type=int, nargs="+", default=QUALITIES)
+    parser.add_argument("--limit-per-class", type=positive_integer)
+    parser.add_argument("--batch-size", type=positive_integer, default=64)
+    parser.add_argument("--keep-jpeg", action="store_true", help="Write every encoded JPEG under output/jpeg")
+    args = parser.parse_args()
+    if any(quality < 2 or quality > 100 for quality in args.qualities):
+        parser.error("JPEG qualities must be between 2 and 100 (firmware limit)")
+    edge_models = resolve_edge_models(parser, args)
     qualities = sorted(set(args.qualities), reverse=True)
 
     samples = discover_samples(args.input.resolve())
@@ -312,24 +425,15 @@ def main() -> None:
     edge_predictions = {}
     edge_metadata = []
     for spec in edge_models:
-        print(f"Edge model {spec.name} on RAW frames...", flush=True)
-        edge = EdgeModel(spec.model_path, spec.config_path, args.threads)
-        predictions = [edge.predict(frame) for frame in frames]
-        labels = [prediction for prediction, _ in predictions]
-        edge_predictions[spec.slug] = labels
+        run = run_edge_model(spec, frames, args.edge_device, args.threads)
+        edge_predictions[spec.slug] = [prediction for prediction, _ in run.predictions]
         variant = "edge_raw" if spec.slug == "edge" else f"edge_{spec.slug}_raw"
-        edge_records = records_for(samples, predictions, raw_sizes)
+        edge_records = records_for(samples, run.predictions, raw_sizes)
+        metric = summarize(variant, spec.name, None, edge_records, {})
+        annotate_edge_run(run, edge_records, metric)
         (results_dir / f"{variant}.json").write_text(json.dumps(edge_records, indent=1), encoding="utf-8")
-        metrics.append(summarize(variant, spec.name, None, edge_records, {}))
-        edge_metadata.append({
-            "name": spec.name,
-            "model": str(spec.model_path.resolve()),
-            "model_sha256": hashlib.sha256(spec.model_path.read_bytes()).hexdigest(),
-            "config": str(spec.config_path.resolve()),
-            "trained_with_rgb565": json.loads(spec.config_path.read_text(encoding="utf-8")).get("rgb565"),
-            "input_shape": edge.interpreter.input["shape"].tolist(),
-        })
-        del edge
+        metrics.append(metric)
+        edge_metadata.append(run.metadata)
 
     print("Cloud model on RAW frames...", flush=True)
     cloud_raw = records_for(samples, cloud.predict(receiver_rgb(frame) for frame in frames), raw_sizes)

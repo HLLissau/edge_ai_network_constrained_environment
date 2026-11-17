@@ -15,7 +15,8 @@ firmware/
 │   ├── CMakePresets.json
 │   ├── apps/
 │   │   ├── infer_only/main/    # USB image upload -> inference -> LoRa result
-│   │   └── lora_experiment/    # Isolated image-transfer experiment (SF7/SF12)
+│   │   ├── lora_experiment/    # Isolated image-transfer experiment (SF7/SF12)
+│   │   └── usb_infer/          # Isolated USB-only inference server (Experiment 3)
 │   ├── main/CMakeLists.txt     # Selects the app named by FIRMWARE_APP
 │   ├── components/             # Camera, configuration, and inference
 │   └── docs/
@@ -102,6 +103,22 @@ may select a non-default spreading factor.
 The camera experiment captures 240x240 RGB565 frames (`FRAMESIZE_240X240`) and
 bilinearly resizes them to 224x224. The 100,352-byte RGB565 frame is used for
 local inference, raw image transfer, and software JPEG encoding.
+
+## USB Inference App
+
+`apps/usb_infer` is a standalone project that runs the int8 ImageWoof model on the board
+for Experiment 3: the laptop uploads a 224x224 big-endian RGB565 frame on **CDC port 1**
+and the board returns the class scores and on-device timings on the same port
+(CDC port 0 carries the log). It has no LoRa, camera or JPEG code. The model is not
+stored in the repository; pass it with `USB_INFER_MODEL` (absolute path):
+
+```bash
+cd firmware/edge/apps/usb_infer
+idf.py --preset usb_infer "-DUSB_INFER_MODEL=C:/DTU/Masters/ImageWoofTraining/gen/mnv4_small/imagewoof_model.tflite" build
+```
+
+Without `USB_INFER_MODEL` it embeds `ImageWoofTraining/gen/imagewoof_model.tflite`.
+See the [app README](apps/usb_infer/README.md) for the protocol and flashing.
 
 ## Configuration
 

@@ -1,0 +1,11 @@
+menu "USB inference app"
+
+config USB_INFER_TENSOR_ARENA_SIZE
+    int "TFLite-Micro tensor arena size in bytes (allocated in PSRAM)"
+    range 65536 7340032
+    default 4194304
+    help
+        Must hold the activations of the embedded model. The arena bytes the
+        model actually needs are logged when the model is loaded.
+
+endmenu

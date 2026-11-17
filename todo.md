@@ -25,8 +25,8 @@ On-device (MobileNetV2-0.5, 160 MHz, arena in PSRAM, 50 images): 44/50 correct, 
 ## 2. Experiment: inference time vs. accuracy on device
 
 - [ ] Flash each model in turn (custom CNN, MobileNetV2-0.5, MobileNetV4-small) and run the same fixed holdout subset (≥ 50 images, 5 per class, fixed seed) via the USB CDC upload port (COM8) while reading the log port (COM9).
-  - Parse the `Timing: preprocess=… us, invoke=… us` and `Inference result: class=…` log lines.
-  - Record the `Tensor arena used` line at boot (open the log port before reset).
+  - Tooling is ready (not yet run on hardware): flash `firmware/edge/apps/usb_infer` with `-DUSB_INFER_MODEL=<model>` and run Experiment 3 or `jpeg_ai_comparison/run_comparison.py` with `--edge-device <protocol COM port>`. The board returns the scores and the `preprocess_us` / `invoke_us` timings in the reply, so no log parsing is needed; the arena use is still on the log port at boot.
+  - Check that the board's accuracy matches the desktop emulation.
 - [ ] Sweep CPU frequency (160 vs. 240 MHz, `CONFIG_ESP32S3_DEFAULT_CPU_FREQ_MHZ`).
 - [ ] Optionally compare tensor arena in PSRAM vs. internal RAM where it fits.
 - [ ] Turn the ad-hoc benchmark script into `laptop/tools/edge_benchmark/` (CSV output + plot of accuracy vs. latency, Pareto front).
@@ -59,3 +59,11 @@ On-device (MobileNetV2-0.5, 160 MHz, arena in PSRAM, 50 images): 44/50 correct, 
 - [ ] Pipelines: matched-frame offline experiment (exp. 3) and on-device runs via USB CDC upload.
 - [ ] Metrics and statistics: top-1 accuracy with 95% Wilson CI, per-class accuracy, latency mean/SD, energy per decision, bytes on air.
 - [ ] Firmware/build details: ESP-IDF v6.1-rc1, CPU frequency, flashing procedure.
+
+## 5. JPEG AI comparison (`experiments/jpeg_ai_comparison`)
+
+- [x] Feasibility note (`experiments/jpeg_ai_feasibility/findings.md`): the encoder does not fit the ESP32-S3.
+- [x] Laptop-emulated three-arm proof of concept (100 images): on-device raw, jpge qualities, JPEG AI at matched and fixed bitrates; accuracy, bytes, LoRa time-on-air, PSNR/SSIM.
+- [ ] Re-run with `--edge-device` once the board has been flashed (see item 2).
+- [ ] Scale up the image count (`--num-images`; JPEG AI takes about 8 s per image for all variants with 10 processes, so the full holdout is about 9 h) and decide whether to report JPEG AI as a bound on what learned compression could save, since it cannot run on the device.
+- [ ] Add the JPEG AI curve to the report section from item 3.

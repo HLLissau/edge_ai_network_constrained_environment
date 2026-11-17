@@ -13,7 +13,8 @@
 
 .PARAMETER Target
     Firmware variants to build (comma-separated). Defaults to all of them: infer_only, bridge_v1, hello_edge,
-    hello_receiver, lora_experiment_sf7, lora_experiment_sf12, bridge_v2_sf7, bridge_v2_sf12.
+    hello_receiver, lora_experiment_sf7, lora_experiment_sf12, bridge_v2_sf7, bridge_v2_sf12, usb_infer.
+    usb_infer embeds ImageWoofTraining\gen\imagewoof_model.tflite (git-ignored, must exist locally).
 
 .PARAMETER Clean
     Delete the selected build directories before building (full rebuild).
@@ -66,6 +67,7 @@ $variants = @(
         ConfigInclude = 'receiver\apps\bridge_v2\components\bridge_v2_config\include' }
     @{ Name = 'bridge_v2_sf12'; Project = 'receiver\apps\bridge_v2'; Defaults = @('sdkconfig.defaults', 'sdkconfig.defaults.sf12'); Sf = 12
         ConfigInclude = 'receiver\apps\bridge_v2\components\bridge_v2_config\include' }
+    @{ Name = 'usb_infer'; Project = 'edge\apps\usb_infer'; Defaults = @('sdkconfig.defaults') }
 )
 if ($Target) {
     # powershell -File passes "a,b" as a single string.
@@ -138,6 +140,10 @@ try {
         # message_protocol.c uses strnlen, which needs GNU extensions.
         Test-Host 'experiment_protocol' (@('-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I', (Get-FirmwarePath 'common\message_experiment\include'),
             (Get-FirmwarePath 'common\message_experiment\tests\test_experiment_protocol.c'), (Get-FirmwarePath 'common\message_experiment\message_protocol.c')))
+
+        $usbInferProtocol = Get-FirmwarePath 'edge\apps\usb_infer\components\usb_infer_protocol'
+        Test-Host 'usb_infer_protocol' ($strict + @('-I', (Join-Path $usbInferProtocol 'include'),
+            (Join-Path $usbInferProtocol 'tests\test_usb_infer_protocol.c'), (Join-Path $usbInferProtocol 'usb_infer_protocol.c')))
     }
 
     if (-not $SkipFirmware -and $variants.Count -gt 0) {

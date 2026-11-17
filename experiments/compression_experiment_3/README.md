@@ -59,6 +59,28 @@ python experiments/compression_experiment_3/run_experiment.py `
   --edge-model mobilenetv4-small=ImageWoofTraining/gen/mnv4_small/imagewoof_model.tflite
 ```
 
+By default the edge model runs as a desktop TFLite emulation. To run it on a
+real board instead, flash
+[`firmware/edge/apps/usb_infer`](../../firmware/edge/apps/usb_infer/README.md)
+with that model and pass the board's protocol serial port. The board shows two
+COM ports; the protocol is on CDC port 1 and the other one is the log, so check
+which is which in Device Manager (COM8 below is only an example):
+
+```powershell
+python experiments/compression_experiment_3/run_experiment.py `
+  --edge-model mobilenetv2-050=ImageWoofTraining/gen/mnv2_050/imagewoof_model.tflite `
+  --edge-device COM8
+```
+
+The laptop sends each raw RGB565 frame over USB (CRC-checked), the board runs
+preprocessing and inference, and the softmax result comes back. The client
+checks that the flashed model's size and CRC match `--edge-model` and asks you
+to flash the right one otherwise, so run one model per flash. `metrics.csv`
+gains `Backend` (`device` or `desktop_emulation`) and the board's mean
+`MeanPreprocessMs` / `MeanInvokeMs`. The `usb_infer` firmware has no LoRa and
+no image-transfer code; it exists only for this measurement. The device path
+has not yet been validated on hardware.
+
 Each model gets its own accuracy row and 95% Wilson confidence interval.
 Cloud rows also include paired McNemar comparisons against each edge model.
 Use `--model` and `--config` for the older single-model command, or pass
