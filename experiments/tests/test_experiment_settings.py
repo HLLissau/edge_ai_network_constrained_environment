@@ -1,0 +1,54 @@
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import experiment_settings
+
+
+def arguments(*values):
+    parser = argparse.ArgumentParser()
+    experiment_settings.add_output_arguments(parser)
+    return parser.parse_args(values)
+
+
+def test_profile_run_and_snapshot(tmp_path):
+    output = experiment_settings.prepare_output(arguments("--run", "first"), tmp_path)
+    assert output == tmp_path / "imagewoof" / "first"
+    assert json.loads((output / "settings.json").read_text()) == {
+        "schema_version": 1, "profile": "imagewoof",
+    }
+    with pytest.raises(FileExistsError):
+        experiment_settings.prepare_output(arguments("--run", "first"), tmp_path)
+    assert experiment_settings.prepare_output(arguments("--output", str(output)), tmp_path) == output
+
+
+def test_automatic_runs_do_not_overwrite(tmp_path):
+    first = experiment_settings.prepare_output(arguments(), tmp_path)
+    second = experiment_settings.prepare_output(arguments(), tmp_path)
+    assert first != second
+    assert first.parent == second.parent == tmp_path / "imagewoof"
+
+
+@pytest.mark.parametrize("name", ["../other", "", "a/b", "CON", "a.b"])
+def test_invalid_profile_or_run_name(tmp_path, name):
+    with pytest.raises(ValueError, match="Invalid profile or run name"):
+        experiment_settings.prepare_output(arguments("--run", name), tmp_path)
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"schema_version": 1, "profile": name}), encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid profile or run name"):
+        experiment_settings.load_settings(path)
+
+
+def test_rejects_mismatched_resume_and_unknown_settings(tmp_path):
+    first = experiment_settings.prepare_output(arguments("--run", "first"), tmp_path)
+    settings = tmp_path / "other.json"
+    settings.write_text('{"schema_version": 1, "profile": "other"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="different settings profile"):
+        experiment_settings.prepare_output(arguments("--settings", str(settings), "--output", str(first)), tmp_path)
+    settings.write_text('{"schema_version": 1, "profile": "other", "dataset": "unused"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="expected only"):
+        experiment_settings.load_settings(settings)

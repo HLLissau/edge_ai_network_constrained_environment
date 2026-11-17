@@ -17,7 +17,9 @@ from scipy.stats import binomtest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "experiments" / "3_Jpge_Edge_VS_Cloud_Accuracy"))
+sys.path.insert(0, str(ROOT / "experiments"))
 from experiment_metrics import summarize  # noqa: E402
+from experiment_settings import add_output_arguments, prepare_output  # noqa: E402
 from plot_results import plot_results  # noqa: E402
 
 
@@ -151,9 +153,12 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--experiment3", type=Path, required=True, help="Experiment 3 output directory")
     parser.add_argument("--jpeg-ai", type=Path, required=True, help="JPEG AI output directory")
-    parser.add_argument("--output", type=Path, default=HERE / "output")
+    add_output_arguments(parser)
     parser.add_argument("--show", action="store_true")
     args = parser.parse_args(argv)
+    if args.output is not None and args.output.resolve() in {args.experiment3.resolve(), args.jpeg_ai.resolve()}:
+        parser.error("Comparison output must be separate from input experiment directories")
+    args.output = prepare_output(args, HERE / "output")
     compare(args.experiment3, args.jpeg_ai, args.output, args.show)
 
 

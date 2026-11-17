@@ -16,12 +16,14 @@ from typing import TypedDict
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "experiments" / "3_Jpge_Edge_VS_Cloud_Accuracy"))
+sys.path.insert(0, str(ROOT / "experiments"))
 
 import jpeg_ai_codec  # noqa: E402
 import run_experiment as exp3  # noqa: E402
+from experiment_settings import add_output_arguments, prepare_output  # noqa: E402
 from jpeg_ai_codec import Job, JpegAiCodec  # noqa: E402
 
-DEFAULT_OUTPUT = HERE / "output" / "jpeg_ai"
+OUTPUT_BASE = HERE / "output"
 DEFAULT_TARGETS = [4, 8, 16]
 
 
@@ -80,7 +82,7 @@ def load_experiment3_targets(path: Path) -> list[Experiment3Target]:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=exp3.DEFAULT_INPUT)
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    add_output_arguments(parser)
     bitrate = parser.add_mutually_exclusive_group()
     bitrate.add_argument("--jpeg-ai-bpp", type=bpp_target, nargs="+",
                          metavar="BPP", help="Target bitrates in bits per pixel (default: 0.04 0.08 0.16)")
@@ -119,6 +121,7 @@ def main(argv: list[str] | None = None) -> None:
     sources = {key: exp3.receiver_rgb(frame) for key, frame in zip(keys, frames)}
     jobs = [Job(f"bpp{target}/{key}", key, target) for target in targets for key in keys]
 
+    args.output = prepare_output(args, OUTPUT_BASE)
     results_dir = args.output / "results"
     results_dir.mkdir(parents=True, exist_ok=True)
     codec = JpegAiCodec(args.output / "jpeg_ai", args.jpeg_ai_repo, args.jpeg_ai_image, args.jpeg_ai_parallel)

@@ -25,15 +25,15 @@ Paths are relative to the script location.
 Quick check with one image from each class:
 
 ```powershell
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py --limit-per-class 1 --qualities 95 50 10 --output experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/smoke
+python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py --limit-per-class 1 --qualities 95 50 10 --run my-smoke
 ```
 
 Use `--input` to choose another labelled dataset, `--qualities` to change the
 sweep, `--threads` to set CPU interpreter threads, and `--output` for a separate
 run. Input class folders must use ImageWoof synset IDs or exact breed names.
 `--model` and `--config` must describe the same model and label order.
-Repeated runs overwrite matching result files; use a new output directory to
-preserve an earlier run. The CSV and metadata describe only the latest run.
+New runs use distinct directories by default. Explicit `--output` paths can
+overwrite existing results. See the [output profile instructions](../../README.md#output-profiles).
 
 ## Method
 
@@ -58,7 +58,7 @@ training holdout preprocessing.
 
 ## Outputs
 
-Under `experiments/jpeg_degradation` by default:
+Under `experiments/<profile>/<run>` by default:
 
 - `results/original.json` and `results/quality_<Q>.json`: per-image labels,
   predictions, ranked model scores, and encoded byte sizes.
@@ -76,8 +76,8 @@ Unreadable images and unknown classes fail the run.
 Regenerate or display plots:
 
 ```powershell
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py --show
+python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py --output experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/imagewoof/my-smoke
+python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py --output experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/imagewoof/my-smoke --show
 ```
 
 Standalone inference without JPEG re-encoding:

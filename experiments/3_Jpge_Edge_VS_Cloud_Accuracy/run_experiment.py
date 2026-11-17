@@ -25,12 +25,13 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-for path in (ROOT / "ImageWoofTraining", ROOT / "experiments/imagewoof_resnet50", ROOT / "experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model"):
+for path in (ROOT / "ImageWoofTraining", ROOT / "experiments/imagewoof_resnet50", ROOT / "experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model", ROOT / "experiments"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
 from frames import model_frame, pack_rgb565_be, unpack_rgb565_be  # noqa: E402
 from classify import IMAGEWOOF_CLASSES  # noqa: E402
+from experiment_settings import add_output_arguments, prepare_output  # noqa: E402
 import jpge_codec  # noqa: E402
 import edge_device  # noqa: E402
 from experiment_metrics import FRAGMENT_PAYLOAD, summarize, wilson_interval  # noqa: E402
@@ -38,7 +39,7 @@ from experiment_metrics import FRAGMENT_PAYLOAD, summarize, wilson_interval  # n
 FRAME_SIZE = 224
 QUALITIES = [100, 95, 90, 80, 70, 60, 50, 40, 30, 20, 15, 10, 9, 8, 7, 6, 5, 4, 3, 2]
 DEFAULT_INPUT = ROOT / "data/imagewoof2-320/val"
-DEFAULT_OUTPUT = HERE / "experiments/matched_frames"
+OUTPUT_BASE = HERE / "experiments"
 DEFAULT_MODEL = ROOT / "ImageWoofTraining/gen/imagewoof_model.tflite"
 DEFAULT_CONFIG = ROOT / "ImageWoofTraining/gen/export_config.json"
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
@@ -336,7 +337,7 @@ def annotate_edge_run(run: EdgeRun, records: list[dict], metric: dict) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    add_output_arguments(parser)
     add_edge_arguments(parser)
     parser.add_argument("--qualities", type=int, nargs="+", default=QUALITIES)
     parser.add_argument("--limit-per-class", type=positive_integer)
@@ -357,6 +358,7 @@ def main() -> None:
                 counts[label] += 1
         samples = selected
 
+    args.output = prepare_output(args, OUTPUT_BASE)
     cloud = CloudModel(args.batch_size)
     results_dir = args.output / "results"
     results_dir.mkdir(parents=True, exist_ok=True)

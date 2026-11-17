@@ -14,9 +14,9 @@ From the repository root:
 ```powershell
 python -m pip install -r experiments\compare_experiments\requirements.txt
 python experiments\compare_experiments\compare_results.py `
-  --experiment3 experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\matched_frames `
-  --jpeg-ai experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\jpeg_ai `
-  --output experiments\compare_experiments\output
+  --experiment3 experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\imagewoof\matched_frames `
+  --jpeg-ai experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\imagewoof\my-matched-mean `
+  --run my-comparison
 ```
 
 Each input directory must contain `metrics.csv`, `metadata.json` and the
@@ -25,7 +25,8 @@ columns are supported; those columns are recalculated rather than reused.
 Historical JPEG AI `jpegai_q*` rows, whose per-image bitrate targets were
 matched to jpge sizes, are also supported.
 The output directory must differ from both inputs. Use `--show` to display
-the plots.
+the plots. New comparisons go under `output\<profile>\<run>`; see the
+[output profile instructions](../../README.md#output-profiles).
 
 ## Matching and outputs
 

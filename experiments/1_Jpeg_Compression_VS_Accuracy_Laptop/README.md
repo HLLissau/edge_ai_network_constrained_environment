@@ -16,10 +16,12 @@ the dependencies and run the experiment from its folder:
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/requirements.txt
 Set-Location experiments\1_Jpeg_Compression_VS_Accuracy_Laptop
-python run_experiment.py
-python plot_comparison.py
+python run_experiment.py --run my-run
+python plot_comparison.py --output experiments\imagewoof\my-run
 ```
 
 The first run may download ImageNet weights for ResNet-50. Results, compressed
 images, metrics, and plots are written under
-`experiments/jpeg_degradation/` inside this experiment folder.
+`experiments/<profile>/<run>/` inside this experiment folder. See the
+[output profile instructions](../../README.md#output-profiles) for settings,
+automatic run names and explicit output paths.

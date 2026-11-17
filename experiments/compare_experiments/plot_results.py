@@ -9,7 +9,6 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
 
-DEFAULT_OUTPUT = Path(__file__).resolve().parent / "output"
 CLOUD_COLOR = "#0072B2"
 CLOUD_RAW_COLOR = "#009E73"
 JPEG_AI_COLOR = "#8C564B"
@@ -106,7 +105,7 @@ def plot_results(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--output", type=Path, required=True, help="Saved comparison run directory")
     parser.add_argument("--edge-model", action="append", dest="edge_models", metavar="NAME",
                         help="Plot only this edge model; repeat to select multiple models")
     parser.add_argument("--plot-output", type=Path,

@@ -6,7 +6,6 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import pandas as pd
 
-BASE = Path(__file__).resolve().parent / "experiments/jpeg_degradation"
 EDGE_BASELINES = [
     ("Custom CNN", 0.734),
     ("MobileNetV2-0.5", 0.888),
@@ -14,7 +13,7 @@ EDGE_BASELINES = [
 ]
 
 
-def plot_results(output_dir: Path = BASE, show: bool = False):
+def plot_results(output_dir: Path, show: bool = False):
     metrics = pd.read_csv(output_dir / "metrics.csv")
     compressed = metrics.loc[metrics["Quality"] != "original"].copy()
     compressed["Q"] = compressed["Quality"].str.removeprefix("quality_").astype(int)
@@ -55,7 +54,7 @@ def plot_results(output_dir: Path = BASE, show: bool = False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=BASE)
+    parser.add_argument("--output", type=Path, required=True, help="Saved experiment run directory")
     parser.add_argument("--show", action="store_true")
     args = parser.parse_args()
     plot_results(args.output, args.show)

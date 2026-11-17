@@ -11,8 +11,6 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 
-RESULT_DIR = Path("experiments/jpeg_degradation/results")
-OUTPUT_DIR = Path("experiments/jpeg_degradation")
 EDGE_BASELINES = [
     ("Custom CNN", 0.734),
     ("MobileNetV2-0.5", 0.888),
@@ -47,9 +45,9 @@ def calculate_per_class_accuracy(results_path):
     return per_class_acc
 
 
-def main(show=False):
+def main(output_dir, show=False):
     # Read metrics CSV for overall accuracy
-    df = pd.read_csv(OUTPUT_DIR / "metrics.csv")
+    df = pd.read_csv(output_dir / "metrics.csv")
     
     # Prepare data for plotting
     df["Quality.Label"] = df["Quality"].apply(
@@ -95,7 +93,7 @@ def main(show=False):
     ax1.legend()
     plt.tight_layout()
     
-    output_path_line = OUTPUT_DIR / "accuracy_line.png"
+    output_path_line = output_dir / "accuracy_line.png"
     fig1.savefig(output_path_line, dpi=300, bbox_inches='tight')
     print(f"Line plot saved to {output_path_line}")
     plt.close(fig1)
@@ -109,7 +107,7 @@ def main(show=False):
     
     for _, row in df.iterrows():
         quality_file = row["Quality"]
-        results_path = RESULT_DIR / f"{quality_file}.json"
+        results_path = output_dir / "results" / f"{quality_file}.json"
         
         if results_path.exists():
             per_class_acc = calculate_per_class_accuracy(results_path)
@@ -176,7 +174,7 @@ def main(show=False):
     plt.tight_layout()
     
     # Save plot
-    output_path_spread = OUTPUT_DIR / "accuracy_with_spread.png"
+    output_path_spread = output_dir / "accuracy_with_spread.png"
     fig2.savefig(output_path_spread, dpi=300, bbox_inches='tight')
     print(f"Spread plot saved to {output_path_spread}")
     plt.close(fig2)
@@ -188,6 +186,7 @@ def main(show=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Generate accuracy plots (line + spread).")
+    parser.add_argument("--output", type=Path, required=True, help="Saved experiment run directory")
     parser.add_argument("--show", action="store_true", help="Display the plots interactively")
     args = parser.parse_args()
-    main(show=args.show)
+    main(args.output, show=args.show)

@@ -70,6 +70,13 @@ def test_compare_uses_intersection_and_pairs_by_image_not_order(tmp_path):
     assert (output / "accuracy_vs_quality.png").is_file()
 
 
+def test_cli_rejects_input_as_output_without_modifying_input(tmp_path):
+    exp3, ai = inputs(tmp_path)
+    with pytest.raises(SystemExit):
+        compare_results.main(["--experiment3", str(exp3), "--jpeg-ai", str(ai), "--output", str(exp3)])
+    assert not (exp3 / "settings.json").exists()
+
+
 def test_incompatible_or_unmatched_inputs_fail(tmp_path):
     exp3, ai = inputs(tmp_path)
     meta = json.loads((ai / "metadata.json").read_text())

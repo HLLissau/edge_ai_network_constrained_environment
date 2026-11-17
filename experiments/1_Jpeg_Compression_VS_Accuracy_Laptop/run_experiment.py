@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Run full JPEG compression degradation experiment."""
 
-import subprocess
+import argparse
 import csv
 import os
+import subprocess
+import sys
 from pathlib import Path
 
-# Configuration - UPDATE THIS TO YOUR IMAGE PATH
-DATA_PATH = Path("../../data/imagewoof2-320/val")
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "experiments"))
+from experiment_settings import add_output_arguments, prepare_output  # noqa: E402
 
-# Experiment directories
-BASE = Path("./experiments/jpeg_degradation")
-COMPRESSED_DIR = BASE / "compressed"
-RESULTS_DIR = BASE / "results"
+DATA_PATH = ROOT / "data/imagewoof2-320/val"
+OUTPUT_BASE = HERE / "experiments"
 
 # JPEG quality levels to test
 QUALITIES = [95, 90, 80, 70, 60, 50,40,30,20, 15, 10,9,8,7,6,5,4,3,2]
@@ -29,11 +31,12 @@ def count_images(directory):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_output_arguments(parser)
+    args = parser.parse_args()
     # Validate data path
     if not DATA_PATH.exists():
-        print(f"ERROR: Data path does not exist: {DATA_PATH}")
-        print(f"Please update DATA_PATH in {__file__}")
-        return
+        raise FileNotFoundError(f"Data path does not exist: {DATA_PATH}")
     
     # Count images
     num_images = count_images(DATA_PATH)
@@ -41,14 +44,17 @@ def main():
     print(f"This experiment will process: {num_images} original + {len(QUALITIES) * num_images} compressed = {num_images * (len(QUALITIES) + 1)} total images")
     
     # Create directories
-    os.makedirs(RESULTS_DIR, exist_ok=True)
-    os.makedirs(COMPRESSED_DIR, exist_ok=True)
+    base = prepare_output(args, OUTPUT_BASE)
+    results_dir = base / "results"
+    compressed_dir = base / "compressed"
+    os.makedirs(results_dir, exist_ok=True)
+    os.makedirs(compressed_dir, exist_ok=True)
 
     # 1. Classify original images
     print(f"\n[1/6] Classifying original images...")
-    original_results = RESULTS_DIR / "original.json"
+    original_results = results_dir / "original.json"
     subprocess.run([
-        "python", "batch_classify.py",
+        sys.executable, str(HERE / "batch_classify.py"),
         "--input", str(DATA_PATH.resolve()),
         "--output", str(original_results)
     ], check=True)
@@ -58,10 +64,10 @@ def main():
         print(f"\n[{i+1}/6] Processing quality {q}...")
         
         # Compress images
-        q_dir = COMPRESSED_DIR / f"quality_{q}"
+        q_dir = compressed_dir / f"quality_{q}"
         print(f"  Compressing {num_images} images to quality {q}...")
         subprocess.run([
-            "python", "compress.py",
+            sys.executable, str(HERE / "compress.py"),
             "--input", str(DATA_PATH.resolve()),
             "--output", str(q_dir),
             "--quality", str(q)
@@ -70,21 +76,21 @@ def main():
         # Classify compressed images
         print(f"  Classifying {num_images} compressed images...")
         subprocess.run([
-            "python", "batch_classify.py",
+            sys.executable, str(HERE / "batch_classify.py"),
             "--input", str(q_dir),
-            "--output", str(RESULTS_DIR / f"quality_{q}.json")
+            "--output", str(results_dir / f"quality_{q}.json")
         ], check=True)
 
     # 3. Compute accuracy and generate CSV
     print("\n[6/6] Computing metrics...")
-    with open(BASE / "metrics.csv", 'w', newline='') as f:
+    with open(base / "metrics.csv", 'w', newline='') as f:
         writer = csv.writer(f)
         writer.writerow(["Quality", "Accuracy"])
         
         # Original images
         print("  Analyzing original results...")
         acc = float(subprocess.check_output([
-            "python", "analyze.py",
+            sys.executable, str(HERE / "analyze.py"),
             "--results", str(original_results)
         ], text=True).strip())
         writer.writerow(["original", acc])
@@ -94,15 +100,15 @@ def main():
         for q in QUALITIES:
             print(f"  Analyzing quality {q} results...")
             acc = float(subprocess.check_output([
-                "python", "analyze.py",
-                "--results", str(RESULTS_DIR / f"quality_{q}.json")
+                sys.executable, str(HERE / "analyze.py"),
+                "--results", str(results_dir / f"quality_{q}.json")
             ], text=True).strip())
             writer.writerow([f"quality_{q}", acc])
             print(f"  Quality {q} accuracy: {acc:.4f}")
     
     print(f"\nExperiment complete!")
-    print(f"  Results saved to: {BASE}")
-    print(f"  Run 'python plot_comparison.py' to generate the accuracy graph")
+    print(f"  Results saved to: {base}")
+    print(f"  Run 'python {HERE / 'plot_comparison.py'} --output \"{base}\"' to generate the accuracy graph")
 
 
 if __name__ == "__main__":

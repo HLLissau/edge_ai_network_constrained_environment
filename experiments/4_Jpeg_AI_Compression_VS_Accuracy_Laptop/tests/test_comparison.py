@@ -98,6 +98,25 @@ def test_jpeg_ai_only_outputs_experiment_3_format(tmp_path):
     assert len(old_keys - set(FakeCodec.sources)) == 1
 
 
+def test_settings_profile_controls_run_directory(tmp_path):
+    dataset = tmp_path / "input"
+    folder = dataset / exp3.IMAGEWOOF_CLASSES[0][1]
+    folder.mkdir(parents=True)
+    Image.new("RGB", (4, 4)).save(folder / "image.png")
+    settings = tmp_path / "profile.json"
+    settings.write_text('{"schema_version": 1, "profile": "example"}', encoding="utf-8")
+    base = tmp_path / "runs"
+    args = ["--input", str(dataset), "--settings", str(settings), "--run", "first",
+            "--jpeg-ai-bpp", "0.04"]
+    with patch.object(run_comparison, "OUTPUT_BASE", base), \
+         patch.object(run_comparison, "JpegAiCodec", FakeCodec), \
+         patch.object(exp3, "CloudModel", FakeCloud):
+        run_comparison.main(args)
+    output = base / "example" / "first"
+    assert (output / "metrics.csv").is_file()
+    assert json.loads((output / "settings.json").read_text())["profile"] == "example"
+
+
 def test_codec_reuses_completed_jobs(tmp_path):
     codec = jpeg_ai_codec.JpegAiCodec(tmp_path, tmp_path / "repo")
     image = np.zeros((224, 224, 3), dtype=np.uint8)

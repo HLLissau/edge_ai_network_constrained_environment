@@ -46,6 +46,28 @@ Camera frame → edge model inference → encoded result payload → LoRa transm
 
 ## Experiments
 
+### Output profiles
+
+The experiment runners and comparison runner use
+[`experiments/settings/imagewoof.json`](experiments/settings/imagewoof.json) by
+default. For now, this file controls **output grouping only**; it does not
+configure or validate the dataset, models, classes or preprocessing.
+
+Each runner writes under its own `experiments/<profile>/<run>` directory
+(Experiments 1–3) or `output/<profile>/<run>` directory (Experiment 4 and
+comparison). Without `--run`, a unique run name is generated. Pass
+`--run NAME` to choose a new name; an existing name is rejected. Pass
+`--settings PATH` to select a different output profile or `--output PATH` to
+write to an explicit directory, including when resuming a JPEG AI cache.
+`--run` and `--output` cannot be combined. New runs save the selected profile
+as `settings.json`; the other run parameters are recorded in the existing
+experiment metadata where available. Explicit output paths can overwrite
+existing results.
+
+Existing local ImageWoof results were moved under the `imagewoof` profile,
+without changing their contents. They may lack settings snapshots, and paths
+inside historical metadata still refer to their original locations.
+
 ### 1. Compression Experiment 1
 Measures how JPEG quality affects ImageWoof classification accuracy by evaluating the same dataset across quality levels and comparing the degradation curve against baseline model performance.
 
@@ -54,8 +76,8 @@ Measures how JPEG quality affects ImageWoof classification accuracy by evaluatin
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/requirements.txt
 Set-Location experiments\1_Jpeg_Compression_VS_Accuracy_Laptop
-python run_experiment.py
-python plot_comparison.py
+python run_experiment.py --run my-run
+python plot_comparison.py --output experiments\imagewoof\my-run
 ```
 
 This experiment writes its outputs under `experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/experiments/` and produces metrics and plots for the JPEG-quality sweep.
@@ -72,12 +94,12 @@ python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py
 
 For a smaller sanity check:
 ```powershell
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py --limit-per-class 1 --qualities 95 50 10 --output experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/smoke
+python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py --limit-per-class 1 --qualities 95 50 10 --run my-smoke
 ```
 
 To regenerate plots:
 ```powershell
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py
+python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py --output experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/imagewoof/my-smoke
 ```
 
 ### 3. Compression Experiment 3
@@ -124,12 +146,12 @@ source ../.venv/bin/activate
 IMAGEWOOF_EPOCHS=1 IMAGEWOOF_DISTILLATION_WEIGHT=0 IMAGEWOOF_BATCH_SIZE=64 IMAGEWOOF_PARALLEL_CALLS=8 python main.py
 python export_tflite.py
 cd ..
-python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --limit-per-class 1 --qualities 90 10 --output experiments/3_Jpge_Edge_VS_Cloud_Accuracy/experiments/smoke
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --limit-per-class 1 --qualities 90 10 --run my-smoke
 ```
 
 To redraw the saved results plots:
 ```powershell
-python experiments\compare_experiments\plot_results.py --output experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\matched_frames
+python experiments\compare_experiments\plot_results.py --output experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\imagewoof\matched_frames
 ```
 
 To compare saved Experiment 3 and JPEG AI results, including paired statistics,

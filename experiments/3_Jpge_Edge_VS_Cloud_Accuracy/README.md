@@ -44,7 +44,7 @@ For a quick check, use one image from each class and two JPEG qualities:
 ```powershell
 python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
   --limit-per-class 1 --qualities 90 10 `
-  --output experiments/3_Jpge_Edge_VS_Cloud_Accuracy/experiments/smoke
+  --run my-smoke
 ```
 
 To compare several edge models in one run, repeat `--edge-model NAME=PATH`.
@@ -86,8 +86,8 @@ Use `--model` and `--config` for the older single-model command, or pass
 `--input`, `--output`, `--threads`, `--batch-size`, and `--keep-jpeg` to adjust
 the run.
 
-Results go to `experiments/3_Jpge_Edge_VS_Cloud_Accuracy/experiments/matched_frames`
-by default:
+Results go to `experiments/3_Jpge_Edge_VS_Cloud_Accuracy/experiments/<profile>/<run>`
+by default; see the [output profile instructions](../../README.md#output-profiles):
 
 - `metrics.csv` has accuracy, confidence intervals, class accuracy, image
   sizes and fragment counts. For each `cloud_q<quality>` JPEG row, `MeanBpp`

@@ -33,7 +33,7 @@ disk space.
 python experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\run_comparison.py `
   --jpeg-ai-bpp 0.04 0.08 0.16 `
   --limit-per-class 1 `
-  --output experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\smoke
+  --run my-smoke
 ```
 
 `--jpeg-ai-bpp` specifies one or more **target bits per pixel**, in increments
@@ -46,8 +46,8 @@ To target the mean JPEG size for every quality in a saved Experiment 3 run:
 
 ```powershell
 python experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\run_comparison.py `
-  --experiment3-metrics experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\matched_frames\metrics.csv `
-  --output experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\matched_mean
+  --experiment3-metrics experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\imagewoof\matched_frames\metrics.csv `
+  --run my-matched-mean
 ```
 
 For each `cloud_q<quality>` row, the runner reads `MeanBpp` and rounds it to
@@ -64,12 +64,14 @@ sizes may differ from the JPEG mean and from the target.
 same dataset and sample selection as the Experiment 3 run when comparing.
 Omit `--limit-per-class` to use the whole validation set. Other options include
 `--input`, `--output`, `--batch-size`, `--jpeg-ai-parallel`, `--jpeg-ai-repo`
-and `--jpeg-ai-image`. The default output is `output\jpeg_ai`.
+and `--jpeg-ai-image`. New runs go under `output\<profile>\<run>`; see the
+[output profile instructions](../../README.md#output-profiles).
 
 The job cache is in `<output>\jpeg_ai`. It is reusable for interrupted runs;
 frame contents and target bitrates identify jobs. Use a new output directory
-when changing the JPEG AI software, Docker image or profile, since the cache
-does not identify their versions.
+when changing the JPEG AI software, Docker image or codec profile, since the
+cache does not identify their versions. To resume, pass the existing run
+directory with `--output`; `--run` always creates a new run.
 
 ## Output
 
