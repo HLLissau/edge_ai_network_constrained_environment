@@ -9,9 +9,10 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter
 
-DEFAULT_OUTPUT = Path(__file__).resolve().parent / "experiments/matched_frames"
+DEFAULT_OUTPUT = Path(__file__).resolve().parent / "output"
 CLOUD_COLOR = "#0072B2"
 CLOUD_RAW_COLOR = "#009E73"
+JPEG_AI_COLOR = "#8C564B"
 EDGE_COLORS = ("#D55E00", "#CC79A7", "#E69F00", "#000000", "#56B4E9")
 
 
@@ -45,6 +46,7 @@ def plot_results(
     jpeg = metrics.loc[metrics["Variant"].str.startswith("cloud_q")].copy()
     jpeg["Quality"] = jpeg["Quality"].astype(int)
     jpeg = jpeg.sort_values("Quality", ascending=False)
+    jpeg_ai = metrics.loc[metrics["Variant"].str.startswith(("jpegai_bpp", "jpegai_q"))].sort_values("MeanBytes")
     plot_output = output if plot_output is None else plot_output
     plot_output.mkdir(parents=True, exist_ok=True)
 
@@ -59,6 +61,11 @@ def plot_results(
             jpeg[x_column], jpeg["AccuracyCI95Low"] * 100, jpeg["AccuracyCI95High"] * 100,
             color=CLOUD_COLOR, alpha=0.2,
         )
+        if x_column == "MeanBytes" and not jpeg_ai.empty:
+            axis.plot(jpeg_ai["MeanBytes"], jpeg_ai["Accuracy"] * 100,
+                      marker="o", color=JPEG_AI_COLOR, label="JPEG AI, cloud ResNet-50")
+            axis.fill_between(jpeg_ai["MeanBytes"], jpeg_ai["AccuracyCI95Low"] * 100,
+                              jpeg_ai["AccuracyCI95High"] * 100, color=JPEG_AI_COLOR, alpha=0.2)
         for _, edge in edge_rows.iterrows():
             axis.axhline(
                 edge["Accuracy"] * 100,

@@ -14,7 +14,6 @@ import csv
 import hashlib
 import io
 import json
-import math
 import re
 import sys
 from collections import Counter
@@ -34,9 +33,9 @@ from frames import model_frame, pack_rgb565_be, unpack_rgb565_be  # noqa: E402
 from classify import IMAGEWOOF_CLASSES  # noqa: E402
 import jpge_codec  # noqa: E402
 import edge_device  # noqa: E402
+from experiment_metrics import FRAGMENT_PAYLOAD, summarize, wilson_interval  # noqa: E402
 
 FRAME_SIZE = 224
-FRAGMENT_PAYLOAD = 244  # image bytes per LoRa fragment in the image-transfer protocol
 QUALITIES = [100, 95, 90, 80, 70, 60, 50, 40, 30, 20, 15, 10, 9, 8, 7, 6, 5, 4, 3, 2]
 DEFAULT_INPUT = ROOT / "data/imagewoof2-320/val"
 DEFAULT_OUTPUT = HERE / "experiments/matched_frames"
@@ -183,61 +182,6 @@ class CloudModel:
         if np.any(totals <= 0.0):
             raise RuntimeError("ResNet-50 returned zero probability for all ImageWoof classes")
         return [(BREEDS[int(np.argmax(row))], [float(value) for value in row]) for row in selected / totals]
-
-
-def wilson_interval(correct: int, total: int, z: float = 1.959964) -> tuple[float, float]:
-    if total == 0:
-        return math.nan, math.nan
-    p = correct / total
-    centre = (p + z * z / (2 * total)) / (1 + z * z / total)
-    margin = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total)) / (1 + z * z / total)
-    return centre - margin, centre + margin
-
-
-def mcnemar_exact(only_a: int, only_b: int) -> float:
-    from scipy.stats import binomtest
-
-    total = only_a + only_b
-    return 1.0 if total == 0 else float(binomtest(min(only_a, only_b), total, 0.5).pvalue)
-
-
-def summarize(
-    name: str,
-    model: str,
-    quality,
-    records: list[dict],
-    edge_predictions: dict[str, list[str]],
-) -> dict:
-    total = len(records)
-    correct_flags = [record["prediction"] == record["true_label"] for record in records]
-    counts = Counter(record["true_label"] for record in records)
-    hits = Counter(record["true_label"] for record, ok in zip(records, correct_flags) if ok)
-    per_class = [hits[label] / count for label, count in counts.items()]
-    sizes = np.array([record["size_bytes"] for record in records], dtype=np.float64)
-    subset = [ok for record, ok in zip(records, correct_flags) if "ILSVRC2012_val" in Path(record["image"]).name]
-    low, high = wilson_interval(sum(correct_flags), total)
-    metric = {
-        "Variant": name, "Model": model, "Quality": "" if quality is None else quality,
-        "Images": total, "Accuracy": sum(correct_flags) / total,
-        "AccuracyCI95Low": low, "AccuracyCI95High": high,
-        "MeanClassAccuracy": sum(per_class) / len(per_class),
-        "WorstClassAccuracy": min(per_class), "BestClassAccuracy": max(per_class),
-        "MeanBytes": float(sizes.mean()), "MedianBytes": float(np.median(sizes)),
-        "MinBytes": int(sizes.min()), "MaxBytes": int(sizes.max()),
-        "MeanFragments": float(np.mean(np.ceil(sizes / FRAGMENT_PAYLOAD))),
-        "IlsvrcValImages": len(subset),
-        "IlsvrcValAccuracy": (sum(subset) / len(subset)) if subset else math.nan,
-    }
-    for edge_name, predictions in edge_predictions.items():
-        if len(predictions) != total:
-            raise ValueError(f"Edge predictions for {edge_name} do not match the cloud result count")
-        edge_flags = [prediction == record["true_label"] for record, prediction in zip(records, predictions)]
-        only_cloud = sum(cloud and not edge for cloud, edge in zip(correct_flags, edge_flags))
-        only_edge = sum(edge and not cloud for cloud, edge in zip(correct_flags, edge_flags))
-        metric[f"OnlyCloudCorrectVs_{edge_name}"] = only_cloud
-        metric[f"OnlyEdgeCorrectVs_{edge_name}"] = only_edge
-        metric[f"McNemarPValueVs_{edge_name}"] = mcnemar_exact(only_cloud, only_edge)
-    return metric
 
 
 def records_for(samples, predictions, sizes) -> list[dict]:
@@ -422,14 +366,12 @@ def main() -> None:
     raw_sizes = [len(frame) for frame in frames]
 
     metrics = []
-    edge_predictions = {}
     edge_metadata = []
     for spec in edge_models:
         run = run_edge_model(spec, frames, args.edge_device, args.threads)
-        edge_predictions[spec.slug] = [prediction for prediction, _ in run.predictions]
         variant = "edge_raw" if spec.slug == "edge" else f"edge_{spec.slug}_raw"
         edge_records = records_for(samples, run.predictions, raw_sizes)
-        metric = summarize(variant, spec.name, None, edge_records, {})
+        metric = summarize(variant, spec.name, None, edge_records)
         annotate_edge_run(run, edge_records, metric)
         (results_dir / f"{variant}.json").write_text(json.dumps(edge_records, indent=1), encoding="utf-8")
         metrics.append(metric)
@@ -452,7 +394,7 @@ def main() -> None:
 
     for name, model, quality, records in variants:
         (results_dir / f"{name}.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
-        metric = summarize(name, model, quality, records, edge_predictions)
+        metric = summarize(name, model, quality, records)
         metrics.append(metric)
         print(f"  {name}: accuracy {metric['Accuracy']:.4f}, mean bytes {metric['MeanBytes']:.0f}", flush=True)
 
@@ -484,9 +426,6 @@ def main() -> None:
     }
     (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
-    from plot_results import plot_results
-
-    plot_results(args.output)
     print(f"Experiment complete: {args.output.resolve()}")
 
 

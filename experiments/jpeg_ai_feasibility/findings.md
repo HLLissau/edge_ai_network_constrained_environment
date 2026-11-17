@@ -65,14 +65,14 @@ This assessment is based on standard documentation, reference-software architect
 
 ## Laptop benchmark
 
-[`experiments/jpeg_ai_comparison`](../jpeg_ai_comparison/README.md) runs the reference software (Simple profile, CPU, Docker) on 100 class-stratified project frames and compares three arms: on-device inference on the raw frame, cloud inference on jpge JPEGs (Experiment 3), and cloud inference on JPEG AI bitstreams. In that run, with the cloud ResNet-50:
+A previous 100-frame proof-of-concept compared desktop-emulated edge inference, jpge and JPEG AI (Simple profile, CPU, Docker). The current [`experiments/jpeg_ai_comparison`](../jpeg_ai_comparison/README.md) runs JPEG AI and laptop inference only; compare its output with Experiment 3 separately. In the previous run, with the cloud ResNet-50:
 
 - At the same number of bytes per image, JPEG AI is not significantly different from jpge down to about 3.4 KB (jpge q15) and is better below that (paired p = 0.049 at 2.7 KB, under 0.01 from 2.3 KB). At about 1.8 KB it kept 90 % accuracy where jpge kept 27 %, with 3.6 to 7.6 dB higher PSNR.
 - JPEG AI continues below jpge's floor of about 1.6 KB: 76 % at 1.0 KB and 72 % at 565 B.
 - On the CPU of a 16-core laptop the encoder took 1.3 to 1.7 s per frame (about 1 core each) and the decoder 0.14 to 0.22 s. This does not say how fast it would run on the ESP32-S3; it only confirms that the codec works at 224 × 224 and how many bytes it saves.
 - Sending the 27 B on-device result needs at least 40× less LoRa airtime than any size-matched JPEG AI image, and the MobileNet edge models were not significantly less accurate than those (p ≥ 0.37), so JPEG AI does not displace on-device inference for this task; it lowers the bytes needed when the image must be sent.
 
-These are 100 images and the on-device arm is emulated on the desktop until the `usb_infer` firmware has been run on the board; see the experiment README for the full table, confidence intervals and caveats.
+These are 100 images and the on-device arm was emulated on the desktop, not run on the board. The historical output remains in the git-ignored `output/poc_100` directory if retained locally.
 
 ## Suggested evaluation
 

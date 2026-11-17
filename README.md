@@ -129,8 +129,11 @@ python experiments/compression_experiment_3/run_experiment.py --limit-per-class 
 
 To redraw the saved results plots:
 ```powershell
-python experiments/compression_experiment_3/plot_results.py
+python experiments\compare_experiments\plot_results.py --output experiments\compression_experiment_3\experiments\matched_frames
 ```
+
+To compare saved Experiment 3 and JPEG AI results, including paired statistics,
+see [compare_experiments](experiments/compare_experiments/README.md).
 
 ### 4. ImageWoof ResNet-50 Classifier
 Uses an ImageNet-pretrained ResNet-50 model and restricts the output to the ten ImageWoof dog-breed classes for local classification and quick evaluation of single images.

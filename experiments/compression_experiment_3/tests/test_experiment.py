@@ -16,6 +16,7 @@ from PIL import Image
 EXPERIMENT = Path(__file__).resolve().parents[1]
 ROOT = EXPERIMENT.parents[1]
 sys.path.insert(0, str(EXPERIMENT))
+sys.path.insert(0, str(ROOT / "experiments/compare_experiments"))
 sys.path.insert(0, str(ROOT / "laptop"))
 import jpge_codec  # noqa: E402
 import plot_results  # noqa: E402
@@ -114,8 +115,6 @@ def test_jpge_encoder_matches_device_settings():
 
 
 def test_statistics():
-    assert run_experiment.mcnemar_exact(0, 0) == 1.0
-    assert run_experiment.mcnemar_exact(10, 0) == pytest.approx(2 * 0.5**10)
     low, high = run_experiment.wilson_interval(50, 100)
     assert low < 0.5 < high
 
@@ -249,9 +248,7 @@ def test_end_to_end(tmp_path):
     assert (metrics["IlsvrcValImages"] == 10).all()
     assert metrics.loc[0, "MeanBytes"] == 224 * 224 * 2
     assert metrics.loc[0, "MeanFragments"] == np.ceil(224 * 224 * 2 / 244)
-    assert metrics.loc[2, "OnlyCloudCorrectVs_custom-cnn"] == metrics.loc[2, "OnlyCloudCorrectVs_mobile-test"]
-    assert metrics.loc[2, "OnlyEdgeCorrectVs_custom-cnn"] == metrics.loc[2, "OnlyEdgeCorrectVs_mobile-test"]
-    assert metrics.loc[2, "McNemarPValueVs_custom-cnn"] == metrics.loc[2, "McNemarPValueVs_mobile-test"]
+    assert not any(name.startswith("McNemarPValue") for name in metrics.columns)
     assert metrics.loc[3, "MeanBytes"] < metrics.loc[2, "MeanBytes"]
     records = json.loads((output / "results/cloud_q10.json").read_text())
     assert len(records) == 20 and len(records[0]["scores"]) == 10
@@ -261,9 +258,7 @@ def test_end_to_end(tmp_path):
     assert len(metadata["edge_models"]) == 2
     assert metadata["edge_models"][0]["input_shape"][-2:] == [224, 224]
     assert metadata["edge_models"][0]["config"] == str(run_experiment.DEFAULT_CONFIG.resolve())
-    for filename in ("accuracy_vs_bytes.png", "accuracy_vs_quality.png"):
-        with Image.open(output / filename) as image:
-            assert image.width > 100
+    assert not (output / "accuracy_vs_bytes.png").exists()
 
 
 def test_invalid_arguments():

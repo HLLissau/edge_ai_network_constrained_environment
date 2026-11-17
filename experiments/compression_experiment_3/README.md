@@ -82,7 +82,6 @@ no image-transfer code; it exists only for this measurement. The device path
 has not yet been validated on hardware.
 
 Each model gets its own accuracy row and 95% Wilson confidence interval.
-Cloud rows also include paired McNemar comparisons against each edge model.
 Use `--model` and `--config` for the older single-model command, or pass
 `--input`, `--output`, `--threads`, `--batch-size`, and `--keep-jpeg` to adjust
 the run.
@@ -91,30 +90,13 @@ Results go to `experiments/compression_experiment_3/experiments/matched_frames`
 by default:
 
 - `metrics.csv` has accuracy, confidence intervals, class accuracy, image
-  sizes, fragment counts, and paired comparisons.
+  sizes and fragment counts.
 - `results/` has per-image predictions for each model and JPEG quality.
 - `metadata.json` records the dataset, model hashes, frame details, and
   encoder/decoder versions.
-- `accuracy_vs_bytes.png` shows accuracy against encoded size.
-- `accuracy_vs_quality.png` shows accuracy against JPEG quality.
-
-To redraw both plots from the saved metrics:
-
-```powershell
-python experiments/compression_experiment_3/plot_results.py
-```
-
-To make a separate pair of plots for just the MobileNet models, select them
-by their saved names and choose another plot directory:
-
-```powershell
-python experiments\compression_experiment_3\plot_results.py `
-  --edge-model mobilenetv2-050 `
-  --edge-model mobilenetv4-small `
-  --plot-output experiments\compression_experiment_3\experiments\matched_frames_mobilenets
-```
-
-Plots reuse the saved metrics. Selected models keep their existing line colors.
+For paired comparisons and plots against JPEG AI, use
+[`compare_experiments`](../compare_experiments/README.md). The experiment
+itself does not calculate cross-variant comparisons or generate plots.
 
 ## Limitations
 
