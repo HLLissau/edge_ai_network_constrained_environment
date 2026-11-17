@@ -25,7 +25,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-for path in (ROOT / "ImageWoofTraining", ROOT / "experiments/imagewoof_resnet50", ROOT / "experiments/compression_experiment_2"):
+for path in (ROOT / "ImageWoofTraining", ROOT / "experiments/imagewoof_resnet50", ROOT / "experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
@@ -395,6 +395,8 @@ def main() -> None:
     for name, model, quality, records in variants:
         (results_dir / f"{name}.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
         metric = summarize(name, model, quality, records)
+        if quality is not None:
+            metric["MeanBpp"] = metric["MeanBytes"] * 8 / (FRAME_SIZE * FRAME_SIZE)
         metrics.append(metric)
         print(f"  {name}: accuracy {metric['Accuracy']:.4f}, mean bytes {metric['MeanBytes']:.0f}", flush=True)
 

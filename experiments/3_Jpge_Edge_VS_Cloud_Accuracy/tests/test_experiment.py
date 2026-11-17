@@ -39,7 +39,7 @@ def test_rgb565_pack_is_big_endian_and_unpack_replicates_bits():
 
 
 def test_frames_match_previous_edge_preprocessing():
-    sys.path.insert(0, str(ROOT / "experiments/compression_experiment_2"))
+    sys.path.insert(0, str(ROOT / "experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model"))
     from batch_classify import prepare_image
 
     for size in [(320, 240), (240, 320), (500, 320)]:
@@ -250,6 +250,9 @@ def test_end_to_end(tmp_path):
     assert metrics.loc[0, "MeanFragments"] == np.ceil(224 * 224 * 2 / 244)
     assert not any(name.startswith("McNemarPValue") for name in metrics.columns)
     assert metrics.loc[3, "MeanBytes"] < metrics.loc[2, "MeanBytes"]
+    assert metrics.loc[3, "MeanBpp"] == pytest.approx(metrics.loc[3, "MeanBytes"] * 8 / (224 * 224))
+    assert metrics.loc[4, "MeanBpp"] == pytest.approx(metrics.loc[4, "MeanBytes"] * 8 / (224 * 224))
+    assert metrics.loc[:2, "MeanBpp"].isna().all()
     records = json.loads((output / "results/cloud_q10.json").read_text())
     assert len(records) == 20 and len(records[0]["scores"]) == 10
     assert len(list((output / "jpeg").rglob("*.jpg"))) == 40

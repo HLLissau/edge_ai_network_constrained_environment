@@ -65,7 +65,7 @@ This assessment is based on standard documentation, reference-software architect
 
 ## Laptop benchmark
 
-A previous 100-frame proof-of-concept compared desktop-emulated edge inference, jpge and JPEG AI (Simple profile, CPU, Docker). The current [`experiments/jpeg_ai_comparison`](../jpeg_ai_comparison/README.md) runs JPEG AI and laptop inference only; compare its output with Experiment 3 separately. In the previous run, with the cloud ResNet-50:
+A previous 100-frame proof-of-concept compared desktop-emulated edge inference, jpge and JPEG AI (Simple profile, CPU, Docker). The current [`experiments/4_Jpeg_AI_Compression_VS_Accuracy_Laptop`](../4_Jpeg_AI_Compression_VS_Accuracy_Laptop/README.md) runs JPEG AI and laptop inference only; compare its output with Experiment 3 separately. In the previous run, with the cloud ResNet-50:
 
 - At the same number of bytes per image, JPEG AI is not significantly different from jpge down to about 3.4 KB (jpge q15) and is better below that (paired p = 0.049 at 2.7 KB, under 0.01 from 2.3 KB). At about 1.8 KB it kept 90 % accuracy where jpge kept 27 %, with 3.6 to 7.6 dB higher PSNR.
 - JPEG AI continues below jpge's floor of about 1.6 KB: 76 % at 1.0 KB and 72 % at 565 B.

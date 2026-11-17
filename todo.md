@@ -16,8 +16,8 @@ On-device (MobileNetV2-0.5, 160 MHz, arena in PSRAM, 50 images): 44/50 correct, 
 
 - [x] Add one horizontal edge-accuracy line per model (custom CNN, MobileNetV2-0.5, MobileNetV4-small) instead of the single "Edge int8 CNN" line.
   - [x] `experiments/compare_experiments/plot_results.py` (previously in Experiment 3).
-  - [x] `experiments/compression_experiment_2/plot_comparison.py`.
-  - [x] `experiments/compression_experiment_1/plot_comparison.py`.
+  - [x] `experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py`.
+  - [x] `experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/plot_comparison.py`.
 - [x] Make `run_experiment.py` (exp. 3) accept several edge models (e.g. `--edge-model name=path.tflite` repeated) so each gets its own accuracy row and CI.
 - [x] Re-run experiment 3 (~25 min per model) and regenerate the figures.
 - [x] Update the edge/cloud crossover quality factor in `thesis_research_structure.md` for each model.
@@ -60,7 +60,7 @@ On-device (MobileNetV2-0.5, 160 MHz, arena in PSRAM, 50 images): 44/50 correct, 
 - [ ] Metrics and statistics: top-1 accuracy with 95% Wilson CI, per-class accuracy, latency mean/SD, energy per decision, bytes on air.
 - [ ] Firmware/build details: ESP-IDF v6.1-rc1, CPU frequency, flashing procedure.
 
-## 5. JPEG AI comparison (`experiments/jpeg_ai_comparison`)
+## 5. JPEG AI comparison (`experiments/4_Jpeg_AI_Compression_VS_Accuracy_Laptop`)
 
 - [x] Feasibility note (`experiments/jpeg_ai_feasibility/findings.md`): the encoder does not fit the ESP32-S3.
 - [x] Laptop-emulated three-arm proof of concept (100 images): on-device raw, jpge qualities, JPEG AI at matched and fixed bitrates; accuracy, bytes, LoRa time-on-air, PSNR/SSIM.

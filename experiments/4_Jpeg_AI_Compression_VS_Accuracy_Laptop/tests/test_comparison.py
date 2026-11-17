@@ -126,3 +126,70 @@ def test_codec_reports_container_errors(tmp_path):
     with patch.object(codec, "prepare"), patch.object(jpeg_ai_codec.subprocess, "run", return_value=failed):
         with pytest.raises(jpeg_ai_codec.JpegAiError, match="FAILED encode"):
             codec.run({"a": np.zeros((224, 224, 3), dtype=np.uint8)}, [jpeg_ai_codec.Job("bpp8/a", "a", 8)])
+
+
+def test_experiment3_csv_targets_and_collisions(tmp_path):
+    path = tmp_path / "metrics.csv"
+    path.write_text(
+        "Variant,MeanBytes,MeanBpp\n"
+        "edge_raw,100352,\n"
+        "cloud_raw,100352,\n"
+        "cloud_q10,784,0.1249\n"
+        "cloud_q20,815,0.1299\n"
+        "cloud_q30,825,0.131\n", encoding="utf-8",
+    )
+    mappings = run_comparison.load_experiment3_targets(path)
+    assert [(item["quality"], item["target_bpp"]) for item in mappings] == [(10, 0.12), (20, 0.13), (30, 0.13)]
+    assert mappings[0]["mean_bpp"] == pytest.approx(0.1249)
+    assert len({item["target_bpp"] for item in mappings}) == 2
+
+
+def test_old_experiment3_csv_uses_mean_bytes(tmp_path):
+    path = tmp_path / "metrics.csv"
+    path.write_text("Variant,MeanBytes\ncloud_q10,6272\ncloud_raw,100352\n", encoding="utf-8")
+    mappings = run_comparison.load_experiment3_targets(path)
+    assert mappings == [{"quality": 10, "mean_bpp": 1.0, "target_bpp": 1.0}]
+
+
+def test_experiment3_targets_round_half_to_even(tmp_path):
+    path = tmp_path / "metrics.csv"
+    path.write_text("Variant,MeanBpp\ncloud_q10,0.125\ncloud_q20,0.135\n", encoding="utf-8")
+    assert [item["target_bpp"] for item in run_comparison.load_experiment3_targets(path)] == [0.12, 0.14]
+
+
+@pytest.mark.parametrize("contents", [
+    "Variant,MeanBpp\ncloud_q10,nan\n",
+    "Variant,MeanBpp\ncloud_q10,-1\n",
+    "Variant,MeanBpp\ncloud_q10,0.001\n",
+    "Variant,MeanBpp\ncloud_raw,16\n",
+    "Variant,MeanBpp\ncloud_q10,0.5\ncloud_q10,0.6\n",
+    "Variant\ncloud_q10\n",
+])
+def test_rejects_bad_experiment3_csv(tmp_path, contents):
+    path = tmp_path / "metrics.csv"
+    path.write_text(contents, encoding="utf-8")
+    with pytest.raises(ValueError):
+        run_comparison.load_experiment3_targets(path)
+
+
+def test_experiment3_csv_runs_unique_targets_and_records_mapping(tmp_path):
+    dataset = tmp_path / "input"
+    folder = dataset / exp3.IMAGEWOOF_CLASSES[0][1]
+    folder.mkdir(parents=True)
+    Image.fromarray(np.full((224, 224, 3), 30, dtype=np.uint8)).save(folder / "image.png")
+    metrics = tmp_path / "metrics.csv"
+    metrics.write_text("Variant,MeanBpp\ncloud_q10,0.124\ncloud_q20,0.126\ncloud_q30,0.131\n", encoding="utf-8")
+    output = tmp_path / "output"
+    with patch.object(run_comparison, "JpegAiCodec", FakeCodec), patch.object(exp3, "CloudModel", FakeCloud):
+        run_comparison.main(["--input", str(dataset), "--output", str(output), "--experiment3-metrics", str(metrics)])
+    assert [job.target_bpp_x100 for job in FakeCodec.jobs] == [12, 13]
+    metadata = json.loads((output / "metadata.json").read_text())
+    assert metadata["qualities"] == [0.12, 0.13]
+    assert metadata["jpeg_ai"]["experiment3_metrics"] == str(metrics.resolve())
+    assert [m["quality"] for m in metadata["jpeg_ai"]["experiment3_targets"]] == [10, 20, 30]
+    assert [m["target_bpp"] for m in metadata["jpeg_ai"]["experiment3_targets"]] == [0.12, 0.13, 0.13]
+
+
+def test_explicit_and_experiment3_targets_are_mutually_exclusive():
+    with pytest.raises(SystemExit):
+        run_comparison.main(["--jpeg-ai-bpp", "0.1", "--experiment3-metrics", "metrics.csv"])

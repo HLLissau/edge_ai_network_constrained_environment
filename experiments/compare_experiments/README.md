@@ -7,15 +7,15 @@ preprocessing and are not included.
 
 ## Run
 
-Run [Experiment 3](../compression_experiment_3/README.md) and
-[JPEG AI](../jpeg_ai_comparison/README.md) first, ideally on the same images.
+Run [Experiment 3](../3_Jpge_Edge_VS_Cloud_Accuracy/README.md) and
+[JPEG AI](../4_Jpeg_AI_Compression_VS_Accuracy_Laptop/README.md) first, ideally on the same images.
 From the repository root:
 
 ```powershell
 python -m pip install -r experiments\compare_experiments\requirements.txt
 python experiments\compare_experiments\compare_results.py `
-  --experiment3 experiments\compression_experiment_3\experiments\matched_frames `
-  --jpeg-ai experiments\jpeg_ai_comparison\output\jpeg_ai `
+  --experiment3 experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\matched_frames `
+  --jpeg-ai experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\jpeg_ai `
   --output experiments\compare_experiments\output
 ```
 

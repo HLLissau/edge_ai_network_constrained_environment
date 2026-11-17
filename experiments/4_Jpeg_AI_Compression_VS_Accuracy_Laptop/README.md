@@ -6,7 +6,7 @@ bitrates, decodes them and runs Experiment 3's laptop inference model
 It does not run edge inference, jpge, or firmware.
 
 The input is converted to the same 224x224 big-endian RGB565 frame used by
-[Experiment 3](../compression_experiment_3/README.md), then expanded to RGB
+[Experiment 3](../3_Jpge_Edge_VS_Cloud_Accuracy/README.md), then expanded to RGB
 as on the laptop receiver. JPEG AI runs on the laptop in Docker using the
 reference software's Simple profile and CPU. It is not running on the ESP32-S3;
 see the [feasibility assessment](../jpeg_ai_feasibility/findings.md).
@@ -18,8 +18,8 @@ Git and Git LFS. From the repository root:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r experiments\jpeg_ai_comparison\requirements.txt
-powershell -ExecutionPolicy Bypass -File experiments\jpeg_ai_comparison\setup_jpeg_ai.ps1
+python -m pip install -r experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\requirements.txt
+powershell -ExecutionPolicy Bypass -File experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\setup_jpeg_ai.ps1
 ```
 
 The setup downloads the reference software and its model weights and pulls
@@ -30,10 +30,10 @@ disk space.
 ## Run
 
 ```powershell
-python experiments\jpeg_ai_comparison\run_comparison.py `
+python experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\run_comparison.py `
   --jpeg-ai-bpp 0.04 0.08 0.16 `
   --limit-per-class 1 `
-  --output experiments\jpeg_ai_comparison\output\smoke
+  --output experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\smoke
 ```
 
 `--jpeg-ai-bpp` specifies one or more **target bits per pixel**, in increments
@@ -42,6 +42,26 @@ of 0.01; these are not JPEG quality numbers. The default targets are 0.04,
 `size_bytes` or `MeanBytes`, not only the requested target. Duplicate targets
 are evaluated once.
 
+To target the mean JPEG size for every quality in a saved Experiment 3 run:
+
+```powershell
+python experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\run_comparison.py `
+  --experiment3-metrics experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\matched_frames\metrics.csv `
+  --output experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\matched_mean
+```
+
+For each `cloud_q<quality>` row, the runner reads `MeanBpp` and rounds it to
+the nearest 0.01 bpp (ties to even). Old Experiment 3 CSVs without `MeanBpp`
+are supported by computing `MeanBytes * 8 / (224 * 224)`. The encoder must
+receive at least 0.01 bpp; invalid or smaller rounded targets are errors.
+If multiple qualities round to the same target, it is encoded only once.
+`metadata.json` records the source CSV and each JPEG quality's exact mean bpp
+and rounded target. This is **one target per quality for all images**, not
+per-image byte matching. JPEG AI rate control is approximate, so achieved
+sizes may differ from the JPEG mean and from the target.
+
+`--experiment3-metrics` and `--jpeg-ai-bpp` are mutually exclusive. Use the
+same dataset and sample selection as the Experiment 3 run when comparing.
 Omit `--limit-per-class` to use the whole validation set. Other options include
 `--input`, `--output`, `--batch-size`, `--jpeg-ai-parallel`, `--jpeg-ai-repo`
 and `--jpeg-ai-image`. The default output is `output\jpeg_ai`.
@@ -74,5 +94,5 @@ its training set, so its accuracy may be optimistic.
 Run the focused tests with:
 
 ```powershell
-python -m pytest experiments\jpeg_ai_comparison\tests -q
+python -m pytest experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\tests -q
 ```

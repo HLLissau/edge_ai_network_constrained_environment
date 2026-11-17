@@ -3,7 +3,7 @@
 Standalone ESP-IDF project for the XIAO ESP32-S3 Sense. The laptop uploads one 224x224
 RGB565 frame over USB, the board runs an embedded int8 ImageWoof model with
 TFLite-Micro and returns the class scores and timings over the same USB link.
-Experiment 3 (`experiments/compression_experiment_3`) uses it to run inference on the
+Experiment 3 (`experiments/3_Jpge_Edge_VS_Cloud_Accuracy`) uses it to run inference on the
 real device instead of emulating it on the laptop.
 
 There is no LoRa, camera or JPEG code in this app.

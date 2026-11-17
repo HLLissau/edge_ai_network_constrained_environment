@@ -18,7 +18,7 @@ install this experiment's requirements:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r experiments/compression_experiment_3/requirements.txt
+python -m pip install -r experiments/3_Jpge_Edge_VS_Cloud_Accuracy/requirements.txt
 ```
 
 The default dataset is `data/imagewoof2-320/val` (3,929 images). The default
@@ -36,15 +36,15 @@ have been trained and exported with RGB565 input
 Run the default model on the full holdout and all configured JPEG qualities:
 
 ```powershell
-python experiments/compression_experiment_3/run_experiment.py
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py
 ```
 
 For a quick check, use one image from each class and two JPEG qualities:
 
 ```powershell
-python experiments/compression_experiment_3/run_experiment.py `
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
   --limit-per-class 1 --qualities 90 10 `
-  --output experiments/compression_experiment_3/experiments/smoke
+  --output experiments/3_Jpge_Edge_VS_Cloud_Accuracy/experiments/smoke
 ```
 
 To compare several edge models in one run, repeat `--edge-model NAME=PATH`.
@@ -52,7 +52,7 @@ Configs are picked up from beside each model when named `export_config.json`;
 use `--edge-config NAME=PATH` when a config has a different name:
 
 ```powershell
-python experiments/compression_experiment_3/run_experiment.py `
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
   --edge-model custom-cnn=ImageWoofTraining/gen/imagewoof_model_custom_rgb565_224.tflite `
   --edge-config custom-cnn=ImageWoofTraining/gen/export_config_rgb565_224.json `
   --edge-model mobilenetv2-050=ImageWoofTraining/gen/mnv2_050/imagewoof_model.tflite `
@@ -67,7 +67,7 @@ COM ports; the protocol is on CDC port 1 and the other one is the log, so check
 which is which in Device Manager (COM8 below is only an example):
 
 ```powershell
-python experiments/compression_experiment_3/run_experiment.py `
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
   --edge-model mobilenetv2-050=ImageWoofTraining/gen/mnv2_050/imagewoof_model.tflite `
   --edge-device COM8
 ```
@@ -86,14 +86,19 @@ Use `--model` and `--config` for the older single-model command, or pass
 `--input`, `--output`, `--threads`, `--batch-size`, and `--keep-jpeg` to adjust
 the run.
 
-Results go to `experiments/compression_experiment_3/experiments/matched_frames`
+Results go to `experiments/3_Jpge_Edge_VS_Cloud_Accuracy/experiments/matched_frames`
 by default:
 
 - `metrics.csv` has accuracy, confidence intervals, class accuracy, image
-  sizes and fragment counts.
+  sizes and fragment counts. For each `cloud_q<quality>` JPEG row, `MeanBpp`
+  is the mean encoded size in bits divided by 224 x 224 pixels; it is not
+  rounded. Raw and edge rows leave `MeanBpp` empty.
 - `results/` has per-image predictions for each model and JPEG quality.
 - `metadata.json` records the dataset, model hashes, frame details, and
   encoder/decoder versions.
+
+Experiment 4 can read `metrics.csv` to use the mean JPEG sizes as JPEG AI
+bitrate targets; see its [instructions](../4_Jpeg_AI_Compression_VS_Accuracy_Laptop/README.md).
 For paired comparisons and plots against JPEG AI, use
 [`compare_experiments`](../compare_experiments/README.md). The experiment
 itself does not calculate cross-variant comparisons or generate plots.

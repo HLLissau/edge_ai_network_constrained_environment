@@ -52,13 +52,13 @@ Measures how JPEG quality affects ImageWoof classification accuracy by evaluatin
 #### Compile and run
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r experiments/compression_experiment_1/requirements.txt
-Set-Location experiments\compression_experiment_1
+python -m pip install -r experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/requirements.txt
+Set-Location experiments\1_Jpeg_Compression_VS_Accuracy_Laptop
 python run_experiment.py
 python plot_comparison.py
 ```
 
-This experiment writes its outputs under `experiments/compression_experiment_1/experiments/` and produces metrics and plots for the JPEG-quality sweep.
+This experiment writes its outputs under `experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/experiments/` and produces metrics and plots for the JPEG-quality sweep.
 
 ### 2. Compression Experiment 2
 Runs a quantized TensorFlow Lite ImageWoof model on the laptop to evaluate JPEG-quality degradation. It evaluates the full holdout set and supports smoke checks with a limited subset.
@@ -66,18 +66,18 @@ Runs a quantized TensorFlow Lite ImageWoof model on the laptop to evaluate JPEG-
 #### Compile and run
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r experiments/compression_experiment_2/requirements.txt
-python experiments/compression_experiment_2/run_experiment.py
+python -m pip install -r experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/requirements.txt
+python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py
 ```
 
 For a smaller sanity check:
 ```powershell
-python experiments/compression_experiment_2/run_experiment.py --limit-per-class 1 --qualities 95 50 10 --output experiments/compression_experiment_2/experiments/smoke
+python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py --limit-per-class 1 --qualities 95 50 10 --output experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/smoke
 ```
 
 To regenerate plots:
 ```powershell
-python experiments/compression_experiment_2/plot_comparison.py
+python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py
 ```
 
 ### 3. Compression Experiment 3
@@ -102,7 +102,7 @@ python -m pip install -r requirements-export.txt
 python main.py
 python export_tflite.py
 cd ..
-python experiments/compression_experiment_3/run_experiment.py
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py
 ```
 
 PowerShell on Windows:
@@ -114,7 +114,7 @@ python -m pip install -r requirements-export.txt
 python main.py
 python export_tflite.py
 cd ..
-python experiments/compression_experiment_3/run_experiment.py
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py
 ```
 
 #### Quick smoke test
@@ -124,12 +124,12 @@ source ../.venv/bin/activate
 IMAGEWOOF_EPOCHS=1 IMAGEWOOF_DISTILLATION_WEIGHT=0 IMAGEWOOF_BATCH_SIZE=64 IMAGEWOOF_PARALLEL_CALLS=8 python main.py
 python export_tflite.py
 cd ..
-python experiments/compression_experiment_3/run_experiment.py --limit-per-class 1 --qualities 90 10 --output experiments/compression_experiment_3/experiments/smoke
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --limit-per-class 1 --qualities 90 10 --output experiments/3_Jpge_Edge_VS_Cloud_Accuracy/experiments/smoke
 ```
 
 To redraw the saved results plots:
 ```powershell
-python experiments\compare_experiments\plot_results.py --output experiments\compression_experiment_3\experiments\matched_frames
+python experiments\compare_experiments\plot_results.py --output experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\matched_frames
 ```
 
 To compare saved Experiment 3 and JPEG AI results, including paired statistics,

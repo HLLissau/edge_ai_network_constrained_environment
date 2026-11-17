@@ -1,2 +1,0 @@
--r ../compression_experiment_3/requirements.txt
-pyserial>=3.5

@@ -6,14 +6,16 @@ import argparse
 import csv
 import hashlib
 import json
+import re
 import sys
 from collections import Counter
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
 from pathlib import Path
+from typing import TypedDict
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / "experiments" / "compression_experiment_3"))
+sys.path.insert(0, str(ROOT / "experiments" / "3_Jpge_Edge_VS_Cloud_Accuracy"))
 
 import jpeg_ai_codec  # noqa: E402
 import run_experiment as exp3  # noqa: E402
@@ -21,6 +23,12 @@ from jpeg_ai_codec import Job, JpegAiCodec  # noqa: E402
 
 DEFAULT_OUTPUT = HERE / "output" / "jpeg_ai"
 DEFAULT_TARGETS = [4, 8, 16]
+
+
+class Experiment3Target(TypedDict):
+    quality: int
+    mean_bpp: float
+    target_bpp: float
 
 
 def bpp_target(value: str) -> int:
@@ -35,12 +43,49 @@ def bpp_target(value: str) -> int:
         raise argparse.ArgumentTypeError("Bitrate must be positive and a multiple of 0.01 bpp") from None
 
 
+def load_experiment3_targets(path: Path) -> list[Experiment3Target]:
+    """Read jpge mean bitrates, rounding to the JPEG AI encoder's 0.01-bpp steps."""
+    targets: list[Experiment3Target] = []
+    seen_qualities: set[int] = set()
+    with path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        fields = set(reader.fieldnames or [])
+        if "Variant" not in fields or not ({"MeanBpp", "MeanBytes"} & fields):
+            raise ValueError(f"{path}: expected Variant and MeanBpp or MeanBytes columns")
+        for row in reader:
+            match = re.fullmatch(r"cloud_q(\d+)", row.get("Variant") or "")
+            if not match:
+                continue
+            quality = int(match.group(1))
+            if quality in seen_qualities:
+                raise ValueError(f"{path}: duplicate jpge quality {quality}")
+            seen_qualities.add(quality)
+            field = "MeanBpp" if "MeanBpp" in fields else "MeanBytes"
+            try:
+                value = Decimal(row[field])
+                if not value.is_finite() or value <= 0:
+                    raise ValueError
+                mean_bpp = value if field == "MeanBpp" else value * 8 / (exp3.FRAME_SIZE * exp3.FRAME_SIZE)
+                target = mean_bpp.quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
+                if target < Decimal("0.01"):
+                    raise ValueError
+            except (InvalidOperation, ValueError, TypeError) as error:
+                raise ValueError(f"{path}: invalid {field} for cloud_q{quality}") from error
+            targets.append({"quality": quality, "mean_bpp": float(mean_bpp), "target_bpp": float(target)})
+    if not targets:
+        raise ValueError(f"{path}: no jpge cloud_q<quality> rows found")
+    return targets
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=exp3.DEFAULT_INPUT)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--jpeg-ai-bpp", type=bpp_target, nargs="+", default=DEFAULT_TARGETS,
-                        metavar="BPP", help="Target bitrates in bits per pixel (default: 0.04 0.08 0.16)")
+    bitrate = parser.add_mutually_exclusive_group()
+    bitrate.add_argument("--jpeg-ai-bpp", type=bpp_target, nargs="+",
+                         metavar="BPP", help="Target bitrates in bits per pixel (default: 0.04 0.08 0.16)")
+    bitrate.add_argument("--experiment3-metrics", type=Path, metavar="CSV",
+                         help="Use rounded mean jpge bitrates from Experiment 3's metrics.csv")
     parser.add_argument("--limit-per-class", type=exp3.positive_integer,
                         help="Use at most this many images per class, as in Experiment 3")
     parser.add_argument("--batch-size", type=exp3.positive_integer, default=64)
@@ -48,6 +93,14 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--jpeg-ai-repo", type=Path, default=jpeg_ai_codec.DEFAULT_REPO)
     parser.add_argument("--jpeg-ai-image", default=jpeg_ai_codec.DEFAULT_IMAGE)
     args = parser.parse_args(argv)
+
+    experiment3_targets = load_experiment3_targets(args.experiment3_metrics) if args.experiment3_metrics else None
+    if experiment3_targets is not None:
+        targets = sorted({bpp_target(str(item["target_bpp"])) for item in experiment3_targets})
+        if len(targets) < len(experiment3_targets):
+            print("Some jpge qualities round to the same JPEG AI target; each target runs once.", flush=True)
+    else:
+        targets = sorted(set(args.jpeg_ai_bpp if args.jpeg_ai_bpp is not None else DEFAULT_TARGETS))
 
     samples = exp3.discover_samples(args.input.resolve())
     if args.limit_per_class is not None:
@@ -64,7 +117,6 @@ def main(argv: list[str] | None = None) -> None:
     if len(set(keys)) != len(keys):
         raise ValueError("Image names and frames must be unique within each class")
     sources = {key: exp3.receiver_rgb(frame) for key, frame in zip(keys, frames)}
-    targets = sorted(set(args.jpeg_ai_bpp))
     jobs = [Job(f"bpp{target}/{key}", key, target) for target in targets for key in keys]
 
     results_dir = args.output / "results"
@@ -117,6 +169,9 @@ def main(argv: list[str] | None = None) -> None:
         },
         "fragment_payload_bytes": exp3.FRAGMENT_PAYLOAD,
     }
+    if experiment3_targets is not None:
+        metadata["jpeg_ai"]["experiment3_metrics"] = str(args.experiment3_metrics.resolve())
+        metadata["jpeg_ai"]["experiment3_targets"] = experiment3_targets
     (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     print(f"Experiment complete: {args.output.resolve()}")
 

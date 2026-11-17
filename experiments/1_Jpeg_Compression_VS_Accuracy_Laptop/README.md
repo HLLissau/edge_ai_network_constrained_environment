@@ -14,8 +14,8 @@ the dependencies and run the experiment from its folder:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r experiments/compression_experiment_1/requirements.txt
-Set-Location experiments\compression_experiment_1
+python -m pip install -r experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/requirements.txt
+Set-Location experiments\1_Jpeg_Compression_VS_Accuracy_Laptop
 python run_experiment.py
 python plot_comparison.py
 ```

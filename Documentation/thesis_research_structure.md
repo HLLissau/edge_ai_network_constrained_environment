@@ -127,11 +127,11 @@ size and latency come from the same inputs.
 ### E1 – Accuracy (ImageWoof holdout, 3,929 images)
 
 - Local model: int8 TFLite, **71.88%** on original images
-  ([metrics](../experiments/compression_experiment_2/experiments/jpeg_degradation/metrics.csv)).
+  ([metrics](../experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/jpeg_degradation/metrics.csv)).
   Note: these saved results are from the 320×240-input model; current `main`
   documents a 224×224 model.
 - Remote proxy: ImageNet ResNet-50 restricted to the 10 classes, run locally
-  ([metrics](../experiments/compression_experiment_1/experiments/jpeg_degradation/metrics.csv)).
+  ([metrics](../experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/experiments/jpeg_degradation/metrics.csv)).
   Quality 6: **77.70%**; quality 5: **69.81%**.
 - Crossover against the local uncompressed baseline lies between qualities 6 and 5.
   Pillow encoder, `optimize=True`; mean quality-6 size is about 3,132 bytes.
@@ -204,7 +204,7 @@ retrained on RGB565-quantised frames; cloud JPEGs made with the firmware's
   little-endian, so UART-uploaded holdout frames had swapped colour bytes on
   the device; now big-endian. The upload frame is cover-cropped to 320×240
   instead of stretched.
-- `experiments/compression_experiment_3`: each edge int8 model on the RAW
+- `experiments/3_Jpge_Edge_VS_Cloud_Accuracy`: each edge int8 model on the RAW
   frame (`edge_<name>_raw`), ResNet-50 on the RAW frame as decoded by the
   laptop receiver (`cloud_raw`), and ResNet-50 on jpge JPEGs of the same
   frame, quality 100–2 (`cloud_q<Q>`). Bytes are the actual transmitted sizes,

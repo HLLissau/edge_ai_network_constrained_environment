@@ -16,7 +16,7 @@ from scipy.stats import binomtest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / "experiments" / "compression_experiment_3"))
+sys.path.insert(0, str(ROOT / "experiments" / "3_Jpge_Edge_VS_Cloud_Accuracy"))
 from experiment_metrics import summarize  # noqa: E402
 from plot_results import plot_results  # noqa: E402
 

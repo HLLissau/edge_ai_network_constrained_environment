@@ -1,0 +1,2 @@
+-r ../3_Jpge_Edge_VS_Cloud_Accuracy/requirements.txt
+pyserial>=3.5
