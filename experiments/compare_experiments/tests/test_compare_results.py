@@ -95,6 +95,45 @@ def test_incompatible_or_unmatched_inputs_fail(tmp_path):
         compare_results.compare(exp3, ai, tmp_path / "output")
 
 
+def test_custom_cloud_identity_must_match(tmp_path):
+    exp3, ai = inputs(tmp_path)
+    for directory, digest in ((exp3, "a" * 64), (ai, "b" * 64)):
+        path = directory / "metadata.json"
+        meta = json.loads(path.read_text())
+        meta["cloud"] = {
+            "model": "Keras classifier", "model_sha256": digest,
+            "class_names": ["dog", "cat"], "preprocessing": "unit_range", "output": "logits",
+        }
+        path.write_text(json.dumps(meta))
+    with pytest.raises(ValueError, match="cloud model identity"):
+        compare_results.compare(exp3, ai, tmp_path / "output")
+    path = ai / "metadata.json"
+    meta = json.loads(path.read_text())
+    meta["cloud"]["model_sha256"] = "a" * 64
+    path.write_text(json.dumps(meta))
+    compare_results.compare(exp3, ai, tmp_path / "output")
+    comparison = json.loads((tmp_path / "output" / "metadata.json").read_text())
+    assert comparison["cloud"]["model_sha256"] == "a" * 64
+
+
+def test_legacy_and_configured_imagewoof_identity_can_be_compared(tmp_path):
+    exp3, ai = inputs(tmp_path)
+    model = "Keras ResNet50 ImageNet weights, output restricted to the 10 ImageWoof classes"
+    for directory in (exp3, ai):
+        path = directory / "metadata.json"
+        meta = json.loads(path.read_text())
+        meta["cloud"] = {"model": model}
+        if directory == ai:
+            meta["cloud"]["class_names"] = [name for _, _, name in compare_results.IMAGEWOOF_CLASSES]
+            meta["cloud"]["imagenet_indices"] = [index for index, _, _ in compare_results.IMAGEWOOF_CLASSES]
+        path.write_text(json.dumps(meta))
+    compare_results.compare(exp3, ai, tmp_path / "output")
+    meta["cloud"]["imagenet_indices"][0] += 1
+    (ai / "metadata.json").write_text(json.dumps(meta))
+    with pytest.raises(ValueError, match="cloud model identity"):
+        compare_results.compare(exp3, ai, tmp_path / "other-output")
+
+
 def test_conflicting_labels_and_duplicate_images_fail(tmp_path):
     exp3, ai = inputs(tmp_path)
     path = ai / "results" / "jpegai_bpp8.json"

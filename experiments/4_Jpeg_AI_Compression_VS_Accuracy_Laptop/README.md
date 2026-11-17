@@ -1,8 +1,8 @@
 # JPEG AI compression and laptop inference
 
-This experiment compresses ImageWoof images with JPEG AI at selected target
-bitrates, decodes them and runs Experiment 3's laptop inference model
-(ImageNet-pretrained ResNet-50, restricted to the ten ImageWoof classes).
+This experiment compresses images with JPEG AI at selected target bitrates,
+decodes them and runs the configured laptop inference model. The default is
+ImageNet-pretrained ResNet-50 restricted to the ten ImageWoof classes.
 It does not run edge inference, jpge, or firmware.
 
 The input is converted to the same 224x224 big-endian RGB565 frame used by
@@ -64,8 +64,9 @@ sizes may differ from the JPEG mean and from the target.
 same dataset and sample selection as the Experiment 3 run when comparing.
 Omit `--limit-per-class` to use the whole validation set. Other options include
 `--input`, `--output`, `--batch-size`, `--jpeg-ai-parallel`, `--jpeg-ai-repo`
-and `--jpeg-ai-image`. New runs go under `output\<profile>\<run>`; see the
-[output profile instructions](../../README.md#output-profiles).
+and `--jpeg-ai-image`. Use `--settings` to select the dataset, classes and cloud
+model. New runs go under `output\<profile>\<run>`; see the
+[settings instructions](../../README.md#experiment-settings-and-output-profiles).
 
 The job cache is in `<output>\jpeg_ai`. It is reusable for interrupted runs;
 frame contents and target bitrates identify jobs. Use a new output directory

@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_MODEL = ROOT / "ImageWoofTraining/gen/imagewoof_model.tflite"
-DEFAULT_CONFIG = ROOT / "ImageWoofTraining/gen/export_config.json"
-SYNSETS = (
-    "n02086240", "n02087394", "n02088364", "n02089973", "n02093754",
-    "n02096294", "n02099601", "n02105641", "n02111889", "n02115641",
-)
+sys.path.insert(0, str(ROOT / "experiments"))
+from experiment_settings import DEFAULT_SETTINGS, class_names, discover_samples, effective_settings, setting_path  # noqa: E402
+
+DEFAULTS = effective_settings(DEFAULT_SETTINGS)
+DEFAULT_MODEL = setting_path(DEFAULTS["edge"]["model"])
+DEFAULT_CONFIG = setting_path(DEFAULTS["edge"]["config"])
+SYNSETS = tuple(item["folder"] for item in DEFAULTS["classes"])
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 
 
@@ -74,8 +76,8 @@ class ImageWoofInterpreter:
         self.class_names = config["class_names"]
         self.width = config["input_width"]
         self.height = config["input_height"]
-        if len(self.class_names) != len(SYNSETS):
-            raise ValueError("Expected the ten ImageWoof classes in export order")
+        if not self.class_names or len(set(self.class_names)) != len(self.class_names):
+            raise ValueError("Model class names must be non-empty and unique")
         self.interpreter = tf.lite.Interpreter(model_path=str(model_path), num_threads=threads)
         self.interpreter.allocate_tensors()
         inputs = self.interpreter.get_input_details()
@@ -130,15 +132,21 @@ def classify_samples(samples: list[tuple[Path, str]], model: ImageWoofInterprete
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, default=ROOT / "data/imagewoof2-320/val")
+    parser.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS)
+    parser.add_argument("--input", type=Path)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--model", type=Path)
+    parser.add_argument("--config", type=Path)
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--rgb565", action="store_true")
     args = parser.parse_args()
-    model = ImageWoofInterpreter(args.model, args.config, args.threads)
-    results = classify_samples(discover_images(args.input, model.class_names), model, args.rgb565)
+    settings = effective_settings(args.settings)
+    model = ImageWoofInterpreter(args.model or setting_path(settings["edge"]["model"]),
+                                 args.config or setting_path(settings["edge"]["config"]), args.threads)
+    if model.class_names != class_names(settings):
+        raise ValueError("Edge model class order differs from settings")
+    dataset = args.input or setting_path(settings["dataset"])
+    results = classify_samples(discover_samples(dataset, settings), model, args.rgb565)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(f"Classified {len(results)} images -> {args.output}")

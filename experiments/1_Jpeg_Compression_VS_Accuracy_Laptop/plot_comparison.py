@@ -4,12 +4,16 @@
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "experiments"))
+from experiment_settings import DEFAULT_SETTINGS, effective_settings, setting_path  # noqa: E402
 
 EDGE_BASELINES = [
     ("Custom CNN", 0.734),
@@ -46,6 +50,19 @@ def calculate_per_class_accuracy(results_path):
 
 
 def main(output_dir, show=False):
+    baselines = EDGE_BASELINES
+    title = "ImageWoof ResNet50"
+    metadata_path = output_dir / "metadata.json"
+    if metadata_path.is_file():
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        defaults = effective_settings(DEFAULT_SETTINGS)
+        default_names = [item["name"] for item in defaults["classes"]]
+        if (metadata.get("dataset") != str(setting_path(defaults["dataset"])) or
+                metadata.get("images") != 3929 or metadata.get("cloud", {}).get("class_names") != default_names):
+            baselines = []
+        if metadata.get("cloud", {}).get("model") != \
+                "Keras ResNet50 ImageNet weights, output restricted to the 10 ImageWoof classes":
+            title = "Cloud classifier"
     # Read metrics CSV for overall accuracy
     df = pd.read_csv(output_dir / "metrics.csv")
     
@@ -74,7 +91,7 @@ def main(output_dir, show=False):
         markersize=8,
         color='#1f77b4'
     )
-    for model, accuracy in EDGE_BASELINES:
+    for model, accuracy in baselines:
         ax1.axhline(accuracy, linestyle="--", label=f"Edge {model} ({accuracy:.1%})")
     
     ax1.set_xticks(positions)
@@ -83,8 +100,7 @@ def main(output_dir, show=False):
     ax1.set_xlabel("JPEG Quality Level", fontsize=12, labelpad=10)
     ax1.set_ylabel("Overall Classification Accuracy", fontsize=12, labelpad=10)
     ax1.set_title(
-        "ImageWoof ResNet50: Overall Accuracy vs JPEG Compression\n"
-        "(10 ImageWoof dog breeds)",
+        f"{title}: Overall Accuracy vs JPEG Compression",
         fontsize=14,
         pad=20
     )
@@ -149,7 +165,7 @@ def main(output_dir, show=False):
     ax2.set_xlabel("JPEG Quality Level", fontsize=12, labelpad=10)
     ax2.set_ylabel("Accuracy", fontsize=12, labelpad=10)
     ax2.set_title(
-        "ImageWoof ResNet50: Mean Accuracy with Best/Worst Class Range\n"
+        f"{title}: Mean Accuracy with Best/Worst Class Range\n"
         "(Error bars show spread from worst to best performing class)",
         fontsize=14,
         pad=20
@@ -167,7 +183,7 @@ def main(output_dir, show=False):
         label='Overall Accuracy',
         alpha=0.7
     )
-    for model, accuracy in EDGE_BASELINES:
+    for model, accuracy in baselines:
         ax2.axhline(accuracy, linestyle="--", label=f"Edge {model} ({accuracy:.1%})")
     ax2.legend(fontsize=10)
     

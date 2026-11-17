@@ -1,6 +1,6 @@
 # Embedded ImageWoof CNN JPEG Experiment
 
-Runs the deployed quantized TensorFlow Lite model on a laptop. The default model is
+Runs a TensorFlow Lite edge model on a laptop. The default model is
 `ImageWoofTraining/gen/imagewoof_model.tflite`.
 Labels and dimensions come from `ImageWoofTraining/gen/export_config.json`.
 
@@ -28,12 +28,14 @@ Quick check with one image from each class:
 python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py --limit-per-class 1 --qualities 95 50 10 --run my-smoke
 ```
 
+Use `--settings` for the dataset, ordered classes and edge model; see the
+[settings instructions](../../README.md#experiment-settings-and-output-profiles).
 Use `--input` to choose another labelled dataset, `--qualities` to change the
 sweep, `--threads` to set CPU interpreter threads, and `--output` for a separate
-run. Input class folders must use ImageWoof synset IDs or exact breed names.
+run. Input class folders must match the configured folder or class name.
 `--model` and `--config` must describe the same model and label order.
 New runs use distinct directories by default. Explicit `--output` paths can
-overwrite existing results. See the [output profile instructions](../../README.md#output-profiles).
+overwrite existing results. See the [output profile instructions](../../README.md#experiment-settings-and-output-profiles).
 
 ## Method
 
@@ -43,11 +45,12 @@ inference. Original images are decoded without re-encoding; the dataset itself
 already uses JPEG.
 
 Preprocessing matches the training holdout: RGB conversion, aspect-preserving
-bilinear resize, center crop to 320x240, and float normalization to [0,1].
+bilinear resize, center crop to the dimensions in the model export config, and
+float normalization to [0,1].
 The interpreter's actual tensor metadata controls layout, quantization and
-output dequantization. This model uses int8 NCHW input `[1,3,240,320]` and
-ten output scores. Predictions use the largest dequantized score. Scores are
-not reported as probabilities.
+output dequantization. The current default model uses int8 NCHW input
+`[1,3,224,224]`; its output count must match the configured classes.
+Predictions use the largest dequantized score. Scores are not probabilities.
 
 `--rgb565` additionally reduces RGB precision to RGB565 and expands it using
 the firmware's bit-replication rule before normalization. This simulates color

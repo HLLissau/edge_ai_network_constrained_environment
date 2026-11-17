@@ -18,9 +18,9 @@ def arguments(*values):
 def test_profile_run_and_snapshot(tmp_path):
     output = experiment_settings.prepare_output(arguments("--run", "first"), tmp_path)
     assert output == tmp_path / "imagewoof" / "first"
-    assert json.loads((output / "settings.json").read_text()) == {
-        "schema_version": 1, "profile": "imagewoof",
-    }
+    assert json.loads((output / "settings.json").read_text()) == experiment_settings.load_settings(
+        experiment_settings.DEFAULT_SETTINGS
+    )
     with pytest.raises(FileExistsError):
         experiment_settings.prepare_output(arguments("--run", "first"), tmp_path)
     assert experiment_settings.prepare_output(arguments("--output", str(output)), tmp_path) == output
@@ -47,8 +47,16 @@ def test_rejects_mismatched_resume_and_unknown_settings(tmp_path):
     first = experiment_settings.prepare_output(arguments("--run", "first"), tmp_path)
     settings = tmp_path / "other.json"
     settings.write_text('{"schema_version": 1, "profile": "other"}', encoding="utf-8")
-    with pytest.raises(ValueError, match="different settings profile"):
+    with pytest.raises(ValueError, match="different settings"):
         experiment_settings.prepare_output(arguments("--settings", str(settings), "--output", str(first)), tmp_path)
     settings.write_text('{"schema_version": 1, "profile": "other", "dataset": "unused"}', encoding="utf-8")
     with pytest.raises(ValueError, match="expected only"):
         experiment_settings.load_settings(settings)
+
+
+def test_legacy_profile_snapshot_can_resume_with_original_defaults(tmp_path):
+    output = tmp_path / "imagewoof" / "first"
+    output.mkdir(parents=True)
+    (output / "settings.json").write_text('{"schema_version": 1, "profile": "imagewoof"}', encoding="utf-8")
+    assert experiment_settings.prepare_output(arguments("--output", str(output)), tmp_path) == output
+    assert json.loads((output / "settings.json").read_text())["schema_version"] == 2

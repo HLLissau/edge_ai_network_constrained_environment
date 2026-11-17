@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+import json
 import os
 import subprocess
 import sys
@@ -11,9 +12,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "experiments"))
-from experiment_settings import add_output_arguments, prepare_output  # noqa: E402
+from experiment_settings import add_output_arguments, effective_settings, prepare_output, setting_path  # noqa: E402
+from cloud_classifier import cloud_identity  # noqa: E402
 
-DATA_PATH = ROOT / "data/imagewoof2-320/val"
 OUTPUT_BASE = HERE / "experiments"
 
 # JPEG quality levels to test
@@ -33,18 +34,27 @@ def count_images(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_output_arguments(parser)
+    parser.add_argument("--input", type=Path, help="Override the configured dataset directory")
     args = parser.parse_args()
+    settings = effective_settings(args.settings)
+    data_path = args.input or setting_path(settings["dataset"])
     # Validate data path
-    if not DATA_PATH.exists():
-        raise FileNotFoundError(f"Data path does not exist: {DATA_PATH}")
+    if not data_path.exists():
+        raise FileNotFoundError(f"Data path does not exist: {data_path}")
     
     # Count images
-    num_images = count_images(DATA_PATH)
-    print(f"Found {num_images} images in {DATA_PATH}")
+    num_images = count_images(data_path)
+    print(f"Found {num_images} images in {data_path}")
     print(f"This experiment will process: {num_images} original + {len(QUALITIES) * num_images} compressed = {num_images * (len(QUALITIES) + 1)} total images")
     
     # Create directories
     base = prepare_output(args, OUTPUT_BASE)
+    metadata = {
+        "dataset": str(data_path.resolve()),
+        "images": num_images,
+        "cloud": cloud_identity(settings),
+    }
+    (base / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     results_dir = base / "results"
     compressed_dir = base / "compressed"
     os.makedirs(results_dir, exist_ok=True)
@@ -55,7 +65,8 @@ def main():
     original_results = results_dir / "original.json"
     subprocess.run([
         sys.executable, str(HERE / "batch_classify.py"),
-        "--input", str(DATA_PATH.resolve()),
+        "--input", str(data_path.resolve()),
+        "--settings", str(args.settings.resolve()),
         "--output", str(original_results)
     ], check=True)
 
@@ -68,7 +79,7 @@ def main():
         print(f"  Compressing {num_images} images to quality {q}...")
         subprocess.run([
             sys.executable, str(HERE / "compress.py"),
-            "--input", str(DATA_PATH.resolve()),
+            "--input", str(data_path.resolve()),
             "--output", str(q_dir),
             "--quality", str(q)
         ], check=True)
@@ -78,6 +89,7 @@ def main():
         subprocess.run([
             sys.executable, str(HERE / "batch_classify.py"),
             "--input", str(q_dir),
+            "--settings", str(args.settings.resolve()),
             "--output", str(results_dir / f"quality_{q}.json")
         ], check=True)
 

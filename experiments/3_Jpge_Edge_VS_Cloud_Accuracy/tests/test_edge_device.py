@@ -158,3 +158,11 @@ def test_device_edge_model_rejects_a_class_order_mismatch(tmp_path):
     spec = run_experiment.EdgeModelSpec("custom", "custom", model, config)
     with pytest.raises(ValueError, match="class order"):
         run_experiment.DeviceEdgeModel.connect("COM_TEST", spec, prompt=lambda _: None)
+
+
+def test_device_rejects_non_ten_class_settings_before_connecting(tmp_path):
+    spec = run_experiment.EdgeModelSpec("custom", "custom", tmp_path / "model", tmp_path / "config")
+    with patch.object(run_experiment.edge_device, "EdgeDevice") as device, \
+         pytest.raises(ValueError, match="requires 10 classes"):
+        run_experiment.DeviceEdgeModel.connect("COM_TEST", spec, names=["cat", "dog"])
+    device.assert_not_called()

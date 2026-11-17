@@ -26,7 +26,7 @@ Historical JPEG AI `jpegai_q*` rows, whose per-image bitrate targets were
 matched to jpge sizes, are also supported.
 The output directory must differ from both inputs. Use `--show` to display
 the plots. New comparisons go under `output\<profile>\<run>`; see the
-[output profile instructions](../../README.md#output-profiles).
+[output profile instructions](../../README.md#experiment-settings-and-output-profiles).
 
 ## Matching and outputs
 
@@ -34,7 +34,10 @@ Images are matched by path relative to the dataset root recorded in each run.
 All metrics and pairwise exact McNemar tests use the **intersection across all
 variants**. Other images are excluded, with a message and counts in metadata.
 Empty intersections, duplicate images, conflicting labels, incompatible frame
-formats, or different cloud-model descriptions are errors. Matching paths do
+formats, or different cloud-model identities and class orders are errors.
+Custom Keras models are identified by their SHA-256, preprocessing, output
+type and class order. Legacy ImageWoof results without these identity fields
+remain compatible with the original ImageWoof mapping. Matching paths do
 not prove identical image content; use the same dataset version in both runs.
 
 The output contains:

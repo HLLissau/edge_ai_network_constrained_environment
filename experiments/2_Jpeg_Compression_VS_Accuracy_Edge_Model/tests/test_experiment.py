@@ -92,6 +92,45 @@ def test_real_pipeline(tmp_path):
     plot_comparison.plt.close("all")
 
 
+def test_custom_two_class_model_and_dataset(tmp_path):
+    import tensorflow as tf
+
+    class EdgeModule(tf.Module):
+        @tf.function(input_signature=[tf.TensorSpec((1, 3, 224, 224), tf.float32)])
+        def infer(self, frame):
+            return tf.reduce_mean(frame, axis=(2, 3))[:, :2]
+
+    module = EdgeModule()
+    converter = tf.lite.TFLiteConverter.from_concrete_functions(
+        [module.infer.get_concrete_function()], module
+    )
+    model = tmp_path / "edge.tflite"
+    model.write_bytes(converter.convert())
+    config = tmp_path / "edge.json"
+    config.write_text(json.dumps({
+        "class_names": ["cat", "dog"], "input_width": 224, "input_height": 224,
+    }))
+    dataset = tmp_path / "dataset"
+    for folder in ("cats", "dogs"):
+        (dataset / folder).mkdir(parents=True)
+        Image.new("RGB", (5, 5), (255, 0, 0)).save(dataset / folder / "sample.png")
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({
+        "schema_version": 2, "profile": "two_classes", "dataset": str(dataset),
+        "classes": [{"folder": "cats", "name": "cat"}, {"folder": "dogs", "name": "dog"}],
+        "edge": {"model": str(model), "config": str(config)},
+        "cloud": {"type": "keras", "model": "unused.keras", "preprocessing": "none", "output": "logits"},
+    }))
+    output = tmp_path / "output"
+    with patch.object(sys, "argv", ["run_experiment", "--settings", str(settings), "--output", str(output),
+                                   "--qualities", "10", "--threads", "1"]):
+        run_experiment.main()
+    metadata = json.loads((output / "metadata.json").read_text())
+    assert metadata["class_names"] == ["cat", "dog"]
+    records = json.loads((output / "results" / "quality_10.json").read_text())
+    assert {record["true_label"] for record in records} == {"cat", "dog"}
+
+
 @pytest.mark.parametrize("arguments", [["--qualities", "0"], ["--threads", "0"]])
 def test_invalid_arguments(arguments):
     with patch.object(sys, "argv", ["run_experiment", *arguments]), pytest.raises(SystemExit):

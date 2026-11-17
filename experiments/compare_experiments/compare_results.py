@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "experiments" / "3_Jpge_Edge_VS_Cloud_Accuracy"))
 sys.path.insert(0, str(ROOT / "experiments"))
 from experiment_metrics import summarize  # noqa: E402
 from experiment_settings import add_output_arguments, prepare_output  # noqa: E402
+from imagewoof_resnet50.imagewoof_classes import IMAGEWOOF_CLASSES  # noqa: E402
 from plot_results import plot_results  # noqa: E402
 
 
@@ -85,6 +86,34 @@ def compare(experiment3: Path, jpeg_ai: Path, output: Path, show: bool = False) 
     model_ai = meta_ai.get("cloud", {}).get("model")
     if not model3 or model3 != model_ai:
         raise ValueError("Incompatible or missing cloud model metadata")
+    cloud3, cloud_ai = meta3["cloud"], meta_ai["cloud"]
+    identity_fields = ("class_names", "imagenet_indices", "model_sha256", "preprocessing", "output")
+    identity3 = {key: cloud3[key] for key in identity_fields if key in cloud3}
+    identity_ai = {key: cloud_ai[key] for key in identity_fields if key in cloud_ai}
+    if model3 == "Keras classifier" and (
+        set(identity3) != {"class_names", "model_sha256", "preprocessing", "output"} or
+        set(identity_ai) != {"class_names", "model_sha256", "preprocessing", "output"}
+    ):
+        raise ValueError("Missing custom cloud model identity or class order")
+    if model3 == "Keras classifier":
+        for identity in (identity3, identity_ai):
+            names, digest = identity["class_names"], identity["model_sha256"]
+            if (not isinstance(names, list) or not names or
+                    any(not isinstance(name, str) or not name for name in names) or
+                    len(names) != len(set(names)) or not isinstance(digest, str) or
+                    not re.fullmatch(r"[a-f0-9]{64}", digest) or
+                    identity["preprocessing"] not in ("resnet50", "unit_range", "none") or
+                    identity["output"] not in ("logits", "probabilities")):
+                raise ValueError("Invalid custom cloud model identity")
+    if identity3 != identity_ai:
+        legacy_identity = {
+            "class_names": [name for _, _, name in IMAGEWOOF_CLASSES],
+            "imagenet_indices": [index for index, _, _ in IMAGEWOOF_CLASSES],
+        }
+        legacy_model = "Keras ResNet50 ImageNet weights, output restricted to the 10 ImageWoof classes"
+        if not (model3 == legacy_model and {bool(identity3), bool(identity_ai)} == {False, True}
+                and (identity3 or identity_ai) == legacy_identity):
+            raise ValueError("Incompatible cloud model identity or class order")
 
     variants = [("experiment3", row, records) for row, records in variants3]
     variants += [("jpeg_ai", row, records) for row, records in variants_ai]
@@ -139,6 +168,7 @@ def compare(experiment3: Path, jpeg_ai: Path, output: Path, show: bool = False) 
         writer.writerows(paired)
     metadata = {
         "experiment3": str(experiment3.resolve()), "jpeg_ai": str(jpeg_ai.resolve()),
+        "cloud": cloud3,
         "matched_images": len(keys),
         "input_counts": {f"{source}:{row['Variant']}": len(records) for source, row, records in variants},
         "image_matching": "dataset-relative paths; identical image content is assumed",

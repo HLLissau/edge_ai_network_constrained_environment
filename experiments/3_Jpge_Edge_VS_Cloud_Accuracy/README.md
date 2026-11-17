@@ -21,7 +21,10 @@ install this experiment's requirements:
 python -m pip install -r experiments/3_Jpge_Edge_VS_Cloud_Accuracy/requirements.txt
 ```
 
-The default dataset is `data/imagewoof2-320/val` (3,929 images). The default
+The default dataset is `data/imagewoof2-320/val` (3,929 images). Use
+`--settings` to select a different dataset, ordered classes and laptop
+models; see the [settings instructions](../../README.md#experiment-settings-and-output-profiles).
+The default
 edge model is `ImageWoofTraining/gen/imagewoof_model.tflite`; its config is
 `ImageWoofTraining/gen/export_config.json`.
 
@@ -87,7 +90,7 @@ Use `--model` and `--config` for the older single-model command, or pass
 the run.
 
 Results go to `experiments/3_Jpge_Edge_VS_Cloud_Accuracy/experiments/<profile>/<run>`
-by default; see the [output profile instructions](../../README.md#output-profiles):
+by default; see the [output profile instructions](../../README.md#experiment-settings-and-output-profiles):
 
 - `metrics.csv` has accuracy, confidence intervals, class accuracy, image
   sizes and fragment counts. For each `cloud_q<quality>` JPEG row, `MeanBpp`

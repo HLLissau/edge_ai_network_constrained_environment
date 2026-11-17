@@ -13,11 +13,12 @@ from pathlib import Path
 
 from PIL import Image
 
-from batch_classify import DEFAULT_CONFIG, DEFAULT_MODEL, ROOT, ImageWoofInterpreter, discover_images
+from batch_classify import ROOT, ImageWoofInterpreter
 from plot_comparison import plot_results
 
 sys.path.insert(0, str(ROOT / "experiments"))
-from experiment_settings import add_output_arguments, prepare_output  # noqa: E402
+from experiment_settings import (add_output_arguments, class_names, discover_samples, effective_settings,
+                                 prepare_output, setting_path)  # noqa: E402
 
 OUTPUT_BASE = Path(__file__).resolve().parent / "experiments"
 QUALITIES = [95, 90, 80, 70, 60, 50, 40, 30, 20, 15, 10, 9, 8, 7, 6, 5, 4, 3, 2]
@@ -74,10 +75,10 @@ def positive_integer(value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, default=ROOT / "data/imagewoof2-320/val")
+    parser.add_argument("--input", type=Path)
     add_output_arguments(parser)
-    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--model", type=Path)
+    parser.add_argument("--config", type=Path)
     parser.add_argument("--qualities", type=int, nargs="+", default=QUALITIES)
     parser.add_argument("--limit-per-class", type=positive_integer)
     parser.add_argument("--threads", type=positive_integer, default=2)
@@ -86,9 +87,15 @@ def main():
     args = parser.parse_args()
     if any(quality < 1 or quality > 100 for quality in args.qualities):
         parser.error("JPEG qualities must be between 1 and 100")
+    settings = effective_settings(args.settings)
+    args.input = args.input or setting_path(settings["dataset"])
+    args.model = args.model or setting_path(settings["edge"]["model"])
+    args.config = args.config or setting_path(settings["edge"]["config"])
     qualities = sorted(set(args.qualities), reverse=True)
     model = ImageWoofInterpreter(args.model, args.config, args.threads)
-    samples = discover_images(args.input.resolve(), model.class_names)
+    if model.class_names != class_names(settings):
+        raise ValueError("Edge model class order differs from settings")
+    samples = discover_samples(args.input.resolve(), settings)
     if args.limit_per_class is not None:
         selected = []
         counts = Counter()

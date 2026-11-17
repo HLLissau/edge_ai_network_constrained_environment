@@ -264,6 +264,57 @@ def test_end_to_end(tmp_path):
     assert not (output / "accuracy_vs_bytes.png").exists()
 
 
+def test_custom_two_class_models_end_to_end(tmp_path):
+    import tensorflow as tf
+
+    dataset = tmp_path / "input"
+    for folder in ("cats", "dogs"):
+        (dataset / folder).mkdir(parents=True)
+        Image.new("RGB", (20, 20), (200, 30, 0)).save(dataset / folder / "sample.png")
+    cloud_path = tmp_path / "cloud.keras"
+    cloud = tf.keras.Sequential([
+        tf.keras.layers.Input(shape=(224, 224, 3)),
+        tf.keras.layers.GlobalAveragePooling2D(),
+        tf.keras.layers.Dense(2),
+    ])
+    cloud.save(cloud_path)
+
+    class EdgeModule(tf.Module):
+        @tf.function(input_signature=[tf.TensorSpec((1, 3, 224, 224), tf.float32)])
+        def infer(self, frame):
+            channels = tf.reduce_mean(frame, axis=(2, 3))
+            return channels[:, :2]
+
+    module = EdgeModule()
+    converter = tf.lite.TFLiteConverter.from_concrete_functions(
+        [module.infer.get_concrete_function()], module
+    )
+    edge_path = tmp_path / "edge.tflite"
+    edge_path.write_bytes(converter.convert())
+    edge_config = tmp_path / "edge.json"
+    edge_config.write_text(json.dumps({
+        "class_names": ["cat", "dog"], "input_width": 224, "input_height": 224, "rgb565": True,
+    }), encoding="utf-8")
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text(json.dumps({
+        "schema_version": 2, "profile": "two_classes", "dataset": str(dataset),
+        "classes": [{"folder": "cats", "name": "cat"}, {"folder": "dogs", "name": "dog"}],
+        "edge": {"model": str(edge_path), "config": str(edge_config)},
+        "cloud": {"type": "keras", "model": str(cloud_path), "preprocessing": "unit_range", "output": "logits"},
+    }), encoding="utf-8")
+    output = tmp_path / "output"
+    with patch.object(sys, "argv", ["run_experiment", "--settings", str(settings_path), "--output", str(output),
+                                   "--qualities", "10", "--threads", "1"]):
+        run_experiment.main()
+    metadata = json.loads((output / "metadata.json").read_text())
+    assert metadata["cloud"]["class_names"] == ["cat", "dog"]
+    assert metadata["edge_models"][0]["input_shape"] == [1, 3, 224, 224]
+    for variant in ("edge_raw", "cloud_raw", "cloud_q10"):
+        records = json.loads((output / "results" / f"{variant}.json").read_text())
+        assert {record["true_label"] for record in records} == {"cat", "dog"}
+        assert all(set(record["scores"]) == {"cat", "dog"} for record in records)
+
+
 def test_invalid_arguments():
     with patch.object(sys, "argv", ["run_experiment", "--qualities", "1"]), pytest.raises(SystemExit):
         run_experiment.main()

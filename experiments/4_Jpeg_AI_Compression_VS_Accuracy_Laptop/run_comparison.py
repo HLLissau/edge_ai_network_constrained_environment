@@ -1,4 +1,4 @@
-"""Compress ImageWoof frames with JPEG AI and classify reconstructions on the laptop."""
+"""Compress configured dataset frames with JPEG AI and classify reconstructions on the laptop."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "experiments"))
 
 import jpeg_ai_codec  # noqa: E402
 import run_experiment as exp3  # noqa: E402
-from experiment_settings import add_output_arguments, prepare_output  # noqa: E402
+from experiment_settings import add_output_arguments, class_names, effective_settings, prepare_output, setting_path  # noqa: E402
 from jpeg_ai_codec import Job, JpegAiCodec  # noqa: E402
 
 OUTPUT_BASE = HERE / "output"
@@ -81,7 +81,7 @@ def load_experiment3_targets(path: Path) -> list[Experiment3Target]:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, default=exp3.DEFAULT_INPUT)
+    parser.add_argument("--input", type=Path)
     add_output_arguments(parser)
     bitrate = parser.add_mutually_exclusive_group()
     bitrate.add_argument("--jpeg-ai-bpp", type=bpp_target, nargs="+",
@@ -96,6 +96,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--jpeg-ai-image", default=jpeg_ai_codec.DEFAULT_IMAGE)
     args = parser.parse_args(argv)
 
+    settings = effective_settings(args.settings)
+    names = class_names(settings)
+    args.input = args.input or setting_path(settings["dataset"])
     experiment3_targets = load_experiment3_targets(args.experiment3_metrics) if args.experiment3_metrics else None
     if experiment3_targets is not None:
         targets = sorted({bpp_target(str(item["target_bpp"])) for item in experiment3_targets})
@@ -104,7 +107,7 @@ def main(argv: list[str] | None = None) -> None:
     else:
         targets = sorted(set(args.jpeg_ai_bpp if args.jpeg_ai_bpp is not None else DEFAULT_TARGETS))
 
-    samples = exp3.discover_samples(args.input.resolve())
+    samples = exp3.discover_samples(args.input.resolve(), settings)
     if args.limit_per_class is not None:
         selected, counts = [], Counter()
         for path, label in samples:
@@ -121,12 +124,12 @@ def main(argv: list[str] | None = None) -> None:
     sources = {key: exp3.receiver_rgb(frame) for key, frame in zip(keys, frames)}
     jobs = [Job(f"bpp{target}/{key}", key, target) for target in targets for key in keys]
 
+    cloud = exp3.CloudModel(args.batch_size, settings)
     args.output = prepare_output(args, OUTPUT_BASE)
     results_dir = args.output / "results"
     results_dir.mkdir(parents=True, exist_ok=True)
     codec = JpegAiCodec(args.output / "jpeg_ai", args.jpeg_ai_repo, args.jpeg_ai_image, args.jpeg_ai_parallel)
     results = codec.run(sources, jobs)
-    cloud = exp3.CloudModel(args.batch_size)
     metrics = []
     for target in targets:
         name = f"jpegai_bpp{target}"
@@ -134,7 +137,7 @@ def main(argv: list[str] | None = None) -> None:
         predictions = cloud.predict(result.reconstruction for result in group)
         if len(predictions) != len(samples):
             raise ValueError("Laptop prediction count does not match the input image count")
-        records = exp3.records_for(samples, predictions, [result.bits_bytes for result in group])
+        records = exp3.records_for(samples, predictions, [result.bits_bytes for result in group], names)
         (results_dir / f"{name}.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
         metric = exp3.summarize(name, "cloud", target / 100, records)
         metrics.append(metric)
@@ -159,7 +162,7 @@ def main(argv: list[str] | None = None) -> None:
             "format": "RGB565 big-endian", "raw_bytes": exp3.FRAME_SIZE * exp3.FRAME_SIZE * 2,
         },
         "cloud": {
-            "model": "Keras ResNet50 ImageNet weights, output restricted to the 10 ImageWoof classes",
+            **cloud.identity,
             "tensorflow": tf.__version__,
         },
         "jpeg_ai": {

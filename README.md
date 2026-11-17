@@ -46,23 +46,65 @@ Camera frame → edge model inference → encoded result payload → LoRa transm
 
 ## Experiments
 
-### Output profiles
+### Experiment settings and output profiles
 
 The experiment runners and comparison runner use
 [`experiments/settings/imagewoof.json`](experiments/settings/imagewoof.json) by
-default. For now, this file controls **output grouping only**; it does not
-configure or validate the dataset, models, classes or preprocessing.
+default. Copy it to a new JSON file and pass `--settings PATH` to select a
+different dataset, ordered class mapping, edge model and cloud classifier.
+Relative dataset and model paths are resolved from the repository root.
+The dataset must contain one folder per class; each folder may use the
+configured `folder` or `name`. All experiment runners use the same mapping.
+
+For ImageNet classes, use `"cloud": {"type": "imagenet_resnet50"}` and give
+each class its ImageNet output index as `imagenet_index`. For other classes,
+train and export a separate `.keras` cloud classifier and configure, for example:
+
+```json
+{
+  "schema_version": 2,
+  "profile": "cats_dogs",
+  "dataset": "data/cats_dogs/val",
+  "classes": [
+    {"folder": "cats", "name": "cat"},
+    {"folder": "dogs", "name": "dog"}
+  ],
+  "edge": {"model": "models/edge.tflite", "config": "models/export_config.json"},
+  "cloud": {
+    "type": "keras",
+    "model": "models/cloud.keras",
+    "preprocessing": "unit_range",
+    "output": "logits"
+  }
+}
+```
+
+Classes must be in **model output order**, matching the edge export config and
+cloud outputs. The Keras cloud model must have one float32 NHWC
+`[batch,224,224,3]` input and one `[batch,number_of_classes]` output. `preprocessing` is
+`unit_range` (RGB divided by 255), `none` (RGB floats in 0–255), or `resnet50`
+(Keras ResNet-50 preprocessing). `output` is `logits` (softmax is applied)
+or `probabilities` (nonnegative values summing to one). Custom Keras layers
+must be loadable by Keras without additional custom objects.
+
+Experiments 2–4 support `--input`; Experiments 2–3 also support edge model
+overrides. Experiment 1 supports `--input` too. Explicit CLI values override
+settings, with effective paths recorded in metadata. Experiment 3's frame
+remains 224×224 RGB565. The desktop edge interpreter supports different class
+counts, but `--edge-device` still requires the existing ten-class firmware.
+Training and firmware configuration are not yet generalized.
 
 Each runner writes under its own `experiments/<profile>/<run>` directory
 (Experiments 1–3) or `output/<profile>/<run>` directory (Experiment 4 and
 comparison). Without `--run`, a unique run name is generated. Pass
 `--run NAME` to choose a new name; an existing name is rejected. Pass
-`--settings PATH` to select a different output profile or `--output PATH` to
+`--settings PATH` to select settings or `--output PATH` to
 write to an explicit directory, including when resuming a JPEG AI cache.
 `--run` and `--output` cannot be combined. New runs save the selected profile
-as `settings.json`; the other run parameters are recorded in the existing
-experiment metadata where available. Explicit output paths can overwrite
-existing results.
+as `settings.json`; run-specific overrides are recorded in experiment metadata
+where available. A reused output directory must have compatible settings.
+Explicit output paths can overwrite existing results. Legacy schema-1 profile
+files still use the current default dataset and models.
 
 Existing local ImageWoof results were moved under the `imagewoof` profile,
 without changing their contents. They may lack settings snapshots, and paths

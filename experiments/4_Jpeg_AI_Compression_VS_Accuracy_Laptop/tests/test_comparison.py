@@ -41,8 +41,9 @@ class FakeCodec:
 
 
 class FakeCloud:
-    def __init__(self, batch_size):
+    def __init__(self, batch_size, settings):
         self.batch_size = batch_size
+        self.identity = {"model": "fake"}
 
     def predict(self, images):
         return [(exp3.BREEDS[int(image[0, 0, 0]) % len(exp3.BREEDS)],
@@ -115,6 +116,37 @@ def test_settings_profile_controls_run_directory(tmp_path):
     output = base / "example" / "first"
     assert (output / "metrics.csv").is_file()
     assert json.loads((output / "settings.json").read_text())["profile"] == "example"
+
+
+def test_custom_two_class_cloud_model(tmp_path):
+    import tensorflow as tf
+
+    dataset = tmp_path / "input"
+    for folder in ("cats", "dogs"):
+        (dataset / folder).mkdir(parents=True)
+        Image.new("RGB", (4, 4), (255, 0, 0)).save(dataset / folder / "image.png")
+    cloud_path = tmp_path / "cloud.keras"
+    model = tf.keras.Sequential([
+        tf.keras.layers.Input(shape=(224, 224, 3)),
+        tf.keras.layers.GlobalAveragePooling2D(),
+        tf.keras.layers.Dense(2),
+    ])
+    model.save(cloud_path)
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text(json.dumps({
+        "schema_version": 2, "profile": "two_classes", "dataset": str(dataset),
+        "classes": [{"folder": "cats", "name": "cat"}, {"folder": "dogs", "name": "dog"}],
+        "edge": {"model": "unused.tflite", "config": "unused.json"},
+        "cloud": {"type": "keras", "model": str(cloud_path), "preprocessing": "unit_range", "output": "logits"},
+    }), encoding="utf-8")
+    output = tmp_path / "output"
+    with patch.object(run_comparison, "JpegAiCodec", FakeCodec):
+        run_comparison.main(["--settings", str(settings_path), "--output", str(output), "--jpeg-ai-bpp", "0.04"])
+    metadata = json.loads((output / "metadata.json").read_text())
+    assert metadata["cloud"]["class_names"] == ["cat", "dog"]
+    records = json.loads((output / "results" / "jpegai_bpp4.json").read_text())
+    assert {record["true_label"] for record in records} == {"cat", "dog"}
+    assert all(set(record["scores"]) == {"cat", "dog"} for record in records)
 
 
 def test_codec_reuses_completed_jobs(tmp_path):
