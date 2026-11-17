@@ -22,8 +22,22 @@ python run_experiment.py --run my-run
 python plot_comparison.py --output experiments\imagewoof\my-run
 ```
 
-The first run may download ImageNet weights for ResNet-50. Results, compressed
+The first run may download ImageNet weights for the selected built-in model.
+ImageNet models can be selected in the settings file (ResNet50, ConvNeXtTiny
+or ConvNeXtBase). Results, compressed
 images, metrics, and plots are written under
 `experiments/<profile>/<run>/` inside this experiment folder. See the
 [output profile instructions](../../README.md#experiment-settings-and-output-profiles) for settings,
 automatic run names and explicit output paths.
+
+To compare the supported built-in ImageNet models on the original validation
+images, run:
+
+```powershell
+python compare_cloud_models.py
+```
+
+The script reports closed-set top-1/top-5 accuracy and throughput, and saves
+the per-class results to
+`experiments/imagewoof/cloud_model_comparison.json`. It loads each model's
+ImageNet weights as needed.

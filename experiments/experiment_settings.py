@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 _RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
              *(f"LPT{i}" for i in range(1, 10))}
+IMAGENET_KERAS_ARCHITECTURES = {"ResNet50", "ConvNeXtTiny", "ConvNeXtBase"}
 
 
 def safe_name(value: str) -> str:
@@ -49,13 +50,23 @@ def load_settings(path: Path) -> dict:
     ):
         raise ValueError(f"{path}: edge must contain non-empty model and config paths")
     cloud = settings["cloud"]
-    if not isinstance(cloud, dict) or not isinstance(cloud.get("type"), str) or cloud["type"] not in {"imagenet_resnet50", "keras"}:
-        raise ValueError(f"{path}: cloud type must be imagenet_resnet50 or keras")
-    cloud_fields = {"type"} if cloud["type"] == "imagenet_resnet50" else {
-        "type", "model", "preprocessing", "output",
-    }
+    if not isinstance(cloud, dict) or not isinstance(cloud.get("type"), str) or cloud["type"] not in {
+        "imagenet_resnet50", "imagenet_keras", "keras",
+    }:
+        raise ValueError(f"{path}: cloud type must be imagenet_resnet50, imagenet_keras or keras")
+    cloud_fields = (
+        {"type"} if cloud["type"] == "imagenet_resnet50" else
+        {"type", "architecture"} if cloud["type"] == "imagenet_keras" else
+        {"type", "model", "preprocessing", "output"}
+    )
     if set(cloud) != cloud_fields:
         raise ValueError(f"{path}: invalid cloud settings")
+    if cloud["type"] == "imagenet_keras":
+        if not isinstance(cloud["architecture"], str) or cloud["architecture"] not in IMAGENET_KERAS_ARCHITECTURES:
+            raise ValueError(
+                f"{path}: ImageNet Keras architecture must be one of "
+                f"{', '.join(sorted(IMAGENET_KERAS_ARCHITECTURES))}"
+            )
     if cloud["type"] == "keras":
         if not isinstance(cloud["model"], str) or not cloud["model"].lower().endswith(".keras"):
             raise ValueError(f"{path}: custom cloud model must be a .keras file")
@@ -68,7 +79,9 @@ def load_settings(path: Path) -> dict:
         raise ValueError(f"{path}: classes must be a non-empty ordered list")
     names, folders, indices = set(), set(), set()
     for item in classes:
-        fields = {"name", "folder", "imagenet_index"} if cloud["type"] == "imagenet_resnet50" else {"name", "folder"}
+        fields = {"name", "folder"} if cloud["type"] == "keras" else {
+            "name", "folder", "imagenet_index",
+        }
         if not isinstance(item, dict) or set(item) != fields:
             raise ValueError(f"{path}: invalid class fields")
         name, folder = item["name"], item["folder"]
@@ -82,7 +95,7 @@ def load_settings(path: Path) -> dict:
             raise ValueError(f"{path}: class names and folders must be unique")
         names.add(name)
         folders.add(folder)
-        if cloud["type"] == "imagenet_resnet50":
+        if cloud["type"] != "keras":
             index = item["imagenet_index"]
             if type(index) is not int or not 0 <= index < 1000 or index in indices:
                 raise ValueError(f"{path}: ImageNet indices must be unique integers from 0 to 999")

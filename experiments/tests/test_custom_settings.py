@@ -85,6 +85,34 @@ def test_imagenet_subset_uses_configured_indices(tmp_path):
     assert cloud.identity["imagenet_indices"] == [20, 30]
 
 
+def test_imagenet_keras_architecture_and_configured_indices(tmp_path):
+    import tensorflow as tf
+
+    settings = custom_settings(tmp_path)
+    settings["cloud"] = {"type": "imagenet_keras", "architecture": "ConvNeXtTiny"}
+    settings["classes"][0]["imagenet_index"] = 20
+    settings["classes"][1]["imagenet_index"] = 30
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps(settings), encoding="utf-8")
+
+    class FakeConvNeXt:
+        input_shape = (None, 224, 224, 3)
+        output_shape = (None, 1000)
+        inputs = [type("Input", (), {"dtype": "float32"})()]
+
+        def predict(self, batch, verbose=0):
+            output = np.zeros((len(batch), 1000), dtype=np.float32)
+            output[:, 20], output[:, 30] = 0.1, 0.4
+            return output
+
+    with patch.object(tf.keras.applications, "ConvNeXtTiny", return_value=FakeConvNeXt()):
+        cloud = CloudClassifier(1, effective_settings(path))
+    result = cloud.predict([np.zeros((224, 224, 3), dtype=np.uint8)])
+    assert result[0][0] == "dog"
+    assert result[0][1] == pytest.approx([0.2, 0.8])
+    assert cloud.identity["model"].startswith("Keras ConvNeXtTiny")
+
+
 @pytest.mark.parametrize("change", ["duplicate_label", "duplicate_folder", "invalid_preprocess", "missing_model"])
 def test_invalid_custom_settings_are_rejected(tmp_path, change):
     settings = custom_settings(tmp_path)
@@ -99,4 +127,15 @@ def test_invalid_custom_settings_are_rejected(tmp_path, change):
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(settings), encoding="utf-8")
     with pytest.raises(ValueError):
+        load_settings(path)
+
+
+def test_unknown_imagenet_keras_architecture_is_rejected(tmp_path):
+    settings = custom_settings(tmp_path)
+    settings["cloud"] = {"type": "imagenet_keras", "architecture": ["ConvNeXtTiny"]}
+    for item, imagenet_index in zip(settings["classes"], (20, 30)):
+        item["imagenet_index"] = imagenet_index
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    with pytest.raises(ValueError, match="ImageNet Keras architecture"):
         load_settings(path)

@@ -35,7 +35,7 @@ def batch_classify(input_dir: Path, output_path: Path, settings: dict, batch_siz
                 "label": settings["classes"][index]["name"],
                 "probability": scores[index],
             }
-            if settings["cloud"]["type"] == "imagenet_resnet50":
+            if settings["cloud"]["type"] != "keras":
                 item["imagenet_probability"] = raw[index]
             ranked.append(item)
         results.append({

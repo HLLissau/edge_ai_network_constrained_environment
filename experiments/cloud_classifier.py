@@ -13,16 +13,19 @@ from imagewoof_resnet50.imagewoof_classes import IMAGEWOOF_CLASSES
 def cloud_identity(settings: dict) -> dict:
     names = class_names(settings)
     cloud = settings["cloud"]
-    if cloud["type"] == "imagenet_resnet50":
+    if cloud["type"] != "keras":
+        architecture = (
+            "ResNet50" if cloud["type"] == "imagenet_resnet50" else cloud["architecture"]
+        )
         default_classes = [
             {"imagenet_index": index, "folder": folder, "name": name}
             for index, folder, name in IMAGEWOOF_CLASSES
         ]
-        description = (
-            "Keras ResNet50 ImageNet weights, output restricted to the 10 ImageWoof classes"
-            if settings["classes"] == default_classes else
-            "Keras ResNet50 ImageNet weights, output restricted to configured classes"
+        class_scope = (
+            "the 10 ImageWoof classes"
+            if settings["classes"] == default_classes else "configured classes"
         )
+        description = f"Keras {architecture} ImageNet weights, output restricted to {class_scope}"
         return {
             "model": description, "class_names": names,
             "imagenet_indices": [item["imagenet_index"] for item in settings["classes"]],
@@ -50,8 +53,14 @@ class CloudClassifier:
         self.cloud = settings["cloud"]
         self.identity = cloud_identity(settings)
         self.indices = None
-        if self.cloud["type"] == "imagenet_resnet50":
-            self.model = tf.keras.applications.ResNet50(weights="imagenet")
+        self.architecture = None
+        if self.cloud["type"] != "keras":
+            architecture = (
+                "ResNet50" if self.cloud["type"] == "imagenet_resnet50"
+                else self.cloud["architecture"]
+            )
+            self.architecture = architecture
+            self.model = getattr(tf.keras.applications, architecture)(weights="imagenet")
             self.indices = [item["imagenet_index"] for item in settings["classes"]]
         else:
             path = setting_path(self.cloud["model"])
@@ -84,9 +93,15 @@ class CloudClassifier:
         batch = np.stack(images).astype(np.float32)
         if batch.shape[1:] != (224, 224, 3):
             raise ValueError(f"Unexpected cloud input shape: {batch.shape}")
-        preprocessing = "resnet50" if self.indices is not None else self.cloud["preprocessing"]
+        preprocessing = (
+            "resnet50" if self.indices is not None and self.architecture == "ResNet50"
+            else "convnext" if self.indices is not None
+            else self.cloud["preprocessing"]
+        )
         if preprocessing == "resnet50":
             batch = self.tf.keras.applications.resnet50.preprocess_input(batch)
+        elif preprocessing == "convnext":
+            batch = self.tf.keras.applications.convnext.preprocess_input(batch)
         elif preprocessing == "unit_range":
             batch /= 255.0
         prediction = self.model.predict(batch, verbose=0)

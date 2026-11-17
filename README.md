@@ -56,9 +56,13 @@ Relative dataset and model paths are resolved from the repository root.
 The dataset must contain one folder per class; each folder may use the
 configured `folder` or `name`. All experiment runners use the same mapping.
 
-For ImageNet classes, use `"cloud": {"type": "imagenet_resnet50"}` and give
-each class its ImageNet output index as `imagenet_index`. For other classes,
-train and export a separate `.keras` cloud classifier and configure, for example:
+For ImageNet classes, give each class its ImageNet output index as
+`imagenet_index`. The legacy `"cloud": {"type": "imagenet_resnet50"}` setting
+remains supported. To select a built-in Keras ImageNet model, use for example
+`"cloud": {"type": "imagenet_keras", "architecture": "ConvNeXtTiny"}`.
+Supported architectures are `ResNet50`, `ConvNeXtTiny` and `ConvNeXtBase`.
+For other classes, train and export a separate `.keras` cloud classifier and
+configure, for example:
 
 ```json
 {
