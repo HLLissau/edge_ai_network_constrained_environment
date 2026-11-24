@@ -30,6 +30,7 @@
 // Include our modules
 #include "config.h"
 #include "camera.h"
+#include "experiment_frame.h"
 #include "lora_handler.h"
 #include "message_protocol.h"
 #include "inference_wrapper.h"
@@ -51,6 +52,7 @@ static uint32_t g_last_activity_time = 0;
 static uint16_t g_message_id = 0;
 static lora_handler_t g_lora = {0};
 static uint8_t *g_frame_buffer = NULL;
+static uint8_t *g_capture_buffer = NULL;
 static bool g_has_command = false;
 static uint16_t g_command_id = 0;
 static message_experiment_status_t g_experiment_status = MESSAGE_EXPERIMENT_FAILED;
@@ -310,11 +312,12 @@ static bool send_image(uint8_t *image_data, size_t image_size, message_image_for
 
 static bool run_experiment(void) {
     bool success = true;
-    if (!camera_capture_frame(g_frame_buffer)) {
+    if (!camera_capture_frame(g_capture_buffer)) {
         ESP_LOGE(TAG, "Failed to capture camera frame");
         g_messages_failed++;
         return false;
     }
+    experiment_frame_resize(g_capture_buffer, g_frame_buffer);
 
     inference_result_t inference_result = {0};
     bool inference_success = inference_wrapper_run(g_frame_buffer, &inference_result);
@@ -341,7 +344,7 @@ static bool run_experiment(void) {
         success = false;
     }
 
-    if (!send_image(g_frame_buffer, CAMERA_FRAME_SIZE, MESSAGE_IMAGE_FORMAT_RAW, 0)) {
+    if (!send_image(g_frame_buffer, EXPERIMENT_FRAME_SIZE, MESSAGE_IMAGE_FORMAT_RAW, 0)) {
         ESP_LOGE(TAG, "Raw image transmission failed");
         success = false;
     }
@@ -350,7 +353,7 @@ static bool run_experiment(void) {
     for (size_t i = 0; i < sizeof(jpeg_qualities) / sizeof(jpeg_qualities[0]); ++i) {
         uint8_t *jpeg_buffer = NULL;
         size_t jpeg_size = 0;
-        if (!camera_encode_jpeg(g_frame_buffer, jpeg_qualities[i], &jpeg_buffer, &jpeg_size)) {
+        if (!experiment_frame_encode_jpeg(g_frame_buffer, jpeg_qualities[i], &jpeg_buffer, &jpeg_size)) {
             ESP_LOGE(TAG, "JPEG encoding failed at quality %u", jpeg_qualities[i]);
             success = false;
             continue;
@@ -360,7 +363,7 @@ static bool run_experiment(void) {
             ESP_LOGE(TAG, "JPEG image transmission failed at quality %u", jpeg_qualities[i]);
             success = false;
         }
-        camera_free_jpeg(jpeg_buffer);
+        experiment_frame_free_jpeg(jpeg_buffer);
     }
     return success;
 }
@@ -372,9 +375,14 @@ static void edge_task(void* pvParameters) {
         vTaskDelete(NULL);
         return;
     }
-    g_frame_buffer = heap_caps_malloc(CAMERA_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (g_frame_buffer == NULL) {
-        ESP_LOGE(TAG, "Failed to allocate camera frame buffer");
+    g_frame_buffer = heap_caps_malloc(EXPERIMENT_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    g_capture_buffer = heap_caps_malloc(CAMERA_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (g_frame_buffer == NULL || g_capture_buffer == NULL) {
+        ESP_LOGE(TAG, "Failed to allocate image frame buffers");
+        heap_caps_free(g_frame_buffer);
+        heap_caps_free(g_capture_buffer);
+        g_frame_buffer = NULL;
+        g_capture_buffer = NULL;
         vTaskDelete(NULL);
         return;
     }

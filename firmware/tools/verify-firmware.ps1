@@ -144,6 +144,15 @@ try {
         $usbInferProtocol = Get-FirmwarePath 'edge\apps\usb_infer\components\usb_infer_protocol'
         Test-Host 'usb_infer_protocol' ($strict + @('-I', (Join-Path $usbInferProtocol 'include'),
             (Join-Path $usbInferProtocol 'tests\test_usb_infer_protocol.c'), (Join-Path $usbInferProtocol 'usb_infer_protocol.c')))
+
+        $experimentCamera = Get-FirmwarePath 'edge\apps\lora_experiment\components\lora_exp_camera'
+        $experimentInference = Get-FirmwarePath 'edge\apps\lora_experiment\components\lora_exp_inference'
+        Test-Host 'lora_image_pipeline' ($strict + @('-I', (Join-Path $experimentCamera 'include'),
+            '-I', (Get-FirmwarePath 'edge\components\camera\include'),
+            '-I', (Join-Path $experimentInference 'include'),
+            '-I', (Get-FirmwarePath 'common\message_experiment\include'),
+            (Join-Path $experimentInference 'tests\test_image_pipeline.c'),
+            (Join-Path $experimentCamera 'image_resize.c'), (Join-Path $experimentInference 'image_preprocess.c'), '-lm'))
     }
 
     if (-not $SkipFirmware -and $variants.Count -gt 0) {

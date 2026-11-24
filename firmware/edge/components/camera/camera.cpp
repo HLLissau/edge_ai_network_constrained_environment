@@ -52,8 +52,7 @@ static camera_config_t get_camera_config()
     // Pixel format: RGB565 is efficient to convert to RGB888
     config.pixel_format = PIXFORMAT_RGB565;
 
-    // Resolution: QVGA (320x240)
-    config.frame_size = FRAMESIZE_QVGA;
+    config.frame_size = CAMERA_FRAME_RESOLUTION;
 
     // JPEG-specific fields (ignored for RGB565 but set to sane defaults)
     config.jpeg_quality = 12;
@@ -84,11 +83,17 @@ bool camera_init(void)
 
 /**
  * Capture a frame.
- * @param image_buffer Pointer to the output buffer (must be at least FRAME_W x FRAME_H x FRAME_C bytes).
+ * @param image_buffer Pointer to a CAMERA_FRAME_SIZE-byte output buffer.
  * @return true on success, false on failure.
  */
 bool camera_capture_frame(uint8_t *image_buffer)
 {
+    if (image_buffer == nullptr)
+    {
+        ESP_LOGE(TAG, "Camera output buffer is null");
+        return false;
+    }
+
     // Capture a frame from the camera
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb)

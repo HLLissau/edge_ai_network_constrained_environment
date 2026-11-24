@@ -1,9 +1,9 @@
 #include <math.h>
-#include "camera.h"
+#include "experiment_frame.h"
 #include "image_preprocess.h"
 #include "models.h"
 
-_Static_assert(CAMERA_FRAME_WIDTH == IMAGE_WIDTH && CAMERA_FRAME_HEIGHT == IMAGE_HEIGHT,
+_Static_assert(EXPERIMENT_FRAME_WIDTH == IMAGE_WIDTH && EXPERIMENT_FRAME_HEIGHT == IMAGE_HEIGHT,
               "Camera experiment frame must match the model input resolution");
 _Static_assert(IMAGE_CHANNELS == 3, "Image preprocessing requires RGB input");
 

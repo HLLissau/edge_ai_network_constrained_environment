@@ -100,9 +100,10 @@ The baseline, hello and experiment variants use the
 [shared LoRa profile](../common/lora_profile/README.md); only the experiment
 may select a non-default spreading factor.
 
-The camera experiment captures 240x240 RGB565 frames (`FRAMESIZE_240X240`) and
-bilinearly resizes them to 224x224. The 100,352-byte RGB565 frame is used for
-local inference, raw image transfer, and software JPEG encoding.
+The shared camera component defines the 240x240 RGB565 capture dimensions and
+`CAMERA_FRAME_RESOLUTION` in `camera.h`. The LoRa experiment bilinearly resizes
+each capture to 224x224. Its 100,352-byte RGB565 frame is used for local
+inference, raw image transfer, and software JPEG encoding.
 
 ## USB Inference App
 
@@ -154,9 +155,10 @@ boot banner immediately.
 
 ### Image Upload
 
-The `infer_only` app accepts 320x240 raw RGB565 images on **CDC port 1** and runs
+The `infer_only` app accepts 240x240 raw RGB565 images on **CDC port 1** and runs
 inference automatically after receiving a full frame (`CAMERA_FRAME_SIZE`,
-153,600 bytes).
+115,200 bytes). Regenerate any previously exported 320x240 upload frames before
+sending them.
 
 The helper script `laptop/tools/upload_image_uart.py` sends a raw image file to CDC port 1:
 

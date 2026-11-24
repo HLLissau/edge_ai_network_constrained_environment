@@ -1,33 +1,34 @@
 #include <math.h>
+#include "experiment_frame.h"
 #include "camera.h"
 
-void camera_resize_frame(const uint8_t *source, uint8_t *destination)
+void experiment_frame_resize(const uint8_t *source, uint8_t *destination)
 {
-    _Static_assert(CAMERA_CAPTURE_WIDTH == CAMERA_CAPTURE_HEIGHT && CAMERA_CAPTURE_WIDTH > 1,
-                  "Camera capture must be square and larger than one pixel");
     _Static_assert(CAMERA_FRAME_WIDTH == CAMERA_FRAME_HEIGHT && CAMERA_FRAME_WIDTH > 1,
+                  "Camera capture must be square and larger than one pixel");
+    _Static_assert(EXPERIMENT_FRAME_WIDTH == EXPERIMENT_FRAME_HEIGHT && EXPERIMENT_FRAME_WIDTH > 1,
                   "Experiment output must be square and larger than one pixel");
-    const float ratio = (float)(CAMERA_CAPTURE_WIDTH - 1) / (CAMERA_FRAME_WIDTH - 1);
+    const float ratio = (float)(CAMERA_FRAME_WIDTH - 1) / (EXPERIMENT_FRAME_WIDTH - 1);
     const int shifts[] = {11, 5, 0};
     const int masks[] = {31, 63, 31};
 
-    for (int y = 0; y < CAMERA_FRAME_HEIGHT; ++y)
+    for (int y = 0; y < EXPERIMENT_FRAME_HEIGHT; ++y)
     {
         const float source_y = y * ratio;
         const int y0 = (int)source_y;
-        const int y1 = y0 < CAMERA_CAPTURE_HEIGHT - 1 ? y0 + 1 : y0;
+        const int y1 = y0 < CAMERA_FRAME_HEIGHT - 1 ? y0 + 1 : y0;
         const float wy = source_y - y0;
-        for (int x = 0; x < CAMERA_FRAME_WIDTH; ++x)
+        for (int x = 0; x < EXPERIMENT_FRAME_WIDTH; ++x)
         {
             const float source_x = x * ratio;
             const int x0 = (int)source_x;
-            const int x1 = x0 < CAMERA_CAPTURE_WIDTH - 1 ? x0 + 1 : x0;
+            const int x1 = x0 < CAMERA_FRAME_WIDTH - 1 ? x0 + 1 : x0;
             const float wx = source_x - x0;
             const int indices[] = {
-                (y0 * CAMERA_CAPTURE_WIDTH + x0) * 2,
-                (y0 * CAMERA_CAPTURE_WIDTH + x1) * 2,
-                (y1 * CAMERA_CAPTURE_WIDTH + x0) * 2,
-                (y1 * CAMERA_CAPTURE_WIDTH + x1) * 2,
+                (y0 * CAMERA_FRAME_WIDTH + x0) * 2,
+                (y0 * CAMERA_FRAME_WIDTH + x1) * 2,
+                (y1 * CAMERA_FRAME_WIDTH + x0) * 2,
+                (y1 * CAMERA_FRAME_WIDTH + x1) * 2,
             };
             const float weights[] = {
                 (1.0f - wx) * (1.0f - wy), wx * (1.0f - wy),
@@ -46,7 +47,7 @@ void camera_resize_frame(const uint8_t *source, uint8_t *destination)
                 }
                 pixel |= (uint16_t)lroundf(value) << shifts[channel];
             }
-            const int index = (y * CAMERA_FRAME_WIDTH + x) * 2;
+            const int index = (y * EXPERIMENT_FRAME_WIDTH + x) * 2;
             destination[index] = (uint8_t)(pixel >> 8);
             destination[index + 1] = (uint8_t)pixel;
         }
