@@ -107,8 +107,21 @@ extern "C" bool inference_wrapper_run(const uint8_t *frame_buffer, inference_res
 }
 
 extern "C" void inference_wrapper_deinit(void) {
-    // For now, we don't have a deinit function in the base inference code
-    // Just mark as uninitialized
+    // Free allocated buffers
+    if (s_rgb_buffer) {
+        heap_caps_free(s_rgb_buffer);
+        s_rgb_buffer = nullptr;
+    }
+    if (s_resized_buffer) {
+        heap_caps_free(s_resized_buffer);
+        s_resized_buffer = nullptr;
+    }
+    if (s_input_tensor) {
+        heap_caps_free(s_input_tensor);
+        s_input_tensor = nullptr;
+    }
+
+    // Mark as uninitialized
     s_initialized = false;
     ESP_LOGI(TAG, "Inference engine deinitialized");
 }
