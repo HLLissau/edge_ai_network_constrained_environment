@@ -50,7 +50,7 @@ def export_reserved_holdout(
     output_dir: str | Path,
     model_width: int,
     model_height: int,
-    upload_width: int = 320,
+    upload_width: int = 240,
     upload_height: int = 240,
 ) -> None:
     output_dir = ensure_dir(output_dir)

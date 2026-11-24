@@ -26,8 +26,6 @@ RANDOM_SEED = 42
 ARCH = os.environ.get("IMAGEWOOF_ARCH", CUSTOM_ARCH).strip()
 INPUT_WIDTH = int(os.environ.get("IMAGEWOOF_INPUT_WIDTH", "224"))
 INPUT_HEIGHT = int(os.environ.get("IMAGEWOOF_INPUT_HEIGHT", "224"))
-UPLOAD_WIDTH = 320
-UPLOAD_HEIGHT = 240
 BATCH_SIZE = int(os.environ.get("IMAGEWOOF_BATCH_SIZE", "32"))
 EPOCHS = int(os.environ.get("IMAGEWOOF_EPOCHS", "120"))
 VALIDATION_SPLIT = float(os.environ.get("IMAGEWOOF_VALIDATION_SPLIT", "0.1"))
@@ -379,8 +377,6 @@ def main() -> None:
             output_dir=OUTPUT_EDGE_DIR,
             model_width=INPUT_WIDTH,
             model_height=INPUT_HEIGHT,
-            upload_width=UPLOAD_WIDTH,
-            upload_height=UPLOAD_HEIGHT,
         )
 
     write_json(

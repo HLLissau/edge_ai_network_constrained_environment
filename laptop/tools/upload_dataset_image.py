@@ -40,8 +40,8 @@ def infer_expected_label(image_path: Path) -> tuple[str, int, str]:
 
 
 def convert_image_to_rgb565(image_path: Path, output_path: Path | None = None) -> Path:
-    """Cover-resize and centre-crop a source image to the 320x240 big-endian RGB565 frame the edge camera produces."""
-    width, height = 320, 240
+    """Cover-resize and centre-crop a source image to the 240x240 big-endian RGB565 camera frame."""
+    width, height = 240, 240
     image = Image.open(image_path).convert("RGB")
     scale = max(width / image.width, height / image.height)
     image = image.resize((round(image.width * scale), round(image.height * scale)), Image.BILINEAR)

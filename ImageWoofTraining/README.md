@@ -228,8 +228,11 @@ After training:
 - `gen/training_metadata.json`
 - `gen/reserved_edge/rgb565_model/` holdout images at model input size (default `224x224`)
 - `gen/reserved_edge/rgb565_upload/` holdout images cover-resized and center-cropped
-  to the camera upload size (`320x240`)
-- `gen/reserved_edge/manifest.csv` with both file paths and dimensions (`upload_bytes` is `153600`)
+  to the camera upload size (`240x240`)
+- `gen/reserved_edge/manifest.csv` with both file paths and dimensions (`upload_bytes` is `115200`)
+
+Regenerate previously exported `320x240` upload images before using them with the
+updated edge firmware.
 
 All RGB565 binaries are big-endian (high byte first), matching the camera,
 firmware and laptop receiver.

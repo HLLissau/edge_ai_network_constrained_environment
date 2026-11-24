@@ -6,7 +6,7 @@ from PIL import Image
 
 src = Path(sys.argv[1])
 dst = Path(sys.argv[2])
-width, height = 320, 240
+width, height = 240, 240
 
 image = Image.open(src).convert("RGB").resize((width, height), Image.BILINEAR)
 rgb = np.asarray(image, dtype=np.uint8)
