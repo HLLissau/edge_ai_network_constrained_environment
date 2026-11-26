@@ -1,0 +1,151 @@
+{
+  "dataset": "C:\\DTU\\Masters\\data\\imagewoof2-320\\val",
+  "images": 100,
+  "qualities": [
+    0.26,
+    0.27,
+    0.3,
+    0.32,
+    0.34,
+    0.37,
+    0.39,
+    0.41,
+    0.44,
+    0.54,
+    0.63,
+    0.79,
+    0.93,
+    1.07,
+    1.2,
+    1.43,
+    1.79,
+    2.59,
+    3.7,
+    7.06
+  ],
+  "quality_units": "target bits per pixel",
+  "limit_per_class": 10,
+  "frame": {
+    "definition": "aspect-preserving bilinear cover resize + centre crop (ImageWoofTraining/frames.py)",
+    "width": 224,
+    "height": 224,
+    "format": "RGB565 big-endian",
+    "raw_bytes": 100352
+  },
+  "cloud": {
+    "model": "Keras ResNet50 ImageNet weights, output restricted to the 10 ImageWoof classes",
+    "tensorflow": "2.21.0"
+  },
+  "jpeg_ai": {
+    "reference_software": "https://gitlab.com/wg1/jpeg-ai/jpeg-ai-reference-software",
+    "repository": "C:\\DTU\\Masters\\experiments\\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\\third_party\\jpeg-ai-reference-software",
+    "docker_image": "diveraak/jpeg_ai:latest",
+    "profile": "simple (cfg/tools_off.json + cfg/profiles/simple.json)",
+    "device": "CPU",
+    "parallel_processes": 8,
+    "experiment3_metrics": "C:\\DTU\\Masters\\experiments\\3_Jpge_Edge_VS_Cloud_Accuracy\\experiments\\matched_frames\\metrics.csv",
+    "experiment3_targets": [
+      {
+        "quality": 100,
+        "mean_bpp": 7.0623780977140145,
+        "target_bpp": 7.06
+      },
+      {
+        "quality": 95,
+        "mean_bpp": 3.699130833454532,
+        "target_bpp": 3.7
+      },
+      {
+        "quality": 90,
+        "mean_bpp": 2.592326494577215,
+        "target_bpp": 2.59
+      },
+      {
+        "quality": 80,
+        "mean_bpp": 1.7869222302372207,
+        "target_bpp": 1.79
+      },
+      {
+        "quality": 70,
+        "mean_bpp": 1.4268410572742714,
+        "target_bpp": 1.43
+      },
+      {
+        "quality": 60,
+        "mean_bpp": 1.2042950022335224,
+        "target_bpp": 1.2
+      },
+      {
+        "quality": 50,
+        "mean_bpp": 1.0673261374733145,
+        "target_bpp": 1.07
+      },
+      {
+        "quality": 40,
+        "mean_bpp": 0.9341616872315228,
+        "target_bpp": 0.93
+      },
+      {
+        "quality": 30,
+        "mean_bpp": 0.7944217773645472,
+        "target_bpp": 0.79
+      },
+      {
+        "quality": 20,
+        "mean_bpp": 0.6297943227621922,
+        "target_bpp": 0.63
+      },
+      {
+        "quality": 15,
+        "mean_bpp": 0.537769337500844,
+        "target_bpp": 0.54
+      },
+      {
+        "quality": 10,
+        "mean_bpp": 0.4355365372478846,
+        "target_bpp": 0.44
+      },
+      {
+        "quality": 9,
+        "mean_bpp": 0.41243528303405863,
+        "target_bpp": 0.41
+      },
+      {
+        "quality": 8,
+        "mean_bpp": 0.38928391253421707,
+        "target_bpp": 0.39
+      },
+      {
+        "quality": 7,
+        "mean_bpp": 0.3668753181471112,
+        "target_bpp": 0.37
+      },
+      {
+        "quality": 6,
+        "mean_bpp": 0.3432872258091325,
+        "target_bpp": 0.34
+      },
+      {
+        "quality": 5,
+        "mean_bpp": 0.3198047631816789,
+        "target_bpp": 0.32
+      },
+      {
+        "quality": 4,
+        "mean_bpp": 0.29581387387609664,
+        "target_bpp": 0.3
+      },
+      {
+        "quality": 3,
+        "mean_bpp": 0.2737129163831478,
+        "target_bpp": 0.27
+      },
+      {
+        "quality": 2,
+        "mean_bpp": 0.2621362572134988,
+        "target_bpp": 0.26
+      }
+    ]
+  },
+  "fragment_payload_bytes": 244
+}

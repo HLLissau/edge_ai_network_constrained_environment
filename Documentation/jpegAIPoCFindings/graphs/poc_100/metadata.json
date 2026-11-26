@@ -1,0 +1,118 @@
+{
+  "dataset": "C:\\DTU\\Masters\\data\\imagewoof2-320\\val",
+  "images": 100,
+  "selection": "first 100 images, class-stratified, sorted by path",
+  "jpge_qualities": [
+    50,
+    30,
+    20,
+    15,
+    10,
+    7,
+    5,
+    3
+  ],
+  "frame": {
+    "definition": "aspect-preserving bilinear cover resize + centre crop (ImageWoofTraining/frames.py)",
+    "width": 224,
+    "height": 224,
+    "format": "RGB565 big-endian",
+    "raw_bytes": 100352,
+    "quality_reference": "receiver RGB888 expansion of the frame (value * 255 // max)"
+  },
+  "edge_models": [
+    {
+      "name": "custom-cnn",
+      "model": "C:\\DTU\\Masters\\ImageWoofTraining\\gen\\imagewoof_model_custom_rgb565_224.tflite",
+      "model_sha256": "524ce74c25cd31c032b11bb6fb007fd10d490b5d41ed08d94f612b0c0d5199b2",
+      "config": "C:\\DTU\\Masters\\ImageWoofTraining\\gen\\export_config_rgb565_224.json",
+      "trained_with_rgb565": true,
+      "backend": "desktop TFLite emulation",
+      "input_shape": [
+        1,
+        3,
+        224,
+        224
+      ]
+    },
+    {
+      "name": "mnv2-0.5",
+      "model": "C:\\DTU\\Masters\\ImageWoofTraining\\gen\\mnv2_050\\imagewoof_model.tflite",
+      "model_sha256": "9a7d14055e21c2a7047e8998e9be572e21188c6f4ff77c28847a413b588594b1",
+      "config": "C:\\DTU\\Masters\\ImageWoofTraining\\gen\\mnv2_050\\export_config.json",
+      "trained_with_rgb565": true,
+      "backend": "desktop TFLite emulation",
+      "input_shape": [
+        1,
+        3,
+        224,
+        224
+      ]
+    },
+    {
+      "name": "mnv4-small",
+      "model": "C:\\DTU\\Masters\\ImageWoofTraining\\gen\\mnv4_small\\imagewoof_model.tflite",
+      "model_sha256": "844adf9965fa9a33bdbbdfa23b88d14aa551966d98dd9d9319332eeaee504b0f",
+      "config": "C:\\DTU\\Masters\\ImageWoofTraining\\gen\\mnv4_small\\export_config.json",
+      "trained_with_rgb565": true,
+      "backend": "desktop TFLite emulation",
+      "input_shape": [
+        1,
+        3,
+        224,
+        224
+      ]
+    }
+  ],
+  "cloud": {
+    "model": "Keras ResNet50 ImageNet weights, output restricted to the 10 ImageWoof classes",
+    "jpeg_encoder": "firmware jpge (esp32-camera to_jpg.cpp path), H2V2, RGB565 zero-fill expansion",
+    "jpge_source_digest": "8f8ba1ac4a75a211",
+    "tensorflow": "2.21.0"
+  },
+  "jpeg_ai": {
+    "skipped": false,
+    "reference_software": "https://gitlab.com/wg1/jpeg-ai/jpeg-ai-reference-software",
+    "commit": "4ca364871e341daacc27485896aff720831fccce",
+    "docker_image": "diveraak/jpeg_ai:latest",
+    "docker_image_id": "sha256:979968c1884e1c51713de6084907736c395fcebc65164e7aebeb24d3b90bd77d",
+    "profile": "simple (cfg/tools_off.json + cfg/profiles/simple.json)",
+    "bitrate_control": "--set_target_bpp (units of 0.01 bits per pixel), per-image target",
+    "device": "CPU",
+    "parallel_processes": 10,
+    "jobs_with_invalid_timing": 1,
+    "fixed_targets_bpp": [
+      0.04,
+      0.08,
+      0.16
+    ]
+  },
+  "lora": {
+    "bandwidth_hz": 500000,
+    "coding_rate": "4/5",
+    "preamble_symbols": 8,
+    "crc": true,
+    "explicit_header": true,
+    "spreading_factors": [
+      7,
+      12
+    ],
+    "max_packet_bytes": 255,
+    "header_bytes": 11,
+    "fragment_payload_bytes": 244,
+    "duty_cycle": 0.09,
+    "source": "firmware/common/lora_profile/include/lora_profile.h"
+  },
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "AMD64 Family 25 Model 33 Stepping 2, AuthenticAMD",
+    "cpu_count": 16
+  },
+  "caveats": [
+    "JPEG AI runs on the laptop (Docker, CPU); the ESP32-S3 cannot run it, so arm 3 shows what a hypothetical device-side encoder would transmit, not a realisable system.",
+    "Time-on-air counts only image-data fragments (arm 1: the single result packet); handshake, ACKs and retransmissions are excluded. The wall-clock figure applies the firmware's 9 % duty cycle.",
+    "Cloud variants have no downlink; arm 1 needs none either, so uplink bytes are the fair comparison.",
+    "JPEG AI is bitrate-matched by the reference software's own rate control, so achieved bytes deviate from the target; plots and tables use the achieved bytes.",
+    "Small proof-of-concept subset: read the Wilson intervals and paired McNemar p-values, not point accuracies."
+  ]
+}
