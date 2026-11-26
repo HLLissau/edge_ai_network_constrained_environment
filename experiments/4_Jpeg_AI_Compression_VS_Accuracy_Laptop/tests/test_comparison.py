@@ -75,10 +75,14 @@ def test_jpeg_ai_only_outputs_experiment_3_format(tmp_path):
         "image": "sample", "true_label": exp3.BREEDS[0], "prediction": exp3.BREEDS[0],
         "scores": {}, "size_bytes": 1,
     }])
+    expected_fields["MeanBpp"] = 8 / (224 * 224)
     assert list(rows[0]) == list(expected_fields)
     assert [row["Variant"] for row in rows] == ["jpegai_bpp4", "jpegai_bpp8"]
     assert [float(row["Quality"]) for row in rows] == [0.04, 0.08]
     assert [float(row["MeanBytes"]) for row in rows] == [40, 80]
+    assert [float(row["MeanBpp"]) for row in rows] == pytest.approx(
+        [40 * 8 / (224 * 224), 80 * 8 / (224 * 224)]
+    )
     assert all(row["Images"] == "2" and row["Model"] == "cloud" for row in rows)
     for target in (4, 8):
         records = json.loads((output / "results" / f"jpegai_bpp{target}.json").read_text())

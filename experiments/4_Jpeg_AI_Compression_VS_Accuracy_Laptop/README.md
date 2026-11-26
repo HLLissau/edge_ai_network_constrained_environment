@@ -39,7 +39,7 @@ python experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\run_comparison.py `
 `--jpeg-ai-bpp` specifies one or more **target bits per pixel**, in increments
 of 0.01; these are not JPEG quality numbers. The default targets are 0.04,
 0.08 and 0.16 bpp. Rate control is approximate, so compare the actual
-`size_bytes` or `MeanBytes`, not only the requested target. Duplicate targets
+`size_bytes` or achieved `MeanBpp`, not only the requested target. Duplicate targets
 are evaluated once.
 
 To target the mean JPEG size for every quality in a saved Experiment 3 run:
@@ -80,7 +80,8 @@ The CSV and prediction records have the same base fields as Experiment 3:
 
 - `metrics.csv`: one `cloud` row per bitrate, with `Variant`, `Model`,
   `Quality`, accuracy and Wilson confidence interval, per-class accuracy,
-  encoded size and fragment statistics. `Quality` is **target bpp**, not a
+  encoded size and fragment statistics. `MeanBpp` is the achieved mean encoded
+  size times eight divided by 224 x 224 pixels. `Quality` is **target bpp**, not a
   jpge quality number. There are no edge-comparison columns.
 - `results\jpegai_bpp<N>.json`: one record per image with `image`,
   `true_label`, `prediction`, `scores` and `size_bytes`. `<N>` is the target

@@ -140,8 +140,9 @@ def main(argv: list[str] | None = None) -> None:
         records = exp3.records_for(samples, predictions, [result.bits_bytes for result in group], names)
         (results_dir / f"{name}.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
         metric = exp3.summarize(name, "cloud", target / 100, records)
+        metric["MeanBpp"] = metric["MeanBytes"] * 8 / (exp3.FRAME_SIZE * exp3.FRAME_SIZE)
         metrics.append(metric)
-        print(f"  {name}: accuracy {metric['Accuracy']:.4f}, mean bytes {metric['MeanBytes']:.0f}", flush=True)
+        print(f"  {name}: accuracy {metric['Accuracy']:.4f}, achieved {metric['MeanBpp']:.4f} bpp", flush=True)
 
     with (args.output / "metrics.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(metrics[0]))

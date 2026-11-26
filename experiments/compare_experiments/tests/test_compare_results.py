@@ -2,14 +2,18 @@ import csv
 import json
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import matplotlib
 matplotlib.use("Agg")
 import pandas as pd
+import numpy as np
 import pytest
+from matplotlib.figure import Figure
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import compare_results  # noqa: E402
+import plot_results as plots  # noqa: E402
 
 
 def write_run(root, variants, dataset="/data", frame_format="RGB565 big-endian"):
@@ -56,6 +60,8 @@ def test_compare_uses_intersection_and_pairs_by_image_not_order(tmp_path):
     assert metrics.loc["edge_raw", "Accuracy"] == 0.5
     assert metrics.loc["cloud_q10", "Accuracy"] == 0.5
     assert metrics.loc["jpegai_bpp8", "MeanBytes"] == 10
+    assert metrics.loc["jpegai_bpp8", "MeanBpp"] == pytest.approx(10 * 8 / (224 * 224))
+    assert pd.isna(metrics.loc["edge_raw", "MeanBpp"])
     assert metrics.loc["jpegai_bpp8", "QualityUnits"] == "target bpp"
     assert metrics.loc["jpegai_bpp8", "Quality"] == 0.08
     assert metrics.loc["jpegai_q10", "QualityUnits"] == "matched jpge quality (per-image target)"
@@ -66,8 +72,66 @@ def test_compare_uses_intersection_and_pairs_by_image_not_order(tmp_path):
     assert (pair["Images"], pair["OnlyACorrect"], pair["OnlyBCorrect"]) == ("2", "1", "1")
     assert float(pair["McNemarPValue"]) == 1
     assert json.loads((output / "metadata.json").read_text())["matched_images"] == 2
-    assert (output / "accuracy_vs_bytes.png").is_file()
+    assert (output / "accuracy_vs_bpp.png").is_file()
     assert (output / "accuracy_vs_quality.png").is_file()
+
+
+def test_plots_use_achieved_bpp_and_frame_dimensions_for_accuracy_and_fidelity(tmp_path):
+    exp3, ai = inputs(tmp_path)
+    output = tmp_path / "output"
+    compare_results.compare(exp3, ai, output)
+    metadata = json.loads((output / "metadata.json").read_text())
+    metadata["frame"].update(width=320, height=240)
+    (output / "metadata.json").write_text(json.dumps(metadata))
+    metrics = pd.read_csv(output / "metrics.csv")
+    metrics["MeanBpp"] = 999
+    metrics["MeanPSNR"] = 30
+    metrics["MeanSSIM"] = 0.9
+    metrics.to_csv(output / "metrics.csv", index=False)
+    figures = {}
+    savefig = Figure.savefig
+
+    def capture(figure, path, **kwargs):
+        figures[Path(path).name] = figure
+        savefig(figure, path, **kwargs)
+
+    with patch.object(Figure, "savefig", capture):
+        plots.plot_results(output)
+    axis = figures["accuracy_vs_bpp.png"].axes[0]
+    np.testing.assert_allclose(axis.lines[0].get_xdata(), [100 * 8 / (320 * 240)])
+    np.testing.assert_allclose(axis.lines[1].get_xdata(), np.array([10, 100]) * 8 / (320 * 240))
+    assert axis.get_xlabel() == "Mean achieved bits per pixel (log scale)"
+    assert "JPEG AI, fixed target bpp" in [
+        text.get_text() for text in axis.get_legend().get_texts()
+    ]
+    assert "320x240" in figures["accuracy_vs_bpp.png"]._suptitle.get_text()
+    assert figures["accuracy_vs_quality.png"].axes[0].get_xlabel() == "JPEG quality"
+    fidelity = figures["fidelity_vs_bpp.png"]
+    raw_bpp = metrics.set_index("Variant").loc["cloud_raw", "MeanBytes"] * 8 / (320 * 240)
+    for fidelity_axis in fidelity.axes:
+        np.testing.assert_allclose(fidelity_axis.lines[0].get_xdata(), [raw_bpp, raw_bpp])
+        np.testing.assert_allclose(fidelity_axis.lines[2].get_xdata(), axis.lines[1].get_xdata())
+        assert fidelity_axis.get_xlabel() == axis.get_xlabel()
+        assert fidelity_axis.lines[3].get_marker() == "s"
+    assert [a.get_ylabel() for a in fidelity.axes] == ["PSNR (dB)", "SSIM"]
+    np.testing.assert_allclose(fidelity.axes[1].lines[-1].get_xydata(), [[raw_bpp, 1.0]])
+    assert "PSNR = ∞" in fidelity.axes[0].texts[0].get_text()
+    assert any("How to read" in text.get_text() for text in fidelity.texts)
+
+
+def test_legacy_frame_metadata_warns_and_invalid_dimensions_fail(tmp_path):
+    exp3, ai = inputs(tmp_path)
+    output = tmp_path / "output"
+    compare_results.compare(exp3, ai, output)
+    metadata = json.loads((output / "metadata.json").read_text())
+    del metadata["frame"]
+    (output / "metadata.json").write_text(json.dumps(metadata))
+    with pytest.warns(UserWarning, match="legacy 224x224"):
+        plots.plot_results(output)
+    metadata["frame"] = {"width": 0, "height": 224}
+    (output / "metadata.json").write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="positive integers"):
+        plots.plot_results(output)
 
 
 def test_cli_rejects_input_as_output_without_modifying_input(tmp_path):

@@ -134,6 +134,9 @@ def test_separate_plots_have_their_own_legends(tmp_path, show, edge_models):
         columns=["Variant", "Model", "Quality", "Images", "Accuracy",
                  "AccuracyCI95Low", "AccuracyCI95High", "MeanBytes"],
     ).to_csv(tmp_path / "metrics.csv", index=False)
+    (tmp_path / "metadata.json").write_text(
+        json.dumps({"frame": {"width": 224, "height": 224}}), encoding="utf-8",
+    )
     metrics_before = (tmp_path / "metrics.csv").read_bytes()
     plot_output = tmp_path / "mobilenets" if edge_models is not None else None
     figure_output = plot_output if plot_output is not None else tmp_path
@@ -144,7 +147,7 @@ def test_separate_plots_have_their_own_legends(tmp_path, show, edge_models):
     ]
     if edge_models is not None:
         expected_edges = [edge for edge in expected_edges if edge[0] in edge_models]
-        for filename in ("accuracy_vs_bytes.png", "accuracy_vs_quality.png"):
+        for filename in ("accuracy_vs_bpp.png", "accuracy_vs_quality.png"):
             (tmp_path / filename).write_bytes(b"existing plot")
     figures = {}
     savefig = Figure.savefig
@@ -157,8 +160,8 @@ def test_separate_plots_have_their_own_legends(tmp_path, show, edge_models):
         result = plot_results.plot_results(
             tmp_path, show=show, edge_models=edge_models, plot_output=plot_output,
         )
-    assert result == figure_output / "accuracy_vs_bytes.png"
-    assert set(figures) == {"accuracy_vs_bytes.png", "accuracy_vs_quality.png"}
+    assert result == figure_output / "accuracy_vs_bpp.png"
+    assert set(figures) == {"accuracy_vs_bpp.png", "accuracy_vs_quality.png"}
     assert display.call_count == int(show)
     assert (tmp_path / "metrics.csv").read_bytes() == metrics_before
     if plot_output is not None:
@@ -192,15 +195,15 @@ def test_separate_plots_have_their_own_legends(tmp_path, show, edge_models):
         assert not plot_results.plt.fignum_exists(figure.number)
         with Image.open(figure_output / filename) as image:
             image.verify()
-    bytes_axis = figures["accuracy_vs_bytes.png"].axes[0]
+    bpp_axis = figures["accuracy_vs_bpp.png"].axes[0]
     quality_axis = figures["accuracy_vs_quality.png"].axes[0]
-    assert [to_rgba(line.get_color()) for line in bytes_axis.lines] == [
+    assert [to_rgba(line.get_color()) for line in bpp_axis.lines] == [
         to_rgba(line.get_color()) for line in quality_axis.lines
     ]
-    assert bytes_axis.get_xscale() == "log"
-    assert bytes_axis.get_xlabel() == "Mean transmitted image bytes (log scale)"
-    assert not bytes_axis.xaxis_inverted()
-    np.testing.assert_array_equal(bytes_axis.lines[0].get_xdata(), [16259, 2732])
+    assert bpp_axis.get_xscale() == "log"
+    assert bpp_axis.get_xlabel() == "Mean achieved bits per pixel (log scale)"
+    assert not bpp_axis.xaxis_inverted()
+    np.testing.assert_allclose(bpp_axis.lines[0].get_xdata(), np.array([16259, 2732]) * 8 / (224 * 224))
     assert quality_axis.get_xscale() == "linear"
     assert quality_axis.get_xlabel() == "JPEG quality"
     assert quality_axis.xaxis_inverted()
@@ -261,7 +264,7 @@ def test_end_to_end(tmp_path):
     assert len(metadata["edge_models"]) == 2
     assert metadata["edge_models"][0]["input_shape"][-2:] == [224, 224]
     assert metadata["edge_models"][0]["config"] == str(run_experiment.DEFAULT_CONFIG.resolve())
-    assert not (output / "accuracy_vs_bytes.png").exists()
+    assert not (output / "accuracy_vs_bpp.png").exists()
 
 
 def test_custom_two_class_models_end_to_end(tmp_path):

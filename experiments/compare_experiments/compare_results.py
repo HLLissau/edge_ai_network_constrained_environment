@@ -82,6 +82,9 @@ def compare(experiment3: Path, jpeg_ai: Path, output: Path, show: bool = False) 
         left, right = meta3.get("frame", {}).get(field), meta_ai.get("frame", {}).get(field)
         if left is None or left != right:
             raise ValueError(f"Incompatible frame {field}: {left!r} versus {right!r}")
+    if any(type(meta3["frame"][key]) is not int or meta3["frame"][key] <= 0
+           for key in ("width", "height")):
+        raise ValueError("Frame width and height must be positive integers")
     model3 = meta3.get("cloud", {}).get("model")
     model_ai = meta_ai.get("cloud", {}).get("model")
     if not model3 or model3 != model_ai:
@@ -134,6 +137,10 @@ def compare(experiment3: Path, jpeg_ai: Path, output: Path, show: bool = False) 
         if source == "jpeg_ai" and row["Variant"].startswith("jpegai_bpp") and quality is None:
             quality = int(row["Variant"].removeprefix("jpegai_bpp")) / 100
         metric = summarize(row["Variant"], row["Model"], quality, [records[key] for key in keys])
+        metric["MeanBpp"] = (
+            metric["MeanBytes"] * 8 / (meta3["frame"]["width"] * meta3["frame"]["height"])
+            if row["Variant"].startswith(("cloud_", "jpegai_")) else ""
+        )
         metric["Source"] = source
         metric["QualityUnits"] = (
             "target bpp" if row["Variant"].startswith("jpegai_bpp") else
@@ -169,6 +176,7 @@ def compare(experiment3: Path, jpeg_ai: Path, output: Path, show: bool = False) 
     metadata = {
         "experiment3": str(experiment3.resolve()), "jpeg_ai": str(jpeg_ai.resolve()),
         "cloud": cloud3,
+        "frame": meta3["frame"],
         "matched_images": len(keys),
         "input_counts": {f"{source}:{row['Variant']}": len(records) for source, row, records in variants},
         "image_matching": "dataset-relative paths; identical image content is assumed",
