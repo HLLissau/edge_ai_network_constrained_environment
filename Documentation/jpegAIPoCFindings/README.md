@@ -1,6 +1,6 @@
 # JPEG AI proof-of-concept findings
 
-This collection preserves plots and examples from two related 100-image
+This collection contains plots and examples from two related 100-image
 ImageWoof proof-of-concept runs. Both used the same ten images per class; the
 examples below use the **same source image for every variant** of a class.
 These are exploratory results, not a full-dataset evaluation.
@@ -16,16 +16,20 @@ older graph title says "on-device inference".
 The earlier `poc_100` run used eight JPEG qualities, JPEG AI targets based on
 each individual JPEG's size, and three additional fixed JPEG AI targets:
 
-- [Accuracy versus encoded bytes](graphs/poc_100/accuracy_vs_bytes.png)
+- [Accuracy versus achieved bpp](graphs/poc_100/accuracy_vs_bpp.png)
 - [Accuracy versus estimated LoRa time-on-air](graphs/poc_100/accuracy_vs_airtime.png)
-- [Reconstruction fidelity versus encoded bytes](graphs/poc_100/fidelity_vs_bytes.png)
+- [Reconstruction fidelity versus achieved bpp](graphs/poc_100/fidelity_vs_bpp.png):
+  PSNR and SSIM are measured against the uncompressed 16 bpp RGB565 frame,
+  expanded to 8-bit RGB. That frame is the reference, so it is shown as a dotted
+  line with SSIM = 1 and PSNR = ∞. The caption below the plot explains how to
+  read both metrics.
 - [Metrics](graphs/poc_100/metrics.csv) and [run metadata](graphs/poc_100/metadata.json)
 
 The later `smoke_mean_100` run used 20 fixed JPEG AI targets derived from the
 mean JPEG sizes in the full Experiment 3 dataset. Its comparison uses the 100
 images common to all variants:
 
-- [Accuracy versus encoded bytes](graphs/smoke_mean_100/accuracy_vs_bytes.png)
+- [Accuracy versus achieved bpp](graphs/smoke_mean_100/accuracy_vs_bpp.png)
 - [JPEG accuracy versus quality](graphs/smoke_mean_100/accuracy_vs_quality.png)
 - [Combined metrics](graphs/smoke_mean_100/metrics.csv),
   [paired statistics](graphs/smoke_mean_100/paired_statistics.csv),
@@ -33,12 +37,25 @@ images common to all variants:
   [JPEG AI run metadata](graphs/smoke_mean_100/jpeg_ai_metadata.json)
 
 For example, in the later comparison JPEG quality 3 reached 27% accuracy at
-1,717 mean bytes, while JPEG AI targeting 0.27 bpp reached 88% at 1,815 mean
-bytes. At JPEG quality 50 and JPEG AI target 1.07 bpp, both reached 93%, at
-6,773 and 6,899 mean bytes respectively. These are sample means, not
+0.274 achieved bpp, while JPEG AI targeting 0.27 bpp reached 88% at 0.289
+achieved bpp. At JPEG quality 50 and JPEG AI target 1.07 bpp, both reached 93%,
+at 1.080 and 1.100 achieved bpp respectively. These are sample means, not
 per-image byte matches. The 100-image sample is small, and the reported
 pairwise p-values are not corrected for multiple comparisons. The LoRa
 time-on-air estimates exclude handshakes, acknowledgements and retransmissions.
+
+Size-based graphs were regenerated from the saved metrics using the updated
+[plotting tool](../../experiments/compare_experiments/plot_results.py).
+Their x-axis is `MeanBytes * 8 / (224 * 224)`: **achieved**, not target bpp.
+Saved metrics retain the byte columns and also include achieved `MeanBpp`;
+edge-result packets have no image bitrate.
+The JPEG-quality and LoRa-airtime graphs retain their original axes.
+To redraw the accuracy and fidelity plots from this collection:
+
+```powershell
+python experiments\compare_experiments\plot_results.py --output Documentation\jpegAIPoCFindings\graphs\poc_100
+python experiments\compare_experiments\plot_results.py --output Documentation\jpegAIPoCFindings\graphs\smoke_mean_100
+```
 
 ## Image examples
 
