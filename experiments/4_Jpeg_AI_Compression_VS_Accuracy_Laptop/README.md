@@ -63,8 +63,8 @@ sizes may differ from the JPEG mean and from the target.
 `--experiment3-metrics` and `--jpeg-ai-bpp` are mutually exclusive. Use the
 same dataset and sample selection as the Experiment 3 run when comparing.
 Omit `--limit-per-class` to use the whole validation set. Other options include
-`--input`, `--output`, `--batch-size`, `--jpeg-ai-parallel`, `--jpeg-ai-repo`
-and `--jpeg-ai-image`. Use `--settings` to select the dataset, classes and cloud
+`--input`, `--output`, `--batch-size`, `--jpeg-ai-parallel`, `--jpeg-ai-repo`,
+`--jpeg-ai-image` and `--jpeg-ai-cache`. Use `--settings` to select the dataset, classes and cloud
 model. New runs go under `output\<profile>\<run>`; see the
 [settings instructions](../../README.md#experiment-settings-and-output-profiles).
 
@@ -74,6 +74,23 @@ when changing the JPEG AI software, Docker image or codec profile, since the
 cache does not identify their versions. To resume, pass the existing run
 directory with `--output`; `--run` always creates a new run.
 
+Parallel jobs use separate bitrate-matcher scratch files because the reference
+encoder deletes and rewrites them. If a job fails, its `.enc.log` or `.dec.log`
+remains beside its output. Repeating the same command retries unfinished jobs
+without recompressing completed ones.
+
+To classify an existing run's reconstructions with another cloud model, keep
+the same images and targets, then pass the first run's cache with
+`--jpeg-ai-cache`. This avoids encoding again:
+
+```powershell
+python experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\run_comparison.py `
+  --settings experiments\settings\imagewoof_convnext_tiny.json `
+  --output experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\imagewoof_convnext_tiny\full_val_under1 `
+  --jpeg-ai-cache experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\imagewoof\full_val_under1\jpeg_ai `
+  --jpeg-ai-bpp 0.05 0.08 ...
+```
+
 ## Output
 
 The CSV and prediction records have the same base fields as Experiment 3:
@@ -82,9 +99,10 @@ The CSV and prediction records have the same base fields as Experiment 3:
   `Quality`, accuracy and Wilson confidence interval, per-class accuracy,
   encoded size and fragment statistics. `MeanBpp` is the achieved mean encoded
   size times eight divided by 224 x 224 pixels. `Quality` is **target bpp**, not a
-  jpge quality number. There are no edge-comparison columns.
+  jpge quality number. `MeanPSNR` and `MeanSSIM` compare the decoded
+  reconstruction with the receiver's RGB frame, as in Experiment 3. There are no edge-comparison columns.
 - `results\jpegai_bpp<N>.json`: one record per image with `image`,
-  `true_label`, `prediction`, `scores` and `size_bytes`. `<N>` is the target
+  `true_label`, `prediction`, `scores`, `size_bytes`, `psnr` and `ssim`. `<N>` is the target
   bitrate in hundredths of a bit per pixel; for example, `bpp8` means 0.08.
 - `metadata.json`: dataset, targets, frame definition, model and codec settings.
 - `jpeg_ai\`: cached input frames, bitstreams and decoded reconstructions.

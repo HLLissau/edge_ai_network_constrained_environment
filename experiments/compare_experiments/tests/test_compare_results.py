@@ -119,6 +119,73 @@ def test_plots_use_achieved_bpp_and_frame_dimensions_for_accuracy_and_fidelity(t
     assert any("How to read" in text.get_text() for text in fidelity.texts)
 
 
+def test_fidelity_uses_common_images_and_requires_every_compressed_variant(tmp_path):
+    exp3, ai = inputs(tmp_path)
+    for path, scores in (
+        (exp3 / "results" / "cloud_q10.json", {"a": (30, 0.9), "b": (None, 1.0), "c": (10, 0.1)}),
+        (ai / "results" / "jpegai_bpp8.json", {"a": (34, 0.8), "b": (36, 0.6)}),
+    ):
+        records = json.loads(path.read_text())
+        for item in records:
+            item["psnr"], item["ssim"] = scores[Path(item["image"]).name]
+        path.write_text(json.dumps(records))
+    compare_results.compare(exp3, ai, tmp_path / "partial")
+    assert "MeanPSNR" not in pd.read_csv(tmp_path / "partial" / "metrics.csv").columns
+
+    path = ai / "results" / "jpegai_q10.json"
+    records = json.loads(path.read_text())
+    for item in records:
+        item["psnr"], item["ssim"] = 20, 0.5
+    path.write_text(json.dumps(records))
+    metadata = json.loads((exp3 / "metadata.json").read_text())
+    metadata["cloud"]["model"] = "Keras ConvNeXtTiny ImageNet weights, output restricted to 10 classes"
+    for run in (exp3, ai):
+        (run / "metadata.json").write_text(json.dumps(metadata))
+    figures = {}
+    savefig = Figure.savefig
+
+    def capture(figure, target, **kwargs):
+        figures[Path(target).name] = figure
+        savefig(figure, target, **kwargs)
+
+    with patch.object(Figure, "savefig", capture):
+        compare_results.compare(exp3, ai, tmp_path / "full")
+    metrics = pd.read_csv(tmp_path / "full" / "metrics.csv").set_index("Variant")
+    assert metrics.loc["cloud_q10", ["MeanPSNR", "MeanSSIM"]].tolist() == pytest.approx([30, 0.95])
+    assert metrics.loc["jpegai_bpp8", ["MeanPSNR", "MeanSSIM"]].tolist() == pytest.approx([35, 0.7])
+    assert metrics.loc[["edge_raw", "cloud_raw"], "MeanPSNR"].isna().all()
+    labels = [text.get_text() for text in figures["accuracy_vs_bpp.png"].axes[0].get_legend().get_texts()]
+    assert "Cloud ConvNeXtTiny" in labels
+    assert "fidelity_vs_bpp.png" in figures
+
+
+def test_max_bpp_limits_compressed_points_and_moves_raw_reference(tmp_path):
+    exp3, ai = inputs(tmp_path)
+    output = tmp_path / "output"
+    compare_results.compare(exp3, ai, output)
+    metrics = pd.read_csv(output / "metrics.csv")
+    metrics["MeanPSNR"], metrics["MeanSSIM"] = 30, 0.9
+    metrics.to_csv(output / "metrics.csv", index=False)
+    figures = {}
+    savefig = Figure.savefig
+
+    def capture(figure, path, **kwargs):
+        figures[Path(path).name] = figure
+        savefig(figure, path, **kwargs)
+
+    limit = 50 * 8 / (224 * 224)
+    with patch.object(Figure, "savefig", capture):
+        plots.plot_results(output, plot_output=tmp_path / "zoom", max_bpp=limit)
+    axis = figures["accuracy_vs_bpp.png"].axes[0]
+    assert len(axis.lines[0].get_xdata()) == 0
+    np.testing.assert_allclose(axis.lines[1].get_xdata(), [10 * 8 / (224 * 224)])
+    ssim_axis = figures["fidelity_vs_bpp.png"].axes[1]
+    assert max(max(line.get_xdata()) for line in ssim_axis.lines if len(line.get_xdata())) <= 1
+    assert "SSIM = 1" in ssim_axis.get_legend().get_texts()[-1].get_text()
+    with pytest.raises(ValueError, match="No compressed variants"):
+        plots.plot_results(output, plot_output=tmp_path / "empty", max_bpp=1e-6)
+
+
 def test_legacy_frame_metadata_warns_and_invalid_dimensions_fail(tmp_path):
     exp3, ai = inputs(tmp_path)
     output = tmp_path / "output"

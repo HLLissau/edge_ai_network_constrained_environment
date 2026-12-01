@@ -66,10 +66,18 @@ To redraw plots from saved metrics without running inference or compression:
 python experiments\compare_experiments\plot_results.py --output PATH
 ```
 
-If the saved metrics also contain `MeanPSNR` and `MeanSSIM` (as in the earlier
-PoC), this generates `fidelity_vs_bpp.png`. JPEG-quality and LoRa-time axes
+If every compared JPEG and JPEG AI variant has per-image `psnr`/`ssim`
+records, `metrics.csv` also gets `MeanPSNR` and `MeanSSIM` over the common
+images, and `fidelity_vs_bpp.png` is drawn. Saved metrics that already contain
+these columns (as in the earlier PoC) are also plotted. A caption explains the
+metrics, and the uncompressed frame (16 bpp; PSNR = ∞, SSIM = 1) is the green
+reference. JPEG-quality and LoRa-time axes
 are not converted to bpp. Older `accuracy_vs_bytes.png` and
 `fidelity_vs_bytes.png` files are not overwritten by the new filenames.
+
+Add `--max-bpp 1 --plot-output DIR` to draw only compressed variants at or
+below 1 achieved bpp. In zoomed fidelity plots, the off-axis raw frame is shown
+as an SSIM = 1 line and a PSNR = ∞ note.
 
 The edge baselines show classification accuracy, not the size or airtime of a
 transmitted result packet. Desktop-emulated edge results are not on-device

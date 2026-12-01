@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "laptop"))
 import jpge_codec  # noqa: E402
 import plot_results  # noqa: E402
 import run_experiment  # noqa: E402
+from image_metrics import psnr, ssim  # noqa: E402
 from frames import model_frame, pack_rgb565_be, rgb565_round_trip, unpack_rgb565_be  # noqa: E402
 
 
@@ -117,6 +118,16 @@ def test_jpge_encoder_matches_device_settings():
 def test_statistics():
     low, high = run_experiment.wilson_interval(50, 100)
     assert low < 0.5 < high
+
+
+def test_quality_metrics_are_sane():
+    image = random_rgb(64, 64)
+    assert psnr(image, image) == float("inf")
+    assert ssim(image, image) == pytest.approx(1.0)
+    noisy = np.clip(image.astype(int) + 10, 0, 255).astype(np.uint8)
+    error = np.mean((image.astype(float) - noisy.astype(float)) ** 2)
+    assert psnr(image, noisy) == pytest.approx(10 * np.log10(255 ** 2 / error))
+    assert ssim(image, noisy) < 1.0
 
 
 @pytest.mark.parametrize("show", [False, True])
@@ -256,8 +267,16 @@ def test_end_to_end(tmp_path):
     assert metrics.loc[3, "MeanBpp"] == pytest.approx(metrics.loc[3, "MeanBytes"] * 8 / (224 * 224))
     assert metrics.loc[4, "MeanBpp"] == pytest.approx(metrics.loc[4, "MeanBytes"] * 8 / (224 * 224))
     assert metrics.loc[:2, "MeanBpp"].isna().all()
+    assert metrics.loc[:2, ["MeanPSNR", "MeanSSIM"]].isna().all().all()
+    assert metrics.loc[3, "MeanPSNR"] > metrics.loc[4, "MeanPSNR"] > 0
+    assert 1 > metrics.loc[3, "MeanSSIM"] > metrics.loc[4, "MeanSSIM"] > 0
     records = json.loads((output / "results/cloud_q10.json").read_text())
     assert len(records) == 20 and len(records[0]["scores"]) == 10
+    jpeg = next((output / "jpeg" / "quality_10").rglob("*.jpg"))
+    record = next(r for r in records if Path(r["image"]).stem == jpeg.stem)
+    reference = run_experiment.receiver_rgb(run_experiment.make_frame(Path(record["image"])))
+    assert record["psnr"] == pytest.approx(psnr(reference, run_experiment.decode_jpeg(jpeg.read_bytes())))
+    assert record["ssim"] == pytest.approx(ssim(reference, run_experiment.decode_jpeg(jpeg.read_bytes())))
     assert len(list((output / "jpeg").rglob("*.jpg"))) == 40
     metadata = json.loads((output / "metadata.json").read_text())
     assert metadata["frame"]["raw_bytes"] == 100352

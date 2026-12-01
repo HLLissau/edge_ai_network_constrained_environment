@@ -38,6 +38,10 @@ have been trained and exported with RGB565 input
 
 Run the default model on the full holdout and all configured JPEG qualities:
 
+The default quality sweep is 100, 95, 90, 80, 70, 60, 50, 40, 30, 20,
+15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, and 2.
+Use `--qualities` to override this sweep.
+
 ```powershell
 python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py
 ```
@@ -96,6 +100,11 @@ by default; see the [output profile instructions](../../README.md#experiment-set
   sizes and fragment counts. For each `cloud_q<quality>` JPEG row, `MeanBpp`
   is the mean encoded size in bits divided by 224 x 224 pixels; it is not
   rounded. Raw and edge rows leave `MeanBpp` empty.
+- JPEG rows also have `MeanPSNR` and `MeanSSIM`: the decoded JPEG compared with
+  the receiver's RGB frame (`value * 255 // max` expansion of the RGB565 frame).
+  Mean PSNR averages finite per-image values. SSIM uses an 11 x 11 Gaussian
+  window (sigma 1.5) averaged over RGB ([image_metrics.py](image_metrics.py)).
+  Per-image `psnr` and `ssim` are saved in `results/cloud_q<quality>.json`.
 - `results/` has per-image predictions for each model and JPEG quality.
 - `metadata.json` records the dataset, model hashes, frame details, and
   encoder/decoder versions.

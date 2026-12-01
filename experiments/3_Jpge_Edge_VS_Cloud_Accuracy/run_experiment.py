@@ -36,10 +36,11 @@ from experiment_settings import (DEFAULT_SETTINGS, add_output_arguments, class_n
                                  prepare_output, setting_path)  # noqa: E402
 import jpge_codec  # noqa: E402
 import edge_device  # noqa: E402
+from image_metrics import add_fidelity  # noqa: E402
 from experiment_metrics import FRAGMENT_PAYLOAD, summarize, wilson_interval  # noqa: E402
 
 FRAME_SIZE = 224
-QUALITIES = [100, 95, 90, 80, 70, 60, 50, 40, 30, 20, 15, 10, 9, 8, 7, 6, 5, 4, 3, 2]
+QUALITIES = [100, 95, 90, 80, 70, 60, 50, 40, 30, 20, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2]
 OUTPUT_BASE = HERE / "experiments"
 DEFAULTS = effective_settings(DEFAULT_SETTINGS)
 DEFAULT_INPUT = setting_path(DEFAULTS["dataset"])
@@ -367,8 +368,10 @@ def main() -> None:
         edge_metadata.append(run.metadata)
 
     print("Cloud model on RAW frames...", flush=True)
-    cloud_raw = records_for(samples, cloud.predict(receiver_rgb(frame) for frame in frames), raw_sizes, names)
+    references = [receiver_rgb(frame) for frame in frames]
+    cloud_raw = records_for(samples, cloud.predict(references), raw_sizes, names)
     variants = [("cloud_raw", "cloud", None, cloud_raw)]
+    fidelity = {}
 
     for quality in qualities:
         print(f"Cloud model on jpge quality {quality}...", flush=True)
@@ -378,14 +381,17 @@ def main() -> None:
                 destination = args.output / "jpeg" / f"quality_{quality}" / path.parent.name / (path.stem + ".jpg")
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(data)
-        predictions = cloud.predict(decode_jpeg(data) for data in encoded)
-        variants.append((f"cloud_q{quality}", "cloud", quality, records_for(samples, predictions, [len(d) for d in encoded], names)))
+        decoded = [decode_jpeg(data) for data in encoded]
+        records = records_for(samples, cloud.predict(decoded), [len(d) for d in encoded], names)
+        fidelity[f"cloud_q{quality}"] = add_fidelity(records, references, decoded)
+        variants.append((f"cloud_q{quality}", "cloud", quality, records))
 
     for name, model, quality, records in variants:
         (results_dir / f"{name}.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
         metric = summarize(name, model, quality, records)
         if quality is not None:
             metric["MeanBpp"] = metric["MeanBytes"] * 8 / (FRAME_SIZE * FRAME_SIZE)
+            metric.update(fidelity[name])
         metrics.append(metric)
         print(f"  {name}: accuracy {metric['Accuracy']:.4f}, mean bytes {metric['MeanBytes']:.0f}", flush=True)
 

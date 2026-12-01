@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "experiments" / "3_Jpge_Edge_VS_Cloud_Accuracy"))
 sys.path.insert(0, str(ROOT / "experiments"))
 from experiment_metrics import summarize  # noqa: E402
 from experiment_settings import add_output_arguments, prepare_output  # noqa: E402
+from image_metrics import mean_fidelity  # noqa: E402
 from imagewoof_resnet50.imagewoof_classes import IMAGEWOOF_CLASSES  # noqa: E402
 from plot_results import plot_results  # noqa: E402
 
@@ -132,6 +133,11 @@ def compare(experiment3: Path, jpeg_ai: Path, output: Path, show: bool = False) 
         print(f"Using {len(common)} common images; other images were excluded.", flush=True)
 
     combined = []
+    has_fidelity = all(
+        "ssim" in records[key]
+        for _, row, records in variants if row["Variant"].startswith(("cloud_q", "jpegai_"))
+        for key in keys
+    )
     for source, row, records in variants:
         quality = None if pd.isna(row["Quality"]) else row["Quality"]
         if source == "jpeg_ai" and row["Variant"].startswith("jpegai_bpp") and quality is None:
@@ -141,6 +147,8 @@ def compare(experiment3: Path, jpeg_ai: Path, output: Path, show: bool = False) 
             metric["MeanBytes"] * 8 / (meta3["frame"]["width"] * meta3["frame"]["height"])
             if row["Variant"].startswith(("cloud_", "jpegai_")) else ""
         )
+        if has_fidelity and row["Variant"].startswith(("cloud_q", "jpegai_")):
+            metric.update(mean_fidelity([records[key] for key in keys]))
         metric["Source"] = source
         metric["QualityUnits"] = (
             "target bpp" if row["Variant"].startswith("jpegai_bpp") else

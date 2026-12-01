@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import warnings
 from pathlib import Path
 
@@ -21,7 +22,7 @@ FIDELITY_CAPTION = (
     "How to read: each point is one codec setting, averaged over all images. The x-axis is the achieved "
     "encoded size in bits per pixel (bpp = bytes x 8 / pixels); further left means fewer bits to transmit.\n"
     "Reference: the uncompressed RGB565 frame (16 bpp) expanded to 8-bit RGB, i.e. what the receiver gets "
-    "without compression. Compared with itself it scores PSNR = ∞ and SSIM = 1, so it is drawn as the dotted line.\n"
+    "without compression. Compared with itself it scores PSNR = ∞ and SSIM = 1; it is marked in green.\n"
     "PSNR (peak signal-to-noise ratio) = 10·log10(255² / MSE) over all RGB pixels; higher is better. "
     "+6 dB halves the RMS pixel error; good lossy compression typically lands around 30-40 dB.\n"
     "SSIM (structural similarity, 11x11 Gaussian window, averaged over RGB) compares local brightness, "
@@ -43,6 +44,7 @@ def plot_results(
     *,
     edge_models: list[str] | None = None,
     plot_output: Path | None = None,
+    max_bpp: float | None = None,
 ) -> Path:
     metrics = pd.read_csv(output / "metrics.csv")
     edge_rows = metrics.loc[metrics["Variant"].str.startswith("edge_")]
@@ -80,6 +82,13 @@ def plot_results(
     compressed = metrics.loc[metrics["Variant"].str.startswith(("cloud_q", "jpegai_bpp", "jpegai_q"))]
     if not np.isfinite(compressed["MeanBpp"]).all() or (compressed["MeanBpp"] <= 0).any():
         raise ValueError(f"{output / 'metrics.csv'}: encoded image sizes must be finite and positive")
+    if max_bpp is not None:
+        if not max_bpp > 0:
+            raise ValueError("max_bpp must be positive")
+        metrics = metrics.drop(compressed.index[compressed["MeanBpp"] > max_bpp])
+        compressed = compressed.loc[compressed["MeanBpp"] <= max_bpp]
+        if compressed.empty:
+            raise ValueError(f"No compressed variants at or below {max_bpp:g} bpp")
     has_fidelity = {"MeanPSNR", "MeanSSIM"} <= set(metrics.columns)
     if has_fidelity and compressed[["MeanPSNR", "MeanSSIM"]].isna().any().any():
         raise ValueError(f"{output / 'metrics.csv'}: missing reconstruction fidelity values")
@@ -92,9 +101,13 @@ def plot_results(
         if jpeg_ai["Variant"].str.startswith("jpegai_q").any() else jpeg_ai.iloc[:0]
     )
     raw = metrics.loc[metrics["Variant"] == "cloud_raw"].iloc[0]
+    cloud_model = metadata.get("cloud", {}).get("model", "")
+    architecture = re.match(r"Keras (\w+) ImageNet", cloud_model)
     cloud_name = "ResNet-50"
-    if metadata.get("cloud", {}).get("model") == "Keras classifier":
+    if cloud_model == "Keras classifier":
         cloud_name = "Keras classifier"
+    elif architecture and architecture.group(1) != "ResNet50":
+        cloud_name = architecture.group(1)
     plot_output = output if plot_output is None else plot_output
     plot_output.mkdir(parents=True, exist_ok=True)
 
@@ -138,17 +151,19 @@ def plot_results(
     bpp_path = plot_output / "accuracy_vs_bpp.png"
     quality_path = plot_output / "accuracy_vs_quality.png"
     figures = [(bpp_figure, bpp_path), (quality_figure, quality_path)]
+    bpp_limit = "" if max_bpp is None else f", compressed variants ≤ {max_bpp:g} bpp"
     for figure, _ in figures:
         figure.suptitle(
             f"Edge vs cloud accuracy on identical {width}x{height} device frames\n"
-            f"(n={int(edge_rows['Images'].iloc[0])})"
+            f"(n={int(edge_rows['Images'].iloc[0])}{bpp_limit})"
         )
     if has_fidelity:
         fidelity_figure, axes = plt.subplots(1, 2, figsize=(11, 6.2))
         raw_bpp = raw["MeanBpp"]
         for axis, column, label in zip(axes, ("MeanPSNR", "MeanSSIM"), ("PSNR (dB)", "SSIM")):
-            axis.axvline(raw_bpp, color=CLOUD_RAW_COLOR, linestyle=":",
-                         label=f"RAW frame, {raw_bpp:g} bpp (reference)")
+            if max_bpp is None:
+                axis.axvline(raw_bpp, color=CLOUD_RAW_COLOR, linestyle=":",
+                             label=f"RAW frame, {raw_bpp:g} bpp (reference)")
             for data, color, codec in ((jpeg, CLOUD_COLOR, "jpge"), (jpeg_ai, JPEG_AI_COLOR, "JPEG AI")):
                 if not data.empty:
                     ordered = data.sort_values("MeanBpp")
@@ -159,16 +174,22 @@ def plot_results(
             set_bpp_axis(axis)
             axis.set_ylabel(label)
             axis.grid(True, alpha=0.3)
-        axes[0].annotate("PSNR = ∞\n(no error)", xy=(raw_bpp, 1), xycoords=("data", "axes fraction"),
-                         xytext=(-6, -6), textcoords="offset points", ha="right", va="top",
-                         color=CLOUD_RAW_COLOR)
-        axes[1].plot(raw_bpp, 1.0, "*", markersize=12, color=CLOUD_RAW_COLOR,
-                     label="RAW frame, SSIM = 1")
+        if max_bpp is None:
+            axes[0].annotate("PSNR = ∞\n(no error)", xy=(raw_bpp, 1), xycoords=("data", "axes fraction"),
+                             xytext=(-6, -6), textcoords="offset points", ha="right", va="top",
+                             color=CLOUD_RAW_COLOR)
+            axes[1].plot(raw_bpp, 1.0, "*", markersize=12, color=CLOUD_RAW_COLOR,
+                         label="RAW frame, SSIM = 1")
+        else:
+            axes[0].annotate(f"RAW frame ({raw_bpp:g} bpp, off-axis): PSNR = ∞", xy=(0.02, 0.98),
+                             xycoords="axes fraction", ha="left", va="top", color=CLOUD_RAW_COLOR)
+            axes[1].axhline(1.0, color=CLOUD_RAW_COLOR, linestyle=":",
+                            label=f"RAW frame ({raw_bpp:g} bpp, off-axis): SSIM = 1")
         for axis in axes:
             axis.legend(loc="lower right", fontsize="small")
         fidelity_figure.suptitle(
             f"Reconstruction fidelity against the uncompressed {width}x{height} receiver frame "
-            f"(mean of n={int(raw['Images'])} images)"
+            f"(mean of n={int(raw['Images'])} images{bpp_limit})"
         )
         fidelity_figure.text(0.015, 0.02, FIDELITY_CAPTION, ha="left", va="bottom",
                              fontsize=8.5, wrap=True)
@@ -190,11 +211,13 @@ if __name__ == "__main__":
                         help="Plot only this edge model; repeat to select multiple models")
     parser.add_argument("--plot-output", type=Path,
                         help="Directory for figures; defaults to the metrics directory")
+    parser.add_argument("--max-bpp", type=float, metavar="BPP",
+                        help="Plot only compressed variants at or below this achieved bpp")
     parser.add_argument("--show", action="store_true")
     arguments = parser.parse_args()
     bpp_path = plot_results(
         arguments.output, arguments.show,
-        edge_models=arguments.edge_models, plot_output=arguments.plot_output,
+        edge_models=arguments.edge_models, plot_output=arguments.plot_output, max_bpp=arguments.max_bpp,
     )
     print(bpp_path)
     print(bpp_path.with_name("accuracy_vs_quality.png"))

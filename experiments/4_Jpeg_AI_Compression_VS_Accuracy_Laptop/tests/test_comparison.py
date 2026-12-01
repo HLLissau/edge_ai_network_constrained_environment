@@ -13,6 +13,7 @@ sys.path.insert(0, str(EXPERIMENT))
 import jpeg_ai_codec  # noqa: E402
 import run_comparison  # noqa: E402
 import run_experiment as exp3  # noqa: E402
+from image_metrics import psnr, ssim  # noqa: E402
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "0.001", "0.015", "nan", "inf", "bad"])
@@ -24,20 +25,20 @@ def test_invalid_bitrate(value):
 class FakeCodec:
     jobs = []
     sources = {}
+    work_dir = None
 
     def __init__(self, work_dir, repo, image, parallel):
-        pass
+        self.__class__.work_dir = work_dir
 
-    def run(self, sources, jobs):
+    def ensure(self, sources, jobs):
         self.__class__.jobs = jobs
         self.__class__.sources = sources
-        return {
-            job.name: jpeg_ai_codec.CodecResult(
-                job.name, job.target_bpp_x100 * 10,
-                np.full((224, 224, 3), job.target_bpp_x100, dtype=np.uint8), 1.0, 0.1,
-            )
-            for job in jobs
-        }
+
+    def load(self, job):
+        return jpeg_ai_codec.CodecResult(
+            job.name, job.target_bpp_x100 * 10,
+            np.full((224, 224, 3), job.target_bpp_x100, dtype=np.uint8), 1.0, 0.1,
+        )
 
 
 class FakeCloud:
@@ -76,6 +77,7 @@ def test_jpeg_ai_only_outputs_experiment_3_format(tmp_path):
         "scores": {}, "size_bytes": 1,
     }])
     expected_fields["MeanBpp"] = 8 / (224 * 224)
+    expected_fields.update(MeanPSNR=0.0, MeanSSIM=0.0)
     assert list(rows[0]) == list(expected_fields)
     assert [row["Variant"] for row in rows] == ["jpegai_bpp4", "jpegai_bpp8"]
     assert [float(row["Quality"]) for row in rows] == [0.04, 0.08]
@@ -84,10 +86,16 @@ def test_jpeg_ai_only_outputs_experiment_3_format(tmp_path):
         [40 * 8 / (224 * 224), 80 * 8 / (224 * 224)]
     )
     assert all(row["Images"] == "2" and row["Model"] == "cloud" for row in rows)
+    assert FakeCodec.work_dir == (output / "jpeg_ai").resolve()
+    for row, target in zip(rows, (4, 8)):
+        references = [FakeCodec.sources[job.source] for job in FakeCodec.jobs if job.target_bpp_x100 == target]
+        decoded = np.full((224, 224, 3), target, dtype=np.uint8)
+        assert float(row["MeanPSNR"]) == pytest.approx(np.mean([psnr(r, decoded) for r in references]))
+        assert float(row["MeanSSIM"]) == pytest.approx(np.mean([ssim(r, decoded) for r in references]))
     for target in (4, 8):
         records = json.loads((output / "results" / f"jpegai_bpp{target}.json").read_text())
         assert len(records) == 2
-        assert set(records[0]) == {"image", "true_label", "prediction", "scores", "size_bytes"}
+        assert set(records[0]) == {"image", "true_label", "prediction", "scores", "size_bytes", "psnr", "ssim"}
         assert all(record["prediction"] == exp3.BREEDS[target] for record in records)
         assert all(record["size_bytes"] == target * 10 for record in records)
     metadata = json.loads((output / "metadata.json").read_text())
@@ -101,7 +109,12 @@ def test_jpeg_ai_only_outputs_experiment_3_format(tmp_path):
     with patch.object(run_comparison, "JpegAiCodec", FakeCodec), patch.object(exp3, "CloudModel", FakeCloud):
         run_comparison.main(args)
     assert len(old_keys - set(FakeCodec.sources)) == 1
-
+    shared = tmp_path / "shared_cache"
+    with patch.object(run_comparison, "JpegAiCodec", FakeCodec), patch.object(exp3, "CloudModel", FakeCloud):
+        run_comparison.main([*args[:3], str(tmp_path / "second"), *args[4:], "--jpeg-ai-cache", str(shared)])
+    assert FakeCodec.work_dir == shared.resolve()
+    metadata = json.loads((tmp_path / "second" / "metadata.json").read_text())
+    assert metadata["jpeg_ai"]["work_dir"] == str(shared.resolve())
 
 def test_settings_profile_controls_run_directory(tmp_path):
     dataset = tmp_path / "input"

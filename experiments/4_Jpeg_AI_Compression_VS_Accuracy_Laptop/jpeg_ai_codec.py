@@ -92,6 +92,11 @@ class JpegAiCodec:
 
     def run(self, sources: dict[str, np.ndarray], jobs: Sequence[Job]) -> dict[str, CodecResult]:
         """Encode and decode every job; finished jobs from earlier runs are reused."""
+        self.ensure(sources, jobs)
+        return {job.name: self.load(job) for job in jobs}
+
+    def ensure(self, sources: dict[str, np.ndarray], jobs: Sequence[Job]) -> None:
+        """Encode and decode pending jobs without loading reconstructions into memory."""
         for job in jobs:
             if job.source not in sources:
                 raise KeyError(f"No input image for {job.source}")
@@ -104,16 +109,12 @@ class JpegAiCodec:
         if pending:
             self.prepare()
             self._run_container(pending)
-        results = {}
-        failed = []
-        for job in jobs:
-            try:
-                results[job.name] = self.load(job)
-            except (FileNotFoundError, JpegAiError):
-                failed.append(job.name)
+        failed = [
+            job.name for job in jobs
+            if not all((self.work_dir / "out" / f"{job.name}{suffix}").is_file() for suffix in (".json", ".bits", ".rec.png"))
+        ]
         if failed:
             raise JpegAiError(f"{len(failed)} JPEG AI jobs failed, e.g. {failed[:3]}; see the container output above")
-        return results
 
     def load(self, job: Job) -> CodecResult:
         import json

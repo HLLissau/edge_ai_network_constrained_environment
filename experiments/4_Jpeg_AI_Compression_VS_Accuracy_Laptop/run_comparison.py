@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "experiments"))
 import jpeg_ai_codec  # noqa: E402
 import run_experiment as exp3  # noqa: E402
 from experiment_settings import add_output_arguments, class_names, effective_settings, prepare_output, setting_path  # noqa: E402
+from image_metrics import add_fidelity  # noqa: E402
 from jpeg_ai_codec import Job, JpegAiCodec  # noqa: E402
 
 OUTPUT_BASE = HERE / "output"
@@ -94,6 +95,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--jpeg-ai-parallel", type=exp3.positive_integer, default=8)
     parser.add_argument("--jpeg-ai-repo", type=Path, default=jpeg_ai_codec.DEFAULT_REPO)
     parser.add_argument("--jpeg-ai-image", default=jpeg_ai_codec.DEFAULT_IMAGE)
+    parser.add_argument("--jpeg-ai-cache", type=Path, metavar="DIR",
+                        help="JPEG AI work directory to reuse, e.g. another run's jpeg_ai folder "
+                             "(default: OUTPUT/jpeg_ai)")
     args = parser.parse_args(argv)
 
     settings = effective_settings(args.settings)
@@ -128,21 +132,27 @@ def main(argv: list[str] | None = None) -> None:
     args.output = prepare_output(args, OUTPUT_BASE)
     results_dir = args.output / "results"
     results_dir.mkdir(parents=True, exist_ok=True)
-    codec = JpegAiCodec(args.output / "jpeg_ai", args.jpeg_ai_repo, args.jpeg_ai_image, args.jpeg_ai_parallel)
-    results = codec.run(sources, jobs)
+    cache = (args.jpeg_ai_cache or args.output / "jpeg_ai").resolve()
+    codec = JpegAiCodec(cache, args.jpeg_ai_repo, args.jpeg_ai_image, args.jpeg_ai_parallel)
+    codec.ensure(sources, jobs)
+    jobs_by_name = {job.name: job for job in jobs}
     metrics = []
     for target in targets:
         name = f"jpegai_bpp{target}"
-        group = [results[f"bpp{target}/{key}"] for key in keys]
+        group = [codec.load(jobs_by_name[f"bpp{target}/{key}"]) for key in keys]
         predictions = cloud.predict(result.reconstruction for result in group)
         if len(predictions) != len(samples):
             raise ValueError("Laptop prediction count does not match the input image count")
         records = exp3.records_for(samples, predictions, [result.bits_bytes for result in group], names)
+        fidelity = add_fidelity(records, (sources[key] for key in keys), (result.reconstruction for result in group))
+        del group
         (results_dir / f"{name}.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
         metric = exp3.summarize(name, "cloud", target / 100, records)
         metric["MeanBpp"] = metric["MeanBytes"] * 8 / (exp3.FRAME_SIZE * exp3.FRAME_SIZE)
+        metric.update(fidelity)
         metrics.append(metric)
-        print(f"  {name}: accuracy {metric['Accuracy']:.4f}, achieved {metric['MeanBpp']:.4f} bpp", flush=True)
+        print(f"  {name}: accuracy {metric['Accuracy']:.4f}, achieved {metric['MeanBpp']:.4f} bpp, "
+              f"PSNR {metric['MeanPSNR']:.2f} dB, SSIM {metric['MeanSSIM']:.4f}", flush=True)
 
     with (args.output / "metrics.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(metrics[0]))
@@ -173,6 +183,7 @@ def main(argv: list[str] | None = None) -> None:
             "profile": "simple (cfg/tools_off.json + cfg/profiles/simple.json)",
             "device": "CPU",
             "parallel_processes": args.jpeg_ai_parallel,
+            "work_dir": str(cache),
         },
         "fragment_payload_bytes": exp3.FRAGMENT_PAYLOAD,
     }

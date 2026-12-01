@@ -1,0 +1,71 @@
+{
+  "dataset": "C:\\DTU\\Masters\\data\\imagewoof2-320\\val",
+  "images": 3929,
+  "qualities": [
+    0.05,
+    0.08,
+    0.12,
+    0.16,
+    0.2,
+    0.26,
+    0.27,
+    0.3,
+    0.32,
+    0.34,
+    0.37,
+    0.39,
+    0.41,
+    0.44,
+    0.54,
+    0.63,
+    0.79,
+    0.93
+  ],
+  "quality_units": "target bits per pixel",
+  "limit_per_class": null,
+  "frame": {
+    "definition": "aspect-preserving bilinear cover resize + centre crop (ImageWoofTraining/frames.py)",
+    "width": 224,
+    "height": 224,
+    "format": "RGB565 big-endian",
+    "raw_bytes": 100352
+  },
+  "cloud": {
+    "model": "Keras ResNet50 ImageNet weights, output restricted to the 10 ImageWoof classes",
+    "class_names": [
+      "Shih-Tzu",
+      "Rhodesian Ridgeback",
+      "Beagle",
+      "English Foxhound",
+      "Border Terrier",
+      "Australian Terrier",
+      "Golden Retriever",
+      "Old English Sheepdog",
+      "Samoyed",
+      "Dingo"
+    ],
+    "imagenet_indices": [
+      155,
+      159,
+      162,
+      167,
+      182,
+      193,
+      207,
+      229,
+      258,
+      273
+    ],
+    "tensorflow": "2.21.0"
+  },
+  "jpeg_ai": {
+    "reference_software": "https://gitlab.com/wg1/jpeg-ai/jpeg-ai-reference-software",
+    "repository": "C:\\DTU\\Masters\\experiments\\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\\third_party\\jpeg-ai-reference-software",
+    "docker_image": "diveraak/jpeg_ai:latest",
+    "profile": "simple (cfg/tools_off.json + cfg/profiles/simple.json)",
+    "device": "CPU",
+    "parallel_processes": 16,
+    "work_dir": "C:\\DTU\\Masters\\experiments\\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\\output\\imagewoof\\full_val_under1\\jpeg_ai"
+  },
+  "fragment_payload_bytes": 244
+}
