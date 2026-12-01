@@ -50,7 +50,7 @@ static camera_config_t get_camera_config()
     config.grab_mode = CAMERA_GRAB_LATEST;
 
     // Pixel format: RGB565 is efficient to convert to RGB888
-    config.pixel_format = PIXFORMAT_RGB565;
+    config.pixel_format = CAMERA_PIXFORMAT;
 
     config.frame_size = CAMERA_FRAME_RESOLUTION;
 
