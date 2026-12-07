@@ -12,5 +12,4 @@
 int64_t lora_airtime_us(uint8_t spreading_factor, uint32_t bandwidth_hz,
                         uint8_t coding_rate, uint16_t preamble_symbols,
                         size_t payload_bytes);
-int64_t lora_next_tx_us(int64_t tx_end_us, int64_t charged_airtime_us);
 bool lora_pa_boost_register(int8_t power_dbm, uint8_t *value);

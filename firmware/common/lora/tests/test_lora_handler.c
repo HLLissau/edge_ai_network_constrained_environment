@@ -57,12 +57,6 @@ bool lora_rfm96w_receive(lora_rfm96w_t *radio, uint8_t *buffer, size_t *length)
     return false;
 }
 
-static int64_t off_time_us(int64_t charged_airtime)
-{
-    return (charged_airtime * (100 - LORA_PROFILE_DUTY_CYCLE_PERCENT) +
-            LORA_PROFILE_DUTY_CYCLE_PERCENT - 1) / LORA_PROFILE_DUTY_CYCLE_PERCENT;
-}
-
 int main(void)
 {
     const lora_rfm96w_config_t config = {
@@ -71,29 +65,37 @@ int main(void)
     };
     lora_handler_t handler;
     uint8_t packet[255] = {0};
+    now_us = 0;
     assert(lora_init(&handler, &config));
+    assert(handler.duty.capacity_us == 972000000);
 
+    // Back-to-back transmissions spend the budget without an off-time.
     now_us = 1000000;
     transmission_duration_us = 99904;
     transmission_succeeds = true;
     assert(lora_transmit(&handler, packet, sizeof(packet)) == (int)sizeof(packet));
     assert(handler.last_airtime_us == 99904);
-    assert(handler.next_tx_allowed_us == now_us + off_time_us(99904));
+    assert(handler.duty.budget_us == 972000000 - 99904);
+    assert(lora_duty_cycle_wait_ms(&handler, sizeof(packet)) == 0);
     assert(handler.messages_sent == 1 && transmission_calls == 1);
 
-    now_us = handler.next_tx_allowed_us - 1;
-    assert(lora_duty_cycle_wait_ms(&handler) == 1);
+    // Too little budget for a full packet blocks until the next minute's refill.
+    handler.duty.budget_us = 99903;
+    now_us = 30000000;
+    assert(lora_duty_cycle_wait_ms(&handler, sizeof(packet)) == 30000);
+    assert(lora_duty_cycle_wait_ms(&handler, 11) == 0);
     assert(lora_transmit(&handler, packet, sizeof(packet)) == 0);
     assert(handler.duty_cycle_blocked == 1 && transmission_calls == 1);
 
-    now_us = handler.next_tx_allowed_us;
+    // A timed-out transmission is charged its full duration and overdraws the budget.
+    now_us = 60000000;
     transmission_duration_us = 12000000;
     transmission_succeeds = false;
     assert(lora_transmit(&handler, packet, sizeof(packet)) == 0);
     assert(handler.send_errors == 1 && transmission_calls == 2);
-    assert(handler.next_tx_allowed_us == now_us + off_time_us(12000000));
-    assert(lora_duty_cycle_wait_ms(&handler) > 0);
+    assert(handler.duty.budget_us == 99903 + 5400000 - 12000000);
+    assert(lora_duty_cycle_wait_ms(&handler, sizeof(packet)) == 108000);
 
-    puts("LoRa handler duty-cycle and failed-transmit tests passed");
+    puts("LoRa handler duty-cycle budget and failed-transmit tests passed");
     return 0;
 }

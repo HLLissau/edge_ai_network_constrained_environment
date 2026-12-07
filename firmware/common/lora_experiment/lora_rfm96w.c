@@ -191,9 +191,13 @@ bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config)
         return false;
     }
     set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
-    ESP_LOGI(TAG, "SRD profile: %.2f MHz, SF%u, BW%.0f kHz, CR4/%u, preamble %u, PA_BOOST %d dBm, duty %u%%",
+    lora_duty_budget_init(&radio->duty, LORA_PROFILE_DUTY_CYCLE_PERCENT, LORA_DUTY_WINDOW_S,
+                          LORA_DUTY_REFILL_PERIOD_S, esp_timer_get_time());
+    ESP_LOGI(TAG, "SRD profile: %.2f MHz, SF%u, BW%.0f kHz, CR4/%u, preamble %u, PA_BOOST %d dBm, duty %u%% "
+             "(%lld s airtime budget over %d min, refilled every %d s)",
              config->frequency_mhz, config->spreading_factor, config->bandwidth_khz,
-             config->coding_rate, config->preamble_length, config->tx_power, LORA_PROFILE_DUTY_CYCLE_PERCENT);
+             config->coding_rate, config->preamble_length, config->tx_power, LORA_PROFILE_DUTY_CYCLE_PERCENT,
+             (long long)(radio->duty.capacity_us / 1000000), LORA_DUTY_WINDOW_S / 60, LORA_DUTY_REFILL_PERIOD_S);
     return true;
 }
 
@@ -221,14 +225,16 @@ bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const uint8_t *data, size_t leng
     const int64_t airtime = lora_airtime_us(radio->config.spreading_factor,
         (uint32_t)(radio->config.bandwidth_khz * 1000.0f), radio->config.coding_rate,
         radio->config.preamble_length, length);
-    while (esp_timer_get_time() < radio->next_tx_us) {
-        const int64_t remaining = radio->next_tx_us - esp_timer_get_time();
+    const int64_t wait_start_us = esp_timer_get_time();
+    for (;;) {
+        const int64_t remaining = lora_duty_budget_wait_us(&radio->duty, airtime, esp_timer_get_time());
         if (remaining <= 0) {
             break;
         }
         const uint32_t wait_ms = (uint32_t)((remaining + 999) / 1000);
         vTaskDelay(pdMS_TO_TICKS(wait_ms) + 1);
     }
+    radio->duty_wait_us_total += esp_timer_get_time() - wait_start_us;
 
     set_mode(radio, RFM96W_MODE_STDBY);
     write_register(radio, RFM96W_REG_IRQ_FLAGS, 0xFF);
@@ -244,6 +250,7 @@ bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const uint8_t *data, size_t leng
 
     const int64_t tx_start_us = esp_timer_get_time();
     radio->last_tx_started_us = tx_start_us;
+    radio->airtime_us_total += airtime;
     set_mode(radio, RFM96W_MODE_TX);
     TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(LORA_TX_TIMEOUT_MS);
     while (!(read_register(radio, RFM96W_REG_IRQ_FLAGS) & RFM96W_IRQ_TX_DONE)) {
@@ -251,8 +258,9 @@ bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const uint8_t *data, size_t leng
             set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
             const int64_t tx_end_us = esp_timer_get_time();
             const int64_t elapsed = tx_end_us - tx_start_us;
-            radio->next_tx_us = lora_next_tx_us(tx_end_us, elapsed > airtime ? elapsed : airtime);
-            ESP_LOGE(TAG, "Transmit timed out; airtime charged to duty scheduler");
+            radio->tx_busy_us_total += elapsed;
+            lora_duty_budget_charge(&radio->duty, elapsed > airtime ? elapsed : airtime, tx_end_us);
+            ESP_LOGE(TAG, "Transmit timed out; airtime charged to duty budget");
             return false;
         }
         vTaskDelay(2);
@@ -261,7 +269,8 @@ bool lora_rfm96w_transmit(lora_rfm96w_t *radio, const uint8_t *data, size_t leng
     set_mode(radio, RFM96W_MODE_RX_CONTINUOUS);
     const int64_t tx_end_us = esp_timer_get_time();
     const int64_t elapsed = tx_end_us - tx_start_us;
-    radio->next_tx_us = lora_next_tx_us(tx_end_us, elapsed > airtime ? elapsed : airtime);
+    radio->tx_busy_us_total += elapsed;
+    lora_duty_budget_charge(&radio->duty, elapsed > airtime ? elapsed : airtime, tx_end_us);
     return true;
 }
 

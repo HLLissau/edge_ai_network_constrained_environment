@@ -14,6 +14,9 @@
 #define LORA_PROFILE_TX_POWER_DBM 2
 #define LORA_PROFILE_PREAMBLE_LENGTH 8
 #define LORA_PROFILE_DUTY_CYCLE_PERCENT 9
+// Defaults of the airtime budget in lora_duty_budget.h; Kconfig can override them.
+#define LORA_PROFILE_DUTY_WINDOW_S 10800
+#define LORA_PROFILE_DUTY_REFILL_PERIOD_S 60
 #define LORA_PROFILE_PAYLOAD_CRC_ENABLED true
 #define LORA_PROFILE_IMPLICIT_HEADER false
 

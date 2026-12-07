@@ -1,0 +1,20 @@
+menu "LoRa duty-cycle budget"
+
+config LORA_DUTY_WINDOW_MIN
+    int "Duty-cycle budget window (minutes)"
+    range 1 1440
+    default 180
+    help
+        The TX airtime budget is the profile duty cycle (9%) of this window and starts
+        full at boot. 180 min gives 972 s, enough to send a full SF12 RAW image
+        before blocking. Use 60 to keep any one hour within 9%.
+
+config LORA_DUTY_REFILL_PERIOD_S
+    int "Duty-cycle budget refill period (seconds)"
+    range 1 3600
+    default 60
+    help
+        Budget is returned once per period at the long-term duty rate,
+        budget * period / window (5.4 s per minute by default), capped at the budget.
+
+endmenu

@@ -132,6 +132,8 @@ try {
         foreach ($sf in 7..12) { Test-Host "lora_profile_sf$sf" ($profileArgs + "-DLORA_PROFILE_EXPERIMENT_SF=$sf") }
         foreach ($sf in 6, 13) { Test-Host "lora_profile_reject_sf$sf" ($profileArgs + "-DLORA_PROFILE_EXPERIMENT_SF=$sf") -ExpectCompileFailure }
 
+        Test-Host 'lora_duty_budget' ($strict + @('-I', (Get-FirmwarePath 'common\lora_profile\include'),
+            (Get-FirmwarePath 'common\lora_profile\tests\test_lora_duty_budget.c')))
         Test-Host 'lora_airtime' ($strict + @('-I', (Get-FirmwarePath 'common\lora_profile\include'), '-I', (Get-FirmwarePath 'common\lora_experiment\include'),
             (Get-FirmwarePath 'common\lora_experiment\tests\test_lora_airtime.c'), (Get-FirmwarePath 'common\lora_experiment\lora_airtime.c')))
         Test-Host 'lora_handler' ($strict + @('-I', (Get-FirmwarePath 'common\lora\tests\host_stubs'), '-I', (Get-FirmwarePath 'common\lora\include'),
@@ -144,6 +146,10 @@ try {
         $usbInferProtocol = Get-FirmwarePath 'edge\apps\usb_infer\components\usb_infer_protocol'
         Test-Host 'usb_infer_protocol' ($strict + @('-I', (Join-Path $usbInferProtocol 'include'),
             (Join-Path $usbInferProtocol 'tests\test_usb_infer_protocol.c'), (Join-Path $usbInferProtocol 'usb_infer_protocol.c')))
+
+        $uploadProtocol = Get-FirmwarePath 'edge\apps\lora_experiment\components\lora_exp_upload'
+        Test-Host 'lora_upload_protocol' ($strict + @('-I', (Join-Path $uploadProtocol 'include'),
+            (Join-Path $uploadProtocol 'tests\test_upload_protocol.c'), (Join-Path $uploadProtocol 'upload_protocol.c')))
 
         $experimentCamera = Get-FirmwarePath 'edge\apps\lora_experiment\components\lora_exp_camera'
         $experimentInference = Get-FirmwarePath 'edge\apps\lora_experiment\components\lora_exp_inference'

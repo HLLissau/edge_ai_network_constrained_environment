@@ -1,0 +1,5 @@
+pyserial>=3.5
+numpy>=1.26
+pillow>=10
+tensorflow>=2.18,<2.22
+pytest>=8

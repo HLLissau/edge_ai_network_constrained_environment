@@ -96,12 +96,13 @@ bool message_encode_image_metadata(uint8_t *packet, size_t packet_size, uint16_t
         (metadata->image_format == MESSAGE_IMAGE_FORMAT_RAW && metadata->jpeg_quality != 0) ||
         (metadata->has_retry_metrics &&
          (metadata->ack_timeout_ms == 0 || metadata->data_ack_timeouts > metadata->data_retries)) ||
+        (metadata->has_timing_metrics && !metadata->has_retry_metrics) ||
         (metadata->image_format == MESSAGE_IMAGE_FORMAT_JPEG &&
          (metadata->jpeg_quality < 2 || metadata->jpeg_quality > 100))) {
         return false;
     }
 
-    uint8_t payload[MESSAGE_IMAGE_METADATA_SIZE];
+    uint8_t payload[MESSAGE_IMAGE_METADATA_TIMING_SIZE];
     write_u32(&payload[0], metadata->image_size);
     payload[4] = (uint8_t)metadata->image_format;
     payload[5] = metadata->jpeg_quality;
@@ -109,9 +110,17 @@ bool message_encode_image_metadata(uint8_t *packet, size_t packet_size, uint16_t
     write_u16(&payload[10], metadata->data_retries);
     write_u16(&payload[12], metadata->data_ack_timeouts);
     write_u32(&payload[14], metadata->ack_timeout_ms);
+    write_u32(&payload[18], metadata->encode_us);
+    write_u32(&payload[22], metadata->initial_wait_ms);
+    write_u32(&payload[26], metadata->airtime_ms);
+    write_u32(&payload[30], metadata->tx_busy_ms);
+    write_u32(&payload[34], metadata->duty_wait_ms);
+    write_u32(&payload[38], metadata->ack_wait_ms);
+    const size_t payload_length = metadata->has_timing_metrics ? MESSAGE_IMAGE_METADATA_TIMING_SIZE :
+                                  metadata->has_retry_metrics ? MESSAGE_IMAGE_METADATA_SIZE :
+                                  MESSAGE_IMAGE_METADATA_LEGACY_SIZE;
     return encode_packet(packet, packet_size, MESSAGE_TYPE_IMAGE_METADATA, message_id, 0, 1, payload,
-                         metadata->has_retry_metrics ? sizeof(payload) : MESSAGE_IMAGE_METADATA_LEGACY_SIZE,
-                         encoded_length);
+                         payload_length, encoded_length);
 }
 
 bool message_encode_ack(uint8_t *packet, size_t packet_size, uint16_t message_id,
@@ -137,13 +146,24 @@ bool message_encode_experiment_status(uint8_t *packet, size_t packet_size, uint1
                          &payload, 1, encoded_length);
 }
 
+bool message_encode_forward_report(uint8_t *packet, size_t packet_size, uint16_t message_id,
+                                   uint32_t forward_us, uint32_t forwarded_bytes, size_t *encoded_length)
+{
+    uint8_t payload[MESSAGE_FORWARD_REPORT_SIZE];
+    write_u32(&payload[0], forward_us);
+    write_u32(&payload[4], forwarded_bytes);
+    return encode_packet(packet, packet_size, MESSAGE_TYPE_FORWARD_REPORT, message_id, 0, 1,
+                         payload, sizeof(payload), encoded_length);
+}
+
 bool message_decode(const uint8_t *packet, size_t packet_length, message_packet_t *message)
 {
     if (packet == NULL || message == NULL || packet_length < MESSAGE_HEADER_SIZE ||
         packet[0] != MESSAGE_MAGIC_0 || packet[1] != MESSAGE_MAGIC_1 || packet[2] != MESSAGE_VERSION ||
         (packet[3] != MESSAGE_TYPE_RESULT && packet[3] != MESSAGE_TYPE_IMAGE &&
          packet[3] != MESSAGE_TYPE_ACK && packet[3] != MESSAGE_TYPE_IMAGE_METADATA &&
-         packet[3] != MESSAGE_TYPE_START && packet[3] != MESSAGE_TYPE_EXPERIMENT_STATUS) ||
+         packet[3] != MESSAGE_TYPE_START && packet[3] != MESSAGE_TYPE_EXPERIMENT_STATUS &&
+         packet[3] != MESSAGE_TYPE_FORWARD_REPORT) ||
         packet[10] != packet_length - MESSAGE_HEADER_SIZE) {
         return false;
     }
@@ -163,6 +183,10 @@ bool message_decode(const uint8_t *packet, size_t packet_length, message_packet_
          packet[MESSAGE_HEADER_SIZE] > MESSAGE_EXPERIMENT_UNREACHABLE)) {
         return false;
     }
+    if (packet[3] == MESSAGE_TYPE_FORWARD_REPORT &&
+        (fragment_index != 0 || fragment_count != 1 || packet[10] != MESSAGE_FORWARD_REPORT_SIZE)) {
+        return false;
+    }
 
     message->type = (message_type_t)packet[3];
     message->message_id = read_u16(&packet[4]);
@@ -178,7 +202,8 @@ bool message_decode_image_metadata(const message_packet_t *message, message_imag
     if (message == NULL || metadata == NULL || message->type != MESSAGE_TYPE_IMAGE_METADATA ||
         message->fragment_index != 0 || message->fragment_count != 1 ||
         (message->payload_length != MESSAGE_IMAGE_METADATA_SIZE &&
-         message->payload_length != MESSAGE_IMAGE_METADATA_LEGACY_SIZE)) {
+         message->payload_length != MESSAGE_IMAGE_METADATA_LEGACY_SIZE &&
+         message->payload_length != MESSAGE_IMAGE_METADATA_TIMING_SIZE)) {
         return false;
     }
 
@@ -186,10 +211,17 @@ bool message_decode_image_metadata(const message_packet_t *message, message_imag
     metadata->image_format = (message_image_format_t)message->payload[4];
     metadata->jpeg_quality = message->payload[5];
     metadata->sender_elapsed_ms = read_u32(&message->payload[6]);
-    metadata->has_retry_metrics = message->payload_length == MESSAGE_IMAGE_METADATA_SIZE;
+    metadata->has_retry_metrics = message->payload_length >= MESSAGE_IMAGE_METADATA_SIZE;
     metadata->data_retries = metadata->has_retry_metrics ? read_u16(&message->payload[10]) : 0;
     metadata->data_ack_timeouts = metadata->has_retry_metrics ? read_u16(&message->payload[12]) : 0;
     metadata->ack_timeout_ms = metadata->has_retry_metrics ? read_u32(&message->payload[14]) : 0;
+    metadata->has_timing_metrics = message->payload_length == MESSAGE_IMAGE_METADATA_TIMING_SIZE;
+    metadata->encode_us = metadata->has_timing_metrics ? read_u32(&message->payload[18]) : 0;
+    metadata->initial_wait_ms = metadata->has_timing_metrics ? read_u32(&message->payload[22]) : 0;
+    metadata->airtime_ms = metadata->has_timing_metrics ? read_u32(&message->payload[26]) : 0;
+    metadata->tx_busy_ms = metadata->has_timing_metrics ? read_u32(&message->payload[30]) : 0;
+    metadata->duty_wait_ms = metadata->has_timing_metrics ? read_u32(&message->payload[34]) : 0;
+    metadata->ack_wait_ms = metadata->has_timing_metrics ? read_u32(&message->payload[38]) : 0;
     if (metadata->has_retry_metrics &&
         (metadata->ack_timeout_ms == 0 || metadata->data_ack_timeouts > metadata->data_retries)) {
         return false;
@@ -218,10 +250,10 @@ bool message_image_fragment_is_valid(const message_packet_t *message)
 }
 
 bool message_format_image_measurements(char *json, size_t capacity, uint16_t message_id,
-                                        uint32_t receive_duration_ms,
+                                        const message_receiver_measurements_t *receiver,
                                         const message_image_metadata_t *metadata, size_t *json_length)
 {
-    if (json == NULL || capacity == 0 || metadata == NULL || json_length == NULL ||
+    if (json == NULL || capacity == 0 || receiver == NULL || metadata == NULL || json_length == NULL ||
         metadata->image_size == 0 || metadata->image_size > MESSAGE_MAX_IMAGE_SIZE ||
         (metadata->image_format != MESSAGE_IMAGE_FORMAT_RAW &&
          metadata->image_format != MESSAGE_IMAGE_FORMAT_JPEG) ||
@@ -248,17 +280,47 @@ bool message_format_image_measurements(char *json, size_t capacity, uint16_t mes
             return false;
         }
     }
+    char timing_fields[256] = "";
+    if (metadata->has_timing_metrics) {
+        const int length = snprintf(timing_fields, sizeof(timing_fields),
+                                    ",\"edge_encode_us\":%lu,\"edge_initial_wait_ms\":%lu,"
+                                    "\"edge_airtime_ms\":%lu,\"edge_tx_busy_ms\":%lu,"
+                                    "\"edge_duty_wait_ms\":%lu,\"edge_ack_wait_ms\":%lu",
+                                    (unsigned long)metadata->encode_us,
+                                    (unsigned long)metadata->initial_wait_ms,
+                                    (unsigned long)metadata->airtime_ms,
+                                    (unsigned long)metadata->tx_busy_ms,
+                                    (unsigned long)metadata->duty_wait_ms,
+                                    (unsigned long)metadata->ack_wait_ms);
+        if (length < 0 || (size_t)length >= sizeof(timing_fields)) {
+            return false;
+        }
+    }
+    char receiver_fields[192] = "";
+    if (receiver->has_timing) {
+        const int length = snprintf(receiver_fields, sizeof(receiver_fields),
+                                    ",\"receiver_metadata_wait_ms\":%lu,"
+                                    "\"receiver_ack_duty_wait_ms\":%lu,"
+                                    "\"receiver_ack_airtime_ms\":%lu,\"duplicate_fragments\":%u",
+                                    (unsigned long)receiver->metadata_wait_ms,
+                                    (unsigned long)receiver->ack_duty_wait_ms,
+                                    (unsigned long)receiver->ack_airtime_ms,
+                                    receiver->duplicate_fragments);
+        if (length < 0 || (size_t)length >= sizeof(receiver_fields)) {
+            return false;
+        }
+    }
     const int length = snprintf(json, capacity,
                                 "{\"image_number\":%u,\"image_size_bytes\":%lu,"
                                 "\"transfer_duration_ms\":%lu,\"image_type\":\"%s\","
                                 "\"jpeg_quality\":%s,\"compression_ratio\":%.6f,"
-                                "\"raw_size_bytes\":%u,\"sender_elapsed_ms\":%lu%s}",
+                                "\"raw_size_bytes\":%u,\"sender_elapsed_ms\":%lu%s%s%s}",
                                 message_id, (unsigned long)metadata->image_size,
-                                (unsigned long)receive_duration_ms, is_raw ? "RAW" : "JPEG",
+                                (unsigned long)receiver->receive_duration_ms, is_raw ? "RAW" : "JPEG",
                                 is_raw ? "null" : quality,
                                 (double)MESSAGE_RAW_IMAGE_SIZE / metadata->image_size,
                                 MESSAGE_RAW_IMAGE_SIZE, (unsigned long)metadata->sender_elapsed_ms,
-                                retry_fields);
+                                retry_fields, timing_fields, receiver_fields);
     if (length < 0 || (size_t)length >= capacity) {
         return false;
     }

@@ -15,7 +15,8 @@ bool lora_init(lora_handler_t *handler, const lora_rfm96w_config_t *config)
         return false;
     }
 
-    handler->duty_cycle_percent = config->duty_cycle_percent;
+    lora_duty_budget_init(&handler->duty, config->duty_cycle_percent, LORA_DUTY_WINDOW_S,
+                          LORA_DUTY_REFILL_PERIOD_S, esp_timer_get_time());
     handler->initialized = true;
     return true;
 }
@@ -40,13 +41,14 @@ bool lora_available(lora_handler_t *handler)
     return lora_ready(handler) && lora_rfm96w_packet_available(&handler->radio);
 }
 
-uint32_t lora_duty_cycle_wait_ms(const lora_handler_t *handler)
+uint32_t lora_duty_cycle_wait_ms(const lora_handler_t *handler, size_t length)
 {
     if (handler == NULL) {
         return 0;
     }
 
-    int64_t remaining_us = handler->next_tx_allowed_us - esp_timer_get_time();
+    const int64_t remaining_us = lora_duty_budget_wait_us(
+        &handler->duty, lora_rfm96w_airtime_us(&handler->radio, length), esp_timer_get_time());
     return remaining_us > 0 ? (uint32_t)((remaining_us + 999) / 1000) : 0;
 }
 
@@ -59,7 +61,7 @@ int lora_transmit(lora_handler_t *handler, const uint8_t *data, size_t length)
         return 0;
     }
 
-    if (lora_duty_cycle_wait_ms(handler) > 0) {
+    if (lora_duty_cycle_wait_ms(handler, length) > 0) {
         handler->duty_cycle_blocked++;
         return 0;
     }
@@ -72,13 +74,7 @@ int lora_transmit(lora_handler_t *handler, const uint8_t *data, size_t length)
     if (!transmitted && finished_us - started_us > charged_airtime_us) {
         charged_airtime_us = finished_us - started_us;
     }
-    if (handler->duty_cycle_percent > 0 && handler->duty_cycle_percent < 100) {
-        // Off time so that airtime / (airtime + off time) equals the duty cycle limit.
-        int64_t off_time_us = (charged_airtime_us *
-                               (100 - handler->duty_cycle_percent) +
-                               handler->duty_cycle_percent - 1) / handler->duty_cycle_percent;
-        handler->next_tx_allowed_us = finished_us + off_time_us;
-    }
+    lora_duty_budget_charge(&handler->duty, charged_airtime_us, finished_us);
 
     if (!transmitted) {
         handler->send_errors++;

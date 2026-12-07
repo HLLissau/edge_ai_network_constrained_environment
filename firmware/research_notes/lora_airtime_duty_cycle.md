@@ -81,16 +81,20 @@ The 10x slowdown is the direct cost of the 10 % duty cycle limit.
 - **Raw RGB565 is the real bottleneck.** JPEG at quality ~12 should bring a
   320x240 frame down to roughly 8-15 kB, i.e. 35-60 fragments and 3-6 minutes.
   The `espressif__esp_jpeg` managed component is already available in the edge project.
-- **The implemented guard is stricter than the regulation.** It enforces an
+- **The original guard was stricter than the regulation.** It enforced an
   off-time after every packet (airtime x (100 - duty) / duty), whereas the rule is
-  <= 10 % of any one-hour window. A token-bucket over a sliding hour would allow
-  bursts while remaining compliant.
+  <= 10 % of any one-hour window. The firmware now uses an airtime budget instead:
+  9 % of a configurable window (3 h by default, 972 s), full at boot and refilled
+  every minute. This allows bursts but, with windows longer than 1 h, can exceed
+  10 % within a single hour (see `common/lora_profile/README.md`).
 
 ## Where this lives in the firmware
 
 - `lora_rfm96w_airtime_us()` in `common/lora/lora_rfm96w.c` implements the formula above,
   using the quantised bandwidth actually written to the register.
-- `lora_transmit()` in `common/lora/lora_handler.c` sets `next_tx_allowed_us` after each
-  successful transmission and refuses to send before it, counting `duty_cycle_blocked`.
-- `lora_duty_cycle_wait_ms()` exposes the remaining wait; `send_packet()` in
+- `common/lora_profile/include/lora_duty_budget.h` implements the airtime budget.
+- `lora_transmit()` in `common/lora/lora_handler.c` charges each transmission to the
+  budget and refuses to send while the budget can't cover the packet, counting
+  `duty_cycle_blocked`. The `lora_experiment` driver blocks in `transmit()` instead.
+- `lora_duty_cycle_wait_ms(handler, length)` exposes the wait for a packet; `send_packet()` in
   `edge/apps/infer_only/main/edge_main.c` sleeps for it rather than failing the fragment.

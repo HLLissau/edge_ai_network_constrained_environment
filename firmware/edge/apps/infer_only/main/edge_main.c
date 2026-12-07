@@ -152,7 +152,7 @@ static bool send_packet(const uint8_t *packet, size_t packet_length)
         xSemaphoreTake(g_lora_mutex, portMAX_DELAY);
     }
 
-    uint32_t duty_cycle_wait_ms = lora_duty_cycle_wait_ms(&g_lora);
+    uint32_t duty_cycle_wait_ms = lora_duty_cycle_wait_ms(&g_lora, packet_length);
     if (duty_cycle_wait_ms > 0) {
         ESP_LOGD(TAG, "Duty cycle: waiting %" PRIu32 " ms before TX", duty_cycle_wait_ms);
         vTaskDelay(pdMS_TO_TICKS(duty_cycle_wait_ms) + 1);

@@ -218,6 +218,17 @@ Optional top-k prediction selection:
 python classify.py "C:\path\to\image.jpg" --top 5
 ```
 
+### 5. LoRa Transfer Timing
+Uploads ImageWoof frames from the laptop to the edge `lora_experiment` firmware. The
+edge sends each frame over LoRa as RAW and as JPEG at a sweep of qualities. The run
+records the time spent on encoding, airtime, duty-cycle waits, ACKs, reassembly and
+USB forwarding at the `bridge_v2` receiver. It needs both boards connected to the
+laptop; see the [Experiment 5 README](experiments/5_LoRa_Transfer_Timing/README.md).
+
+```powershell
+python experiments\5_LoRa_Transfer_Timing\run_experiment.py --edge-port COM7 --bridge-port COM9 --limit-per-class 1 --run sf7-pilot
+```
+
 ## Repository layout
 
 ```text

@@ -88,27 +88,72 @@ int main(void)
 
     char json[MESSAGE_MAX_METADATA_SIZE];
     size_t json_length = 0;
+    message_receiver_measurements_t receiver = {.receive_duration_ms = 2329};
     metadata.has_retry_metrics = true;
     metadata.data_retries = 1;
     metadata.data_ack_timeouts = 1;
     metadata.ack_timeout_ms = 5000;
-    assert(message_format_image_measurements(json, sizeof(json), 12, 2329, &metadata, &json_length));
+    assert(message_format_image_measurements(json, sizeof(json), 12, &receiver, &metadata, &json_length));
     assert(strcmp(json,
         "{\"image_number\":12,\"image_size_bytes\":1745,\"transfer_duration_ms\":2329,"
         "\"image_type\":\"JPEG\",\"jpeg_quality\":10,\"compression_ratio\":57.508309,"
         "\"raw_size_bytes\":100352,\"sender_elapsed_ms\":2534,\"data_retries\":1,"
         "\"data_ack_timeouts\":1,\"ack_timeout_ms\":5000,\"expected_retry_delay_ms\":5000}") == 0);
     assert(json_length == strlen(json));
-    assert(!message_format_image_measurements(json, 8, 12, 2329, &metadata, &json_length));
-    assert(!message_format_image_measurements(NULL, sizeof(json), 12, 2329, &metadata, &json_length));
-    assert(!message_format_image_measurements(json, sizeof(json), 12, 2329, NULL, &json_length));
-    assert(!message_format_image_measurements(json, sizeof(json), 12, 2329, &metadata, NULL));
+    assert(!message_format_image_measurements(json, 8, 12, &receiver, &metadata, &json_length));
+    assert(!message_format_image_measurements(NULL, sizeof(json), 12, &receiver, &metadata, &json_length));
+    assert(!message_format_image_measurements(json, sizeof(json), 12, &receiver, NULL, &json_length));
+    assert(!message_format_image_measurements(json, sizeof(json), 12, &receiver, &metadata, NULL));
+    assert(!message_format_image_measurements(json, sizeof(json), 12, NULL, &metadata, &json_length));
+
+    // Timing block round trip and JSON fields.
+    metadata.has_timing_metrics = true;
+    metadata.encode_us = 41234;
+    metadata.initial_wait_ms = 812;
+    metadata.airtime_ms = 1043;
+    metadata.tx_busy_ms = 1060;
+    metadata.duty_wait_ms = 10412;
+    metadata.ack_wait_ms = 6120;
+    assert(message_encode_image_metadata(packet, sizeof(packet), 12, &metadata, &length));
+    assert(length == MESSAGE_HEADER_SIZE + MESSAGE_IMAGE_METADATA_TIMING_SIZE);
+    assert(message_decode(packet, length, &decoded));
+    assert(message_decode_image_metadata(&decoded, &round_trip));
+    assert(round_trip.has_timing_metrics && round_trip.encode_us == 41234);
+    assert(round_trip.initial_wait_ms == 812 && round_trip.airtime_ms == 1043);
+    assert(round_trip.tx_busy_ms == 1060 && round_trip.duty_wait_ms == 10412);
+    assert(round_trip.ack_wait_ms == 6120 && round_trip.data_retries == 1);
+    receiver.has_timing = true;
+    receiver.metadata_wait_ms = 2600;
+    receiver.ack_duty_wait_ms = 120;
+    receiver.ack_airtime_ms = 113;
+    receiver.duplicate_fragments = 2;
+    assert(message_format_image_measurements(json, sizeof(json), 12, &receiver, &metadata, &json_length));
+    assert(strstr(json, "\"expected_retry_delay_ms\":5000,\"edge_encode_us\":41234,"
+                        "\"edge_initial_wait_ms\":812,\"edge_airtime_ms\":1043,"
+                        "\"edge_tx_busy_ms\":1060,\"edge_duty_wait_ms\":10412,"
+                        "\"edge_ack_wait_ms\":6120,\"receiver_metadata_wait_ms\":2600,"
+                        "\"receiver_ack_duty_wait_ms\":120,\"receiver_ack_airtime_ms\":113,"
+                        "\"duplicate_fragments\":2}"));
+    metadata.has_retry_metrics = false;
+    assert(!message_encode_image_metadata(packet, sizeof(packet), 12, &metadata, &length));
+    metadata.has_retry_metrics = true;
+    metadata.has_timing_metrics = false;
+    receiver.has_timing = false;
+
+    assert(message_encode_forward_report(packet, sizeof(packet), 77, 123456, 100700, &length));
+    assert(length == MESSAGE_HEADER_SIZE + MESSAGE_FORWARD_REPORT_SIZE);
+    assert(message_decode(packet, length, &decoded));
+    assert(decoded.type == MESSAGE_TYPE_FORWARD_REPORT && decoded.message_id == 77);
+    assert(decoded.payload[0] == 0x00 && decoded.payload[1] == 0x01 &&
+           decoded.payload[2] == 0xE2 && decoded.payload[3] == 0x40);
+    packet[10] = MESSAGE_FORWARD_REPORT_SIZE - 1;
+    assert(!message_decode(packet, length - 1, &decoded));
 
     metadata.image_format = MESSAGE_IMAGE_FORMAT_RAW;
     metadata.image_size = MESSAGE_RAW_IMAGE_SIZE;
     metadata.jpeg_quality = 0;
     metadata.has_retry_metrics = false;
-    assert(message_format_image_measurements(json, sizeof(json), 2, 83239, &metadata, &json_length));
+    assert(message_format_image_measurements(json, sizeof(json), 2, &receiver, &metadata, &json_length));
     assert(strstr(json, "\"image_type\":\"RAW\",\"jpeg_quality\":null,\"compression_ratio\":1.000000"));
     assert(strstr(json, "\"data_retries\"") == NULL);
 
@@ -117,7 +162,14 @@ int main(void)
     metadata.data_ack_timeouts = UINT16_MAX;
     metadata.ack_timeout_ms = UINT32_MAX;
     metadata.sender_elapsed_ms = UINT32_MAX;
-    assert(message_format_image_measurements(json, sizeof(json), UINT16_MAX, UINT32_MAX,
+    metadata.has_timing_metrics = true;
+    metadata.encode_us = metadata.initial_wait_ms = metadata.airtime_ms = UINT32_MAX;
+    metadata.tx_busy_ms = metadata.duty_wait_ms = metadata.ack_wait_ms = UINT32_MAX;
+    receiver.receive_duration_ms = UINT32_MAX;
+    receiver.has_timing = true;
+    receiver.metadata_wait_ms = receiver.ack_duty_wait_ms = receiver.ack_airtime_ms = UINT32_MAX;
+    receiver.duplicate_fragments = UINT16_MAX;
+    assert(message_format_image_measurements(json, sizeof(json), UINT16_MAX, &receiver,
                                              &metadata, &json_length));
     assert(strstr(json, "\"expected_retry_delay_ms\":281470681677825"));
     assert(json_length < MESSAGE_MAX_METADATA_SIZE);

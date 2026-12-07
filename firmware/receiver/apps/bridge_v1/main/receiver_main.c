@@ -135,7 +135,7 @@ static bool send_fragment_ack(const message_packet_t *message)
         return false;
     }
     vTaskDelay(3);
-    uint32_t wait_ms = lora_duty_cycle_wait_ms(&g_lora);
+    uint32_t wait_ms = lora_duty_cycle_wait_ms(&g_lora, ack_length);
     if (wait_ms > 0) {
         vTaskDelay(pdMS_TO_TICKS(wait_ms) + 1);
     }

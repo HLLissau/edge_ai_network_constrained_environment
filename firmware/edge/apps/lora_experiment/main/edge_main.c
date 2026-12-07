@@ -19,6 +19,9 @@
 #include <stdint.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 #include "esp_system.h"
 #include "esp_chip_info.h"
@@ -26,6 +29,10 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "driver/gpio.h"
+#include "tinyusb.h"
+#include "tinyusb_cdc_acm.h"
+#include "tinyusb_console.h"
+#include "tinyusb_default_config.h"
 
 // Include our modules
 #include "config.h"
@@ -34,6 +41,17 @@
 #include "lora_handler.h"
 #include "message_protocol.h"
 #include "inference_wrapper.h"
+#include "upload_protocol.h"
+#include "usb_infer_protocol.h"
+
+// USB CDC port 0 carries the log, port 1 the laptop image upload (IMG1 -> UPL1/VAR1/END1).
+#define USB_LOG_PORT TINYUSB_CDC_ACM_0
+#define USB_PROTOCOL_PORT TINYUSB_CDC_ACM_1
+#define USB_RX_STREAM_BYTES 16384
+#define USB_TX_TIMEOUT_TICKS pdMS_TO_TICKS(1000)
+#define USB_IDLE_POLL_TICKS pdMS_TO_TICKS(100)
+
+_Static_assert(EXPERIMENT_FRAME_SIZE == USB_INFER_FRAME_BYTES, "uploads must be 224x224 RGB565 frames");
 
 // ============================================================================
 // LOG TAG
@@ -56,6 +74,12 @@ static uint8_t *g_capture_buffer = NULL;
 static bool g_has_command = false;
 static uint16_t g_command_id = 0;
 static message_experiment_status_t g_experiment_status = MESSAGE_EXPERIMENT_FAILED;
+static volatile bool g_camera_experiment_running = false;
+static uint8_t *g_upload_frame = NULL;
+static StreamBufferHandle_t g_usb_rx_stream = NULL;
+static volatile uint32_t g_usb_rx_dropped_bytes = 0;
+static QueueHandle_t g_upload_queue = NULL;
+static SemaphoreHandle_t g_upload_done = NULL;
 
 static const lora_rfm96w_config_t g_lora_config = {
     .spi_host = LORA_SPI_HOST,
@@ -206,19 +230,33 @@ static bool send_experiment_status(uint16_t command_id, message_experiment_statu
     return false;
 }
 
-static bool send_image(uint8_t *image_data, size_t image_size, message_image_format_t image_format,
-                       uint8_t jpeg_quality)
+static uint32_t us_to_ms(int64_t us)
+{
+    return us <= 0 ? 0 : (uint32_t)(us / 1000);
+}
+
+// Sends one image and its metadata; encode_us is reported to the receiver with the timings.
+static bool send_image(const uint8_t *image_data, size_t image_size, message_image_format_t image_format,
+                       uint8_t jpeg_quality, uint32_t encode_us, uint16_t *image_id_out)
 {
     const uint16_t fragment_count = (uint16_t)((image_size + MESSAGE_MAX_PAYLOAD_SIZE - 1) /
                                                MESSAGE_MAX_PAYLOAD_SIZE);
     const uint16_t image_id = ++g_message_id;
+    if (image_id_out != NULL) {
+        *image_id_out = image_id;
+    }
 
     if (image_size == 0 || image_size > MESSAGE_MAX_IMAGE_SIZE || fragment_count == 0) {
         ESP_LOGE(TAG, "Invalid image size %u", (unsigned)image_size);
         return false;
     }
 
+    const lora_rfm96w_t *radio = &g_lora.radio;
     const int64_t image_prepared_us = esp_timer_get_time();
+    const int64_t airtime_start_us = radio->airtime_us_total;
+    const int64_t tx_busy_start_us = radio->tx_busy_us_total;
+    int64_t duty_wait_start_us = 0; // taken after the first transmission, see initial_wait_ms
+    int64_t ack_wait_us = 0;
     int64_t transfer_start_us = 0;
     uint16_t data_retries = 0;
     uint16_t data_ack_timeouts = 0;
@@ -250,11 +288,15 @@ static bool send_image(uint8_t *image_data, size_t image_size, message_image_for
                 data_retries++;
             }
             const bool transmitted = send_packet(packet, packet_length);
-            if (transfer_start_us == 0 && g_lora.radio.last_tx_started_us >= image_prepared_us) {
-                transfer_start_us = g_lora.radio.last_tx_started_us;
+            if (transfer_start_us == 0 && radio->last_tx_started_us >= image_prepared_us) {
+                transfer_start_us = radio->last_tx_started_us;
+                duty_wait_start_us = radio->duty_wait_us_total;
             }
             if (transmitted) {
-                if (wait_for_fragment_ack(image_id, fragment_index, fragment_count)) {
+                const int64_t ack_wait_start_us = esp_timer_get_time();
+                const bool ack_received = wait_for_fragment_ack(image_id, fragment_index, fragment_count);
+                ack_wait_us += esp_timer_get_time() - ack_wait_start_us;
+                if (ack_received) {
                     acknowledged = true;
                     break;
                 }
@@ -274,11 +316,18 @@ static bool send_image(uint8_t *image_data, size_t image_size, message_image_for
         .image_size = (uint32_t)image_size,
         .image_format = image_format,
         .jpeg_quality = jpeg_quality,
-        .sender_elapsed_ms = (uint32_t)((esp_timer_get_time() - transfer_start_us) / 1000),
+        .sender_elapsed_ms = us_to_ms(esp_timer_get_time() - transfer_start_us),
         .has_retry_metrics = true,
         .data_retries = data_retries,
         .data_ack_timeouts = data_ack_timeouts,
         .ack_timeout_ms = LORA_ACK_TIMEOUT_MS,
+        .has_timing_metrics = true,
+        .encode_us = encode_us,
+        .initial_wait_ms = us_to_ms(transfer_start_us - image_prepared_us),
+        .airtime_ms = us_to_ms(radio->airtime_us_total - airtime_start_us),
+        .tx_busy_ms = us_to_ms(radio->tx_busy_us_total - tx_busy_start_us),
+        .duty_wait_ms = us_to_ms(radio->duty_wait_us_total - duty_wait_start_us),
+        .ack_wait_ms = us_to_ms(ack_wait_us),
     };
     uint8_t metadata_packet[MESSAGE_MAX_PACKET_SIZE];
     size_t metadata_packet_length = 0;
@@ -307,7 +356,61 @@ static bool send_image(uint8_t *image_data, size_t image_size, message_image_for
              "ACK timeouts %u, nominal timeout contribution %llu ms)", image_id,
              (unsigned long)metadata.sender_elapsed_ms, data_retries, data_ack_timeouts,
              (unsigned long long)data_ack_timeouts * LORA_ACK_TIMEOUT_MS);
+    ESP_LOGI(TAG, "Image %u timing: encode %lu us, initial wait %lu ms, airtime %lu ms, TX busy %lu ms, "
+             "duty wait %lu ms, ACK wait %lu ms", image_id, (unsigned long)metadata.encode_us,
+             (unsigned long)metadata.initial_wait_ms, (unsigned long)metadata.airtime_ms,
+             (unsigned long)metadata.tx_busy_ms, (unsigned long)metadata.duty_wait_ms,
+             (unsigned long)metadata.ack_wait_ms);
     return true;
+}
+
+static const uint8_t k_jpeg_qualities[] = {100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 8, 6, 4, 2};
+#define SWEEP_VARIANT_COUNT (1 + sizeof(k_jpeg_qualities) / sizeof(k_jpeg_qualities[0]))
+
+typedef void (*variant_done_cb_t)(const upload_variant_report_t *report, void *context);
+
+// Sends the RAW frame and every JPEG quality; returns how many variants were delivered.
+static uint8_t send_image_sweep(uint8_t *frame, variant_done_cb_t on_variant, void *context)
+{
+    uint8_t delivered = 0;
+    for (size_t i = 0; i < SWEEP_VARIANT_COUNT; ++i) {
+        const bool is_raw = i == 0;
+        const uint8_t quality = is_raw ? 0 : k_jpeg_qualities[i - 1];
+        upload_variant_report_t report = {
+            .format = is_raw ? MESSAGE_IMAGE_FORMAT_RAW : MESSAGE_IMAGE_FORMAT_JPEG,
+            .jpeg_quality = quality,
+            .status = UPLOAD_VARIANT_DELIVERED,
+        };
+        const int64_t variant_start_us = esp_timer_get_time();
+        uint8_t *image = frame;
+        size_t image_size = EXPERIMENT_FRAME_SIZE;
+        uint8_t *jpeg_buffer = NULL;
+        if (!is_raw) {
+            const bool encoded = experiment_frame_encode_jpeg(frame, quality, &jpeg_buffer, &image_size);
+            report.encode_us = (uint32_t)(esp_timer_get_time() - variant_start_us);
+            if (!encoded) {
+                ESP_LOGE(TAG, "JPEG encoding failed at quality %u", quality);
+                report.status = UPLOAD_VARIANT_ENCODE_FAILED;
+                image_size = 0;
+            }
+            image = jpeg_buffer;
+        }
+        if (report.status == UPLOAD_VARIANT_DELIVERED) {
+            report.image_size = (uint32_t)image_size;
+            if (send_image(image, image_size, report.format, quality, report.encode_us, &report.image_id)) {
+                delivered++;
+            } else {
+                ESP_LOGE(TAG, "%s image transmission failed (quality %u)", is_raw ? "RAW" : "JPEG", quality);
+                report.status = UPLOAD_VARIANT_LORA_FAILED;
+            }
+        }
+        experiment_frame_free_jpeg(jpeg_buffer);
+        report.edge_total_ms = us_to_ms(esp_timer_get_time() - variant_start_us);
+        if (on_variant != NULL) {
+            on_variant(&report, context);
+        }
+    }
+    return delivered;
 }
 
 static bool run_experiment(void) {
@@ -344,51 +447,177 @@ static bool run_experiment(void) {
         success = false;
     }
 
-    if (!send_image(g_frame_buffer, EXPERIMENT_FRAME_SIZE, MESSAGE_IMAGE_FORMAT_RAW, 0)) {
-        ESP_LOGE(TAG, "Raw image transmission failed");
+    if (send_image_sweep(g_frame_buffer, NULL, NULL) != SWEEP_VARIANT_COUNT) {
         success = false;
-    }
-
-    static const uint8_t jpeg_qualities[] = {100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 8, 6, 4, 2};
-    for (size_t i = 0; i < sizeof(jpeg_qualities) / sizeof(jpeg_qualities[0]); ++i) {
-        uint8_t *jpeg_buffer = NULL;
-        size_t jpeg_size = 0;
-        if (!experiment_frame_encode_jpeg(g_frame_buffer, jpeg_qualities[i], &jpeg_buffer, &jpeg_size)) {
-            ESP_LOGE(TAG, "JPEG encoding failed at quality %u", jpeg_qualities[i]);
-            success = false;
-            continue;
-        }
-
-        if (!send_image(jpeg_buffer, jpeg_size, MESSAGE_IMAGE_FORMAT_JPEG, jpeg_qualities[i])) {
-            ESP_LOGE(TAG, "JPEG image transmission failed at quality %u", jpeg_qualities[i]);
-            success = false;
-        }
-        experiment_frame_free_jpeg(jpeg_buffer);
     }
     return success;
 }
 
+// ============================================================================
+// USB IMAGE UPLOAD (laptop -> edge, CDC port 1)
+// ============================================================================
+
+static bool usb_write_all(const uint8_t *data, size_t length)
+{
+    const TickType_t start = xTaskGetTickCount();
+    size_t sent = 0;
+    while (sent < length) {
+        sent += tinyusb_cdcacm_write_queue(USB_PROTOCOL_PORT, data + sent, length - sent);
+        if (sent < length) {
+            tinyusb_cdcacm_write_flush(USB_PROTOCOL_PORT, pdMS_TO_TICKS(10));
+            if (xTaskGetTickCount() - start > USB_TX_TIMEOUT_TICKS) {
+                return false;
+            }
+        }
+    }
+    return tinyusb_cdcacm_write_flush(USB_PROTOCOL_PORT, USB_TX_TIMEOUT_TICKS) == ESP_OK;
+}
+
+// Runs in the TinyUSB task: only moves bytes into the stream buffer.
+static void usb_protocol_rx_callback(int itf, cdcacm_event_t *event)
+{
+    (void)event;
+    uint8_t chunk[512];
+    size_t received = 0;
+    while (tinyusb_cdcacm_read(itf, chunk, sizeof(chunk), &received) == ESP_OK && received > 0) {
+        const size_t queued = xStreamBufferSend(g_usb_rx_stream, chunk, received, 0);
+        g_usb_rx_dropped_bytes += (uint32_t)(received - queued);
+    }
+}
+
+static void report_upload_variant(const upload_variant_report_t *report, void *context)
+{
+    const uint32_t seq = *(const uint32_t *)context;
+    uint8_t record[UPLOAD_VARIANT_SIZE];
+    upload_encode_variant(record, seq, report);
+    if (!usb_write_all(record, sizeof(record))) {
+        ESP_LOGW(TAG, "Upload %lu: variant report for image %u not delivered over USB",
+                 (unsigned long)seq, report->image_id);
+    }
+}
+
+static void run_upload_sweep(uint32_t seq)
+{
+    ESP_LOGI(TAG, "Upload %lu: sending RAW + %u JPEG variants over LoRa", (unsigned long)seq,
+             (unsigned)(SWEEP_VARIANT_COUNT - 1));
+    const int64_t start_us = esp_timer_get_time();
+    const uint8_t delivered = send_image_sweep(g_upload_frame, report_upload_variant, &seq);
+    uint8_t record[UPLOAD_END_SIZE];
+    upload_encode_end(record, seq, delivered == SWEEP_VARIANT_COUNT ? UPLOAD_STATUS_OK : UPLOAD_STATUS_FAILED,
+                      delivered, us_to_ms(esp_timer_get_time() - start_us));
+    if (!usb_write_all(record, sizeof(record))) {
+        ESP_LOGW(TAG, "Upload %lu: END1 not delivered over USB", (unsigned long)seq);
+    }
+    ESP_LOGI(TAG, "Upload %lu finished: %u/%u variants delivered", (unsigned long)seq, delivered,
+             (unsigned)SWEEP_VARIANT_COUNT);
+}
+
+// Parses IMG1 uploads into g_upload_frame and hands each frame to edge_task, which owns the radio.
+static void usb_upload_task(void *arg)
+{
+    (void)arg;
+    usb_infer_parser_t parser;
+    uint8_t chunk[512];
+    uint32_t logged_dropped_bytes = 0;
+    TickType_t last_rx = xTaskGetTickCount();
+
+    usb_infer_parser_init(&parser, g_upload_frame);
+    for (;;) {
+        const size_t received = xStreamBufferReceive(g_usb_rx_stream, chunk, sizeof(chunk),
+                                                     USB_IDLE_POLL_TICKS);
+        const uint32_t dropped_bytes = g_usb_rx_dropped_bytes;
+        if (dropped_bytes != logged_dropped_bytes) {
+            ESP_LOGW(TAG, "USB RX overflow: %lu bytes dropped so far", (unsigned long)dropped_bytes);
+            logged_dropped_bytes = dropped_bytes;
+        }
+        if (received == 0) {
+            if (usb_infer_parser_idle(&parser, pdTICKS_TO_MS(xTaskGetTickCount() - last_rx))) {
+                ESP_LOGW(TAG, "Abandoned an incomplete upload after %d ms without data",
+                         USB_INFER_IDLE_TIMEOUT_MS);
+            }
+            continue;
+        }
+
+        last_rx = xTaskGetTickCount();
+        for (size_t offset = 0; offset < received;) {
+            usb_infer_event_t event;
+            offset += usb_infer_parser_feed(&parser, chunk + offset, received - offset, &event);
+            if (event.type == USB_INFER_EVENT_NONE || event.type == USB_INFER_EVENT_INFO) {
+                continue;
+            }
+            uint8_t reply[UPLOAD_ACCEPT_SIZE];
+            upload_status_t status = event.type == USB_INFER_EVENT_REJECTED ?
+                                     (upload_status_t)event.status : UPLOAD_STATUS_OK;
+            if (status == UPLOAD_STATUS_OK && g_camera_experiment_running) {
+                status = UPLOAD_STATUS_BUSY;
+            }
+            upload_encode_accept(reply, event.seq, status, (uint8_t)SWEEP_VARIANT_COUNT);
+            if (!usb_write_all(reply, sizeof(reply))) {
+                ESP_LOGW(TAG, "Upload %lu: UPL1 not delivered over USB", (unsigned long)event.seq);
+            }
+            if (status != UPLOAD_STATUS_OK) {
+                ESP_LOGW(TAG, "Upload %lu rejected with status %d", (unsigned long)event.seq, (int)status);
+                continue;
+            }
+            // The frame buffer stays untouched until edge_task finishes the sweep; bytes the
+            // laptop sends meanwhile wait in (or overflow) the stream buffer.
+            xQueueSend(g_upload_queue, &event.seq, portMAX_DELAY);
+            xSemaphoreTake(g_upload_done, portMAX_DELAY);
+            last_rx = xTaskGetTickCount();
+        }
+    }
+}
+
+static bool usb_upload_init(void)
+{
+    const tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG();
+    const tinyusb_config_cdcacm_t log_cfg = {.cdc_port = USB_LOG_PORT};
+    if (tinyusb_driver_install(&tusb_cfg) != ESP_OK || tinyusb_cdcacm_init(&log_cfg) != ESP_OK ||
+        tinyusb_console_init(USB_LOG_PORT) != ESP_OK) {
+        return false;
+    }
+
+    g_upload_frame = heap_caps_malloc(EXPERIMENT_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    g_usb_rx_stream = xStreamBufferCreate(USB_RX_STREAM_BYTES, 1);
+    g_upload_queue = xQueueCreate(1, sizeof(uint32_t));
+    g_upload_done = xSemaphoreCreateBinary();
+    if (g_upload_frame == NULL || g_usb_rx_stream == NULL || g_upload_queue == NULL || g_upload_done == NULL) {
+        ESP_LOGE(TAG, "Out of memory for the USB upload buffers");
+        return false;
+    }
+
+    const tinyusb_config_cdcacm_t protocol_cfg = {
+        .cdc_port = USB_PROTOCOL_PORT,
+        .callback_rx = &usb_protocol_rx_callback,
+    };
+    if (tinyusb_cdcacm_init(&protocol_cfg) != ESP_OK) {
+        return false;
+    }
+    // Below the TinyUSB task (priority 5) so USB keeps being serviced while parsing.
+    return xTaskCreatePinnedToCore(usb_upload_task, "usb_upload", 6144, NULL, 4, NULL, 0) == pdPASS;
+}
+
 static void edge_task(void* pvParameters) {
     (void)pvParameters;
-    if (!camera_init() || !inference_wrapper_init()) {
-        ESP_LOGE(TAG, "Failed to initialize experiment hardware");
-        vTaskDelete(NULL);
-        return;
-    }
+    // Uploaded frames need neither the camera nor the model, so keep serving them if either fails.
+    bool camera_ready = camera_init() && inference_wrapper_init();
     g_frame_buffer = heap_caps_malloc(EXPERIMENT_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     g_capture_buffer = heap_caps_malloc(CAMERA_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (g_frame_buffer == NULL || g_capture_buffer == NULL) {
         ESP_LOGE(TAG, "Failed to allocate image frame buffers");
-        heap_caps_free(g_frame_buffer);
-        heap_caps_free(g_capture_buffer);
-        g_frame_buffer = NULL;
-        g_capture_buffer = NULL;
-        vTaskDelete(NULL);
-        return;
+        camera_ready = false;
+    }
+    if (!camera_ready) {
+        ESP_LOGE(TAG, "Camera experiment unavailable; START will report FAILED");
     }
 
-    ESP_LOGI(TAG, "Ready; waiting for laptop START");
+    ESP_LOGI(TAG, "Ready; waiting for laptop START or a USB image upload");
     while (1) {
+        uint32_t upload_seq = 0;
+        if (g_upload_queue != NULL && xQueueReceive(g_upload_queue, &upload_seq, 0) == pdTRUE) {
+            run_upload_sweep(upload_seq);
+            xSemaphoreGive(g_upload_done);
+        }
         uint8_t packet[MESSAGE_MAX_PACKET_SIZE];
         if (lora_available(&g_lora)) {
             int length = lora_receive(&g_lora, packet, sizeof(packet));
@@ -403,8 +632,10 @@ static void edge_task(void* pvParameters) {
                 g_command_id = command.message_id;
                 g_experiment_status = MESSAGE_EXPERIMENT_ACCEPTED;
                 if (send_experiment_status(g_command_id, g_experiment_status)) {
-                    g_experiment_status = run_experiment() ?
+                    g_camera_experiment_running = true;
+                    g_experiment_status = camera_ready && run_experiment() ?
                         MESSAGE_EXPERIMENT_COMPLETE : MESSAGE_EXPERIMENT_FAILED;
+                    g_camera_experiment_running = false;
                 } else {
                     g_experiment_status = MESSAGE_EXPERIMENT_FAILED;
                 }
@@ -486,6 +717,11 @@ void app_main(void) {
 
     // Initialize LED
     led_init();
+
+    // TinyUSB owns the native USB port: CDC 0 = log (from here on), CDC 1 = image upload.
+    if (!usb_upload_init()) {
+        ESP_LOGE(TAG, "USB image upload unavailable; only the camera START path works");
+    }
 
     // Initialize LoRa handler
     if (!lora_init(&g_lora, &g_lora_config)) {

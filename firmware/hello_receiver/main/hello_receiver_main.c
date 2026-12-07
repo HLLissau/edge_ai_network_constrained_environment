@@ -61,7 +61,7 @@ void app_main(void)
 
                 static const char ack[] = "ACK from receiver";
                 vTaskDelay(3);
-                uint32_t wait_ms = lora_duty_cycle_wait_ms(&lora);
+                uint32_t wait_ms = lora_duty_cycle_wait_ms(&lora, sizeof(ack) - 1);
                 if (wait_ms > 0) {
                     vTaskDelay(pdMS_TO_TICKS(wait_ms) + 1);
                 }

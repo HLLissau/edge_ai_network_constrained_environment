@@ -30,33 +30,6 @@ int main(void)
     assert(lora_airtime_us(12, 500000, 5, 8, 0) == -1);
     assert(lora_airtime_us(12, 500000, 5, 8, 256) == -1);
 
-    assert(lora_next_tx_us(1000000, 90000) == 1910000);
-    assert(lora_next_tx_us(1000000, 1) == 1000011);
-    const int64_t hour_us = 3600LL * 1000000;
-    for (int sf = 7; sf <= 12; ++sf) {
-        int64_t start = 0;
-        int64_t total_airtime = 0;
-        unsigned attempt = 0;
-        while (start < hour_us) {
-            // Include short ACKs, full data packets, retries, and TX timeouts.
-            int64_t airtime = lora_airtime_us(sf, 500000, 5, 8,
-                                             attempt % 3 == 0 ? 11 : 255);
-            if (attempt % 19 == 0) {
-                airtime = LORA_TX_TIMEOUT_MS * 1000LL + 20000;
-            }
-            const int64_t end = start + airtime;
-            total_airtime += end < hour_us ? airtime : hour_us - start;
-            start = lora_next_tx_us(end, airtime);
-            ++attempt;
-        }
-        assert(total_airtime <= hour_us / 10);
-        // Even a window crossing a packet boundary has <= one extra bounded TX.
-        assert(hour_us * LORA_PROFILE_DUTY_CYCLE_PERCENT / 100 +
-               LORA_TX_TIMEOUT_MS * 1000LL + 20000 < hour_us / 10);
-    }
-    assert(LORA_ACK_TIMEOUT_MS * 1000LL >
-           lora_next_tx_us(0, lora_airtime_us(12, 500000, 5, 8, 12)) +
-           lora_airtime_us(12, 500000, 5, 8, 11) + 30000);
-    puts("LoRa airtime, PA_BOOST power, and duty scheduler tests passed");
+    puts("LoRa airtime and PA_BOOST power tests passed");
     return 0;
 }

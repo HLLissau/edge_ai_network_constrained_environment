@@ -6,7 +6,9 @@
 
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
+#include "sdkconfig.h"
 #include "lora_airtime.h"
+#include "lora_duty_budget.h"
 
 typedef struct {
     spi_host_device_t spi_host;
@@ -33,8 +35,12 @@ typedef struct {
     gpio_num_t rst_pin;
     bool bus_initialized;
     lora_rfm96w_config_t config;
-    int64_t next_tx_us;
+    lora_duty_budget_t duty;
     int64_t last_tx_started_us;
+    // Running totals since init; callers take differences around a transfer.
+    int64_t duty_wait_us_total;  // blocked in transmit() waiting for duty budget
+    int64_t airtime_us_total;    // calculated time on air of every attempted transmission
+    int64_t tx_busy_us_total;    // TX start until TX_DONE was polled (2-tick granularity)
 } lora_rfm96w_t;
 
 bool lora_rfm96w_init(lora_rfm96w_t *radio, const lora_rfm96w_config_t *config);

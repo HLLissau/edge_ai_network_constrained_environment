@@ -56,6 +56,9 @@ typedef struct {
     size_t length;
     int64_t first_fragment_received_us;
     int64_t last_fragment_received_us;
+    int64_t ack_duty_wait_start_us;  // radio counter snapshots at the first fragment
+    int64_t ack_airtime_start_us;
+    uint16_t duplicate_fragments;
     bool complete;
 } image_transfer_t;
 
@@ -195,6 +198,8 @@ static bool receive_image_fragment(const message_packet_t *message)
         g_image_transfer.message_id = message->message_id;
         g_image_transfer.fragment_count = message->fragment_count;
         g_image_transfer.first_fragment_received_us = esp_timer_get_time();
+        g_image_transfer.ack_duty_wait_start_us = g_lora.radio.duty_wait_us_total;
+        g_image_transfer.ack_airtime_start_us = g_lora.radio.airtime_us_total;
         ESP_LOGI(TAG, "Receiving image %u in %u fragments", message->message_id,
                  message->fragment_count);
     }
@@ -202,6 +207,7 @@ static bool receive_image_fragment(const message_packet_t *message)
     if (g_image_transfer.data != NULL && message->message_id == g_image_transfer.message_id &&
         message->fragment_count == g_image_transfer.fragment_count && message->fragment_index + 1 ==
         g_image_transfer.next_fragment_index) {
+        g_image_transfer.duplicate_fragments++;
         if (!send_fragment_ack(message)) {
             ESP_LOGW(TAG, "Failed to acknowledge duplicate image fragment %u/%u", message->fragment_index + 1,
                      message->fragment_count);
@@ -250,6 +256,7 @@ static bool receive_image_fragment(const message_packet_t *message)
 
 static bool receive_image_metadata(const message_packet_t *message)
 {
+    const int64_t metadata_received_us = esp_timer_get_time();
     message_image_metadata_t metadata;
     if (!message_decode_image_metadata(message, &metadata)) {
         ESP_LOGW(TAG, "Rejected malformed image metadata");
@@ -276,18 +283,28 @@ static bool receive_image_metadata(const message_packet_t *message)
         return false;
     }
 
-    const uint32_t receive_duration_ms =
-        (uint32_t)((g_image_transfer.last_fragment_received_us -
-                    g_image_transfer.first_fragment_received_us) / 1000);
+    const message_receiver_measurements_t receiver = {
+        .receive_duration_ms = (uint32_t)((g_image_transfer.last_fragment_received_us -
+                                           g_image_transfer.first_fragment_received_us) / 1000),
+        .has_timing = true,
+        .metadata_wait_ms = (uint32_t)((metadata_received_us -
+                                        g_image_transfer.last_fragment_received_us) / 1000),
+        .ack_duty_wait_ms = (uint32_t)((g_lora.radio.duty_wait_us_total -
+                                        g_image_transfer.ack_duty_wait_start_us) / 1000),
+        .ack_airtime_ms = (uint32_t)((g_lora.radio.airtime_us_total -
+                                      g_image_transfer.ack_airtime_start_us) / 1000),
+        .duplicate_fragments = g_image_transfer.duplicate_fragments,
+    };
     char json[MESSAGE_MAX_METADATA_SIZE];
     size_t json_length = 0;
     if (!message_format_image_measurements(json, sizeof(json), message->message_id,
-                                           receive_duration_ms, &metadata, &json_length)) {
+                                           &receiver, &metadata, &json_length)) {
         ESP_LOGE(TAG, "Failed to format image measurements for image %u", message->message_id);
         statistics_message_failed();
         return false;
     }
 
+    const int64_t forward_start_us = esp_timer_get_time();
     uint8_t uart_header[MESSAGE_UART_IMAGE_HEADER_SIZE];
     bool forwarded = message_encode_uart_image_header(uart_header, g_image_transfer.message_id,
                                                       g_image_transfer.length, metadata.image_format,
@@ -297,6 +314,18 @@ static bool receive_image_metadata(const message_packet_t *message)
                      usb_cdc_send_bytes((const uint8_t *)json, json_length);
     if (forwarded) {
         usb_cdc_flush();
+        const uint32_t forward_us = (uint32_t)(esp_timer_get_time() - forward_start_us);
+        const uint32_t forwarded_bytes =
+            (uint32_t)(sizeof(uart_header) + g_image_transfer.length + json_length);
+        uint8_t report[MESSAGE_HEADER_SIZE + MESSAGE_FORWARD_REPORT_SIZE];
+        size_t report_length = 0;
+        if (!message_encode_forward_report(report, sizeof(report), g_image_transfer.message_id,
+                                           forward_us, forwarded_bytes, &report_length) ||
+            !usb_cdc_send_bytes(report, report_length)) {
+            ESP_LOGW(TAG, "Failed to send forward report for image %u", g_image_transfer.message_id);
+        } else {
+            usb_cdc_flush();
+        }
         statistics_message_forwarded();
         statistics_uart_success();
         g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);

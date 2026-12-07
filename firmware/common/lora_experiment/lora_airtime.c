@@ -8,13 +8,6 @@ int64_t lora_airtime_us(uint8_t spreading_factor, uint32_t bandwidth_hz,
                                    preamble_symbols, payload_bytes);
 }
 
-int64_t lora_next_tx_us(int64_t tx_end_us, int64_t charged_airtime_us)
-{
-    return tx_end_us +
-        (charged_airtime_us * (100 - LORA_PROFILE_DUTY_CYCLE_PERCENT) +
-         LORA_PROFILE_DUTY_CYCLE_PERCENT - 1) / LORA_PROFILE_DUTY_CYCLE_PERCENT;
-}
-
 bool lora_pa_boost_register(int8_t power_dbm, uint8_t *value)
 {
     if (power_dbm < 2 || power_dbm > 17 || value == NULL) {
