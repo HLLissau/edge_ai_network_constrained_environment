@@ -2,10 +2,12 @@
 
 One laptop is connected to both boards. For every validation image the runner
 uploads the 224x224 big-endian RGB565 frame (ImageWoofTraining/frames.py) to the
-edge lora_experiment firmware (USB CDC port 1). The edge sends the RAW frame and
-JPEG versions at every sweep quality over LoRa. The bridge_v2 receiver reassembles
-each image and forwards it with its timing JSON and a forward report to the laptop
-(USB CDC port 1). Received images can optionally be classified by the cloud model.
+edge lora_experiment firmware (USB CDC port 1). The edge first runs the local path:
+on-device inference and the result packet over LoRa (local.csv). It then sends the RAW
+frame and JPEG versions at every sweep quality over LoRa. The bridge_v2 receiver
+reassembles each image and forwards it with its timing JSON and a forward report to the
+laptop (USB CDC port 1). Received images are decoded and classified by the cloud model one
+at a time, and both steps are timed (transfers.csv).
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ for path in (HERE, ROOT / "ImageWoofTraining", ROOT / "experiments"):
         sys.path.insert(0, str(path))
 
 from frames import model_frame, pack_rgb565_be  # noqa: E402
-from experiment_settings import (DEFAULT_SETTINGS, add_output_arguments, discover_samples,
+from experiment_settings import (DEFAULT_SETTINGS, add_output_arguments, class_names, discover_samples,
                                  effective_settings, prepare_output, setting_path)  # noqa: E402
 import lora_link  # noqa: E402
 
@@ -38,21 +40,33 @@ FRAME_SIZE = 224
 OUTPUT_BASE = HERE / "experiments"
 ACCEPT_RETRIES = 3
 BUSY_RETRY_S = 10.0
+# Converts the reader's perf_counter record times to Unix time, so elapsed time spans resumed runs.
+PERF_TO_UNIX_S = time.time() - time.perf_counter()
 
 EDGE_JSON_FIELDS = ["sender_elapsed_ms", "data_retries", "data_ack_timeouts", "ack_timeout_ms",
-                    "edge_encode_us", "edge_initial_wait_ms", "edge_airtime_ms", "edge_tx_busy_ms",
+                    "edge_initial_wait_ms", "edge_airtime_ms", "edge_tx_busy_ms",
                     "edge_duty_wait_ms", "edge_ack_wait_ms"]
 RECEIVER_JSON_FIELDS = ["transfer_duration_ms", "receiver_metadata_wait_ms", "receiver_ack_duty_wait_ms",
                         "receiver_ack_airtime_ms", "duplicate_fragments"]
-TRANSFER_FIELDS = (["sample", "label", "upload_seq", "variant", "image_id", "format", "jpeg_quality",
+TRANSFER_FIELDS = (["sample", "label", "upload_seq", "variant", "report_unix_s", "image_id", "format", "jpeg_quality",
                     "edge_status", "image_size_bytes", "bpp", "upload_ms", "edge_encode_us", "edge_total_ms"]
                    + EDGE_JSON_FIELDS + RECEIVER_JSON_FIELDS
-                   + ["forward_us", "forward_bytes", "laptop_variant_ms", "received", "prediction", "correct"])
+                   + ["forward_us", "forward_bytes", "laptop_variant_ms", "received", "prediction", "correct",
+                      "cloud_confidence", "cloud_decode_ms", "cloud_infer_ms"])
 METRIC_FIELDS = ["format", "jpeg_quality", "variants", "delivered", "delivery_rate", "mean_image_size_bytes",
                  "mean_bpp", "mean_edge_encode_us", "mean_edge_total_ms", "mean_edge_initial_wait_ms",
                  "mean_edge_airtime_ms", "mean_edge_tx_busy_ms", "mean_edge_duty_wait_ms", "mean_edge_ack_wait_ms",
                  "mean_transfer_duration_ms", "mean_receiver_metadata_wait_ms", "mean_forward_us",
-                 "mean_laptop_variant_ms", "mean_data_retries", "classified", "accuracy"]
+                 "mean_laptop_variant_ms", "mean_data_retries", "classified", "accuracy",
+                 "mean_cloud_decode_ms", "mean_cloud_infer_ms"]
+LOCAL_TIMING_FIELDS = ["edge_capture_us", "edge_resize_us", "edge_preprocess_us", "edge_invoke_us",
+                       "result_initial_wait_us", "result_airtime_us",
+                       "result_duty_wait_us", "result_ack_wait_us", "result_retries", "result_ack_timeouts",
+                       "edge_local_total_us", "forward_us", "laptop_local_ms"]
+LOCAL_FIELDS = (["sample", "label", "upload_seq", "report_unix_s", "result_id", "edge_status", "edge_prediction", "edge_confidence",
+                 "correct", "received"] + LOCAL_TIMING_FIELDS)
+LOCAL_METRIC_FIELDS = (["samples", "delivered", "delivery_rate", "classified", "accuracy"]
+                       + [f"mean_{field}" for field in LOCAL_TIMING_FIELDS])
 
 
 def make_frame(path: Path) -> bytes:
@@ -96,9 +110,11 @@ class Sweep:
         self.seq = seq
         self.upload_ms = 0.0
         self.accepted_at = 0.0
+        self.local: tuple[float, lora_link.LocalReport] | None = None
         self.variants: list[tuple[float, lora_link.VariantReport]] = []
         self.end: lora_link.SweepEnd | None = None
         self.images: dict[int, tuple[float, lora_link.ReceivedImage]] = {}
+        self.results: dict[int, tuple[float, lora_link.BridgePacket]] = {}
         self.forwards: dict[int, lora_link.ForwardReport] = {}
         self.bridge_other: list[lora_link.BridgePacket] = []
 
@@ -107,11 +123,17 @@ class Sweep:
             self.images[record.image_id] = (timestamp, record)
         elif isinstance(record, lora_link.ForwardReport):
             self.forwards[record.image_id] = record
+        elif record.packet_type == lora_link.TYPE_RESULT:
+            self.results.setdefault(record.message_id, (timestamp, record))
         else:
             self.bridge_other.append(record)
 
     def missing_bridge_records(self) -> bool:
         delivered = [report.image_id for _, report in self.variants if report.status == 0]
+        if self.local is not None and self.local[1].status == 0:
+            result_id = self.local[1].result_id
+            if result_id not in self.results or result_id not in self.forwards:
+                return True
         return any(image_id not in self.images or image_id not in self.forwards for image_id in delivered)
 
 
@@ -163,7 +185,14 @@ def upload_and_sweep(edge_port, edge, bridge, seq: int, frame: bytes, accept_tim
             if time.monotonic() >= deadline:
                 raise UploadError(f"No edge report for upload {seq} within {variant_timeout:.0f} s") from None
             continue
-        if isinstance(record, lora_link.VariantReport) and record.seq == seq:
+        if isinstance(record, lora_link.LocalReport) and record.seq == seq:
+            sweep.local = (timestamp, record)
+            deadline = time.monotonic() + variant_timeout
+            log(f"  local: id={record.result_id} status="
+                f"{lora_link.LOCAL_STATUS.get(record.status, record.status)} class={record.class_index} "
+                f"conf={record.confidence_per_mille / 1000:.3f} invoke={record.invoke_us / 1000:.1f} ms "
+                f"total={record.total_us / 1000:.1f} ms")
+        elif isinstance(record, lora_link.VariantReport) and record.seq == seq:
             sweep.variants.append((timestamp, record))
             deadline = time.monotonic() + variant_timeout
             log(f"  variant {len(sweep.variants)}: id={record.image_id} fmt={record.image_format} "
@@ -191,9 +220,49 @@ def wait_for(reader, predicate, timeout: float, what: str):
             return item
 
 
+def unix_time(perf_time: float) -> str:
+    return f"{perf_time + PERF_TO_UNIX_S:.3f}"
+
+
+def local_row(sample: str, label: str, sweep: Sweep, names: list[str]) -> dict:
+    """The local path of one upload: on-device inference and the result packet over LoRa."""
+    row = {field: "" for field in LOCAL_FIELDS}
+    row.update({"sample": sample, "label": label, "upload_seq": sweep.seq, "edge_status": "missing",
+                "received": 0})
+    if sweep.local is None:
+        return row
+    report_time, report = sweep.local
+    row.update({
+        "report_unix_s": unix_time(report_time), "result_id": report.result_id, "edge_status": lora_link.LOCAL_STATUS.get(report.status, report.status),
+        "edge_preprocess_us": report.preprocess_us, "edge_invoke_us": report.invoke_us,
+        "result_initial_wait_us": report.initial_wait_us, "result_airtime_us": report.airtime_us,
+        "result_duty_wait_us": report.duty_wait_us, "result_ack_wait_us": report.ack_wait_us,
+        "result_retries": report.retries, "result_ack_timeouts": report.ack_timeouts,
+        "edge_local_total_us": report.total_us,
+        **{f"edge_{name}_us": "" if value == lora_link.NOT_MEASURED else value
+           for name, value in (("capture", report.capture_us), ("resize", report.resize_us))},
+    })
+    if report.status != 1:
+        prediction = names[report.class_index] if report.class_index < len(names) else ""
+        row.update({"edge_prediction": prediction, "edge_confidence": f"{report.confidence_per_mille / 1000:.3f}",
+                    "correct": int(prediction == label)})
+    arrival = sweep.results.get(report.result_id)
+    if arrival is not None:
+        timestamp, packet = arrival
+        try:
+            row["edge_prediction"] = lora_link.decode_result(packet.payload)[0]
+            row["correct"] = int(row["edge_prediction"] == label)
+        except ValueError:
+            pass
+        forward = sweep.forwards.get(report.result_id)
+        row.update({"received": 1, "forward_us": forward.forward_us if forward else "",
+                    "laptop_local_ms": f"{(timestamp - sweep.accepted_at) * 1000:.3f}"})
+    return row
+
+
 def sweep_rows(sample: str, label: str, sweep: Sweep) -> tuple[list[dict], list[lora_link.ReceivedImage]]:
     rows, images = [], []
-    previous = sweep.accepted_at
+    previous = sweep.local[0] if sweep.local is not None else sweep.accepted_at
     for index, (report_time, report) in enumerate(sweep.variants):
         image_time, image = sweep.images.get(report.image_id, (None, None))
         forward = sweep.forwards.get(report.image_id)
@@ -201,7 +270,7 @@ def sweep_rows(sample: str, label: str, sweep: Sweep) -> tuple[list[dict], list[
         is_raw = report.image_format == lora_link.FORMAT_RAW
         row = {
             "sample": sample, "label": label, "upload_seq": sweep.seq, "variant": index,
-            "image_id": report.image_id, "format": "RAW" if is_raw else "JPEG",
+            "report_unix_s": unix_time(report_time), "image_id": report.image_id, "format": "RAW" if is_raw else "JPEG",
             "jpeg_quality": "" if is_raw else report.quality,
             "edge_status": lora_link.VARIANT_STATUS.get(report.status, report.status),
             "image_size_bytes": report.image_size,
@@ -213,6 +282,7 @@ def sweep_rows(sample: str, label: str, sweep: Sweep) -> tuple[list[dict], list[
             "forward_bytes": forward.forwarded_bytes if forward else "",
             "laptop_variant_ms": f"{(image_time - previous) * 1000:.3f}" if image_time is not None else "",
             "received": int(image is not None), "prediction": "", "correct": "",
+            "cloud_confidence": "", "cloud_decode_ms": "", "cloud_infer_ms": "",
         }
         rows.append(row)
         images.append(image)
@@ -221,23 +291,25 @@ def sweep_rows(sample: str, label: str, sweep: Sweep) -> tuple[list[dict], list[
 
 
 def classify(rows: list[dict], images: list, classifier) -> None:
-    indices = [i for i, image in enumerate(images) if image is not None]
-    if classifier is None or not indices:
+    """Decodes and classifies each received image on its own, timing both steps as a server would."""
+    if classifier is None:
         return
-    arrays = []
-    for i in indices:
+    for row, image in zip(rows, images):
+        if image is None:
+            continue
+        started = time.perf_counter()
         try:
-            arrays.append(received_rgb(images[i]))
+            array = received_rgb(image)
         except (ValueError, OSError) as error:
-            rows[i]["prediction"] = f"decode_error: {error}"
-            arrays.append(None)
-    valid = [(i, array) for i, array in zip(indices, arrays) if array is not None]
-    if not valid:
-        return
-    predictions = classifier.predict([array for _, array in valid])
-    for (i, _), (name, _) in zip(valid, predictions):
-        rows[i]["prediction"] = name
-        rows[i]["correct"] = int(name == rows[i]["label"])
+            row["prediction"] = f"decode_error: {error}"
+            continue
+        decoded = time.perf_counter()
+        name, scores = classifier.predict([array])[0]
+        finished = time.perf_counter()
+        row.update({"prediction": name, "correct": int(name == row["label"]),
+                    "cloud_confidence": f"{max(scores):.4f}",
+                    "cloud_decode_ms": f"{(decoded - started) * 1000:.3f}",
+                    "cloud_infer_ms": f"{(finished - decoded) * 1000:.3f}"})
 
 
 def summarize(rows: list[dict]) -> list[dict]:
@@ -269,15 +341,38 @@ def summarize(rows: list[dict]) -> list[dict]:
                 "laptop_variant_ms", "data_retries")},
             "classified": len(classified),
             "accuracy": f"{sum(int(item['correct']) for item in classified) / len(classified):.4f}" if classified else "",
+            "mean_cloud_decode_ms": mean(classified, "cloud_decode_ms"),
+            "mean_cloud_infer_ms": mean(classified, "cloud_infer_ms"),
         })
     return metrics
 
 
-def read_rows(path: Path) -> list[dict]:
+def mean_of(items: list[dict], field: str) -> str:
+    values = [float(item[field]) for item in items if item.get(field) not in ("", None)]
+    return f"{sum(values) / len(values):.3f}" if values else ""
+
+
+def summarize_local(rows: list[dict]) -> list[dict]:
+    delivered = [row for row in rows if str(row["received"]) == "1"]
+    classified = [row for row in rows if row.get("correct") not in ("", None)]
+    return [{
+        "samples": len(rows), "delivered": len(delivered),
+        "delivery_rate": f"{len(delivered) / len(rows):.4f}" if rows else "",
+        "classified": len(classified),
+        "accuracy": f"{sum(int(row['correct']) for row in classified) / len(classified):.4f}" if classified else "",
+        **{f"mean_{field}": mean_of(delivered, field) for field in LOCAL_TIMING_FIELDS},
+    }]
+
+
+def read_rows(path: Path, fields: list[str] | None = None) -> list[dict]:
     if not path.exists():
         return []
     with path.open(newline="", encoding="utf-8") as handle:
-        return list(csv.DictReader(handle))
+        reader = csv.DictReader(handle)
+        if fields is not None and reader.fieldnames != fields:
+            raise SystemExit(f"{path} has different columns from this version of the runner; "
+                             "start a new run with --run instead of resuming it")
+        return list(reader)
 
 
 def write_csv(path: Path, fields: list[str], rows: list[dict]) -> None:
@@ -287,10 +382,10 @@ def write_csv(path: Path, fields: list[str], rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
-def append_rows(path: Path, rows: list[dict]) -> None:
+def append_rows(path: Path, fields: list[str], rows: list[dict]) -> None:
     new = not path.exists()
     with path.open("a", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=TRANSFER_FIELDS)
+        writer = csv.DictWriter(handle, fieldnames=fields)
         if new:
             writer.writeheader()
         writer.writerows(rows)
@@ -322,8 +417,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     add_output_arguments(parser)
     parser.add_argument("--input", type=Path, help="Labelled image folder (default: dataset in the settings)")
     parser.add_argument("--limit-per-class", type=positive_integer, help="Upload at most N images per class")
-    parser.add_argument("--batch-size", type=positive_integer, default=16, help="Cloud classifier batch size")
-    parser.add_argument("--skip-cloud", action="store_true", help="Do not classify the received images")
+    parser.add_argument("--skip-cloud", action="store_true", help="Do not decode and classify the received images")
     parser.add_argument("--accept-timeout", type=float, default=30.0,
                         help="Seconds to wait for the edge to accept an upload")
     parser.add_argument("--variant-timeout", type=float, default=4 * 3600.0,
@@ -342,6 +436,9 @@ def run(args: argparse.Namespace, open_serial=open_port, classifier_factory=None
     settings = effective_settings(args.settings)
     input_dir = (args.input or setting_path(settings["dataset"])).resolve()
     samples = select_samples(discover_samples(input_dir, settings), args.limit_per_class)
+    output = prepare_output(args, OUTPUT_BASE)
+    rows = read_rows(output / "transfers.csv", TRANSFER_FIELDS)
+    local_rows = read_rows(output / "local.csv", LOCAL_FIELDS)
     edge_port = open_serial(args.edge_port)
     try:
         bridge_port = open_serial(args.bridge_port)
@@ -349,16 +446,17 @@ def run(args: argparse.Namespace, open_serial=open_port, classifier_factory=None
         edge_port.close()
         raise
     try:
-        return run_with_ports(args, settings, input_dir, samples, edge_port, bridge_port, classifier_factory, log)
+        return run_with_ports(args, settings, input_dir, samples, output, rows, local_rows, edge_port, bridge_port,
+                              classifier_factory, log)
     finally:
         edge_port.close()
         bridge_port.close()
 
 
-def run_with_ports(args, settings, input_dir, samples, edge_port, bridge_port, classifier_factory, log) -> Path:
-    output = prepare_output(args, OUTPUT_BASE)
+def run_with_ports(args, settings, input_dir, samples, output, rows, local_rows, edge_port, bridge_port,
+                   classifier_factory, log) -> Path:
     transfers = output / "transfers.csv"
-    rows = read_rows(transfers)
+    local = output / "local.csv"
     done = {row["sample"] for row in rows}
     pending = [(path, label) for path, label in samples if str(path.relative_to(input_dir)) not in done]
     log(f"{len(samples)} samples, {len(samples) - len(pending)} already done, writing to {output}")
@@ -368,7 +466,9 @@ def run_with_ports(args, settings, input_dir, samples, edge_port, bridge_port, c
         if classifier_factory is None:
             from cloud_classifier import CloudClassifier
             classifier_factory = CloudClassifier
-        classifier = classifier_factory(args.batch_size, settings)
+        classifier = classifier_factory(1, settings)
+        classifier.predict([np.zeros((FRAME_SIZE, FRAME_SIZE, 3), dtype=np.uint8)])  # keep warm-up out of timings
+    names = class_names(settings)
 
     seq = max((int(row["upload_seq"]) for row in rows), default=0)
     edge = lora_link.SerialReader(edge_port, lora_link.EdgeStreamParser(), "edge-reader")
@@ -382,7 +482,10 @@ def run_with_ports(args, settings, input_dir, samples, edge_port, bridge_port, c
                                      args.variant_timeout, args.bridge_grace, log)
             new_rows, images = sweep_rows(sample, label, sweep)
             classify(new_rows, images, classifier)
-            append_rows(transfers, new_rows)
+            new_local = local_row(sample, label, sweep, names)
+            append_rows(local, LOCAL_FIELDS, [new_local])
+            local_rows.append(new_local)
+            append_rows(transfers, TRANSFER_FIELDS, new_rows)
             rows.extend(new_rows)
             log(f"  sweep done: {sweep.end.delivered}/{len(sweep.variants)} delivered in {sweep.end.total_ms} ms")
     finally:
@@ -390,6 +493,9 @@ def run_with_ports(args, settings, input_dir, samples, edge_port, bridge_port, c
         bridge.close()
         if rows:
             write_csv(output / "metrics.csv", METRIC_FIELDS, summarize(rows))
+        if local_rows:
+            write_csv(output / "local_metrics.csv", LOCAL_METRIC_FIELDS, summarize_local(local_rows))
+        if rows:
             (output / "run.json").write_text(json.dumps({
                 "edge_port": args.edge_port, "bridge_port": args.bridge_port, "input": str(input_dir),
                 "limit_per_class": args.limit_per_class, "samples": len(samples),

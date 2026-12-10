@@ -65,6 +65,8 @@ typedef struct {
 static image_transfer_t g_image_transfer = {0};
 static uint16_t g_last_completed_image_id = 0;
 static bool g_has_completed_image = false;
+static uint16_t g_last_result_id = 0;
+static bool g_has_forwarded_result = false;
 static uint8_t g_usb_command[MESSAGE_HEADER_SIZE];
 static size_t g_usb_command_length = 0;
 static bool g_start_pending = false;
@@ -161,18 +163,40 @@ static bool send_fragment_ack(const message_packet_t *message)
 
 static bool forward_result_packet(const uint8_t *packet, size_t packet_length, const message_packet_t *message)
 {
+    // A retransmitted result whose ACK was lost is acknowledged again but not forwarded twice.
+    if (g_has_forwarded_result && message->message_id == g_last_result_id) {
+        return send_fragment_ack(message);
+    }
+
+    const int64_t forward_start_us = esp_timer_get_time();
     if (!usb_cdc_send_bytes(packet, packet_length)) {
         statistics_message_failed();
         statistics_uart_failure();
         ESP_LOGE(TAG, "Failed to forward inference result");
         return false;
     }
+    usb_cdc_flush();
+    const uint32_t forward_us = (uint32_t)(esp_timer_get_time() - forward_start_us);
+    uint8_t report[MESSAGE_HEADER_SIZE + MESSAGE_FORWARD_REPORT_SIZE];
+    size_t report_length = 0;
+    if (!message_encode_forward_report(report, sizeof(report), message->message_id, forward_us,
+                                       (uint32_t)packet_length, &report_length) ||
+        !usb_cdc_send_bytes(report, report_length)) {
+        ESP_LOGW(TAG, "Failed to send forward report for result %u", message->message_id);
+    } else {
+        usb_cdc_flush();
+    }
 
     statistics_message_forwarded();
     statistics_uart_success();
     g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
+    g_last_result_id = message->message_id;
+    g_has_forwarded_result = true;
     ESP_LOGI(TAG, "Forwarded inference result %u (%u bytes)", message->message_id,
              message->payload_length);
+    if (!send_fragment_ack(message)) {
+        ESP_LOGW(TAG, "Failed to acknowledge result %u", message->message_id);
+    }
     led_blink(1, 50);
     return true;
 }
@@ -189,6 +213,8 @@ static bool receive_image_fragment(const message_packet_t *message)
     if (message->fragment_index == 0 &&
         (g_image_transfer.data == NULL || message->message_id != g_image_transfer.message_id)) {
         reset_image_transfer();
+        // Message IDs restart when the edge reboots, so only the result just before an image is deduplicated.
+        g_has_forwarded_result = false;
         g_image_transfer.data = malloc(MESSAGE_MAX_IMAGE_SIZE);
         if (g_image_transfer.data == NULL) {
             ESP_LOGE(TAG, "Failed to allocate %u-byte image buffer", MESSAGE_MAX_IMAGE_SIZE);
@@ -394,6 +420,7 @@ static void poll_usb_commands(void)
         g_start_retry_us = 0;
         reset_image_transfer();
         g_has_completed_image = false;
+        g_has_forwarded_result = false;
         ESP_LOGI(TAG, "Relaying laptop START %u", g_command_id);
     }
 }

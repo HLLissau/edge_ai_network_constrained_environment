@@ -71,10 +71,12 @@ static uint16_t g_message_id = 0;
 static lora_handler_t g_lora = {0};
 static uint8_t *g_frame_buffer = NULL;
 static uint8_t *g_capture_buffer = NULL;
+static bool g_camera_ok = false;
 static bool g_has_command = false;
 static uint16_t g_command_id = 0;
 static message_experiment_status_t g_experiment_status = MESSAGE_EXPERIMENT_FAILED;
 static volatile bool g_camera_experiment_running = false;
+static bool g_model_ready = false;
 static uint8_t *g_upload_frame = NULL;
 static StreamBufferHandle_t g_usb_rx_stream = NULL;
 static volatile uint32_t g_usb_rx_dropped_bytes = 0;
@@ -337,6 +339,8 @@ static bool send_image(const uint8_t *image_data, size_t image_size, message_ima
         return false;
     }
 
+    // Let the receiver return to its RX loop after the final fragment ACK.
+    vTaskDelay(3);
     bool metadata_acknowledged = false;
     for (uint8_t attempt = 0; attempt < MAX_RETRY_ATTEMPTS; ++attempt) {
         if (send_packet(metadata_packet, metadata_packet_length) &&
@@ -364,18 +368,81 @@ static bool send_image(const uint8_t *image_data, size_t image_size, message_ima
     return true;
 }
 
-static const uint8_t k_jpeg_qualities[] = {100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 8, 6, 4, 2};
-#define SWEEP_VARIANT_COUNT (1 + sizeof(k_jpeg_qualities) / sizeof(k_jpeg_qualities[0]))
+// Sends one inference result with stop-and-wait ACK, timed like an image: the initial wait
+// (including any duty-cycle wait) ends at the first transmission, duty_wait covers retries.
+static bool send_result(const char *label, float confidence, upload_local_report_t *report)
+{
+    uint8_t packet[MESSAGE_MAX_PACKET_SIZE];
+    size_t packet_length = 0;
+    const uint16_t result_id = ++g_message_id;
+    report->result_id = result_id;
+    if (!message_encode_result(packet, sizeof(packet), result_id, label, accuracy_to_per_mille(confidence),
+                               &packet_length)) {
+        ESP_LOGE(TAG, "Failed to encode result packet");
+        g_messages_failed++;
+        return false;
+    }
+
+    const lora_rfm96w_t *radio = &g_lora.radio;
+    const int64_t prepared_us = esp_timer_get_time();
+    const int64_t airtime_start_us = radio->airtime_us_total;
+    int64_t duty_wait_start_us = radio->duty_wait_us_total;
+    int64_t transfer_start_us = 0;
+    int64_t ack_wait_us = 0;
+    bool acknowledged = false;
+    for (uint8_t attempt = 0; attempt < MAX_RETRY_ATTEMPTS && !acknowledged; ++attempt) {
+        if (attempt > 0) {
+            report->retries++;
+        }
+        const bool transmitted = send_packet(packet, packet_length);
+        if (transfer_start_us == 0 && radio->last_tx_started_us >= prepared_us) {
+            transfer_start_us = radio->last_tx_started_us;
+            duty_wait_start_us = radio->duty_wait_us_total;
+        }
+        if (transmitted) {
+            const int64_t ack_wait_start_us = esp_timer_get_time();
+            acknowledged = wait_for_fragment_ack(result_id, 0, 1);
+            ack_wait_us += esp_timer_get_time() - ack_wait_start_us;
+            if (!acknowledged) {
+                report->ack_timeouts++;
+                ESP_LOGW(TAG, "Retrying result %u (%u/%u)", result_id, attempt + 1, MAX_RETRY_ATTEMPTS);
+            }
+        }
+    }
+
+    report->initial_wait_us = transfer_start_us == 0 ? 0 : (uint32_t)(transfer_start_us - prepared_us);
+    report->airtime_us = (uint32_t)(radio->airtime_us_total - airtime_start_us);
+    report->duty_wait_us = (uint32_t)(radio->duty_wait_us_total - duty_wait_start_us);
+    report->ack_wait_us = (uint32_t)ack_wait_us;
+    if (!acknowledged) {
+        ESP_LOGE(TAG, "Result %u was not acknowledged", result_id);
+        return false;
+    }
+    ESP_LOGI(TAG, "Result %u delivered: initial wait %lu us, airtime %lu us, ACK wait %lu us, retries %u",
+             result_id, (unsigned long)report->initial_wait_us, (unsigned long)report->airtime_us,
+             (unsigned long)report->ack_wait_us, report->retries);
+    led_blink(1, 50);
+    return true;
+}
+
+// Quality 0 is the RAW frame. LORA_EXP_ONLY_QUALITY (CMake cache variable) builds a firmware
+// that sends only that variant, e.g. to repeat a single failed sweep entry.
+#ifdef LORA_EXP_ONLY_QUALITY
+static const uint8_t k_sweep_qualities[] = {LORA_EXP_ONLY_QUALITY};
+#else
+static const uint8_t k_sweep_qualities[] = {0, 100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 8, 6, 4, 2};
+#endif
+#define SWEEP_VARIANT_COUNT (sizeof(k_sweep_qualities) / sizeof(k_sweep_qualities[0]))
 
 typedef void (*variant_done_cb_t)(const upload_variant_report_t *report, void *context);
 
-// Sends the RAW frame and every JPEG quality; returns how many variants were delivered.
+// Sends every sweep variant (RAW and JPEG qualities); returns how many were delivered.
 static uint8_t send_image_sweep(uint8_t *frame, variant_done_cb_t on_variant, void *context)
 {
     uint8_t delivered = 0;
     for (size_t i = 0; i < SWEEP_VARIANT_COUNT; ++i) {
-        const bool is_raw = i == 0;
-        const uint8_t quality = is_raw ? 0 : k_jpeg_qualities[i - 1];
+        const uint8_t quality = k_sweep_qualities[i];
+        const bool is_raw = quality == 0;
         upload_variant_report_t report = {
             .format = is_raw ? MESSAGE_IMAGE_FORMAT_RAW : MESSAGE_IMAGE_FORMAT_JPEG,
             .jpeg_quality = quality,
@@ -431,19 +498,10 @@ static bool run_experiment(void) {
     const char *label = inference_success && inference_result.class_name != NULL ?
                         inference_result.class_name : "InferenceError";
     float accuracy = inference_success ? inference_result.accuracy : 0.0f;
-    uint8_t result_packet[MESSAGE_MAX_PACKET_SIZE];
-    size_t packet_length = 0;
-    if (!message_encode_result(result_packet, sizeof(result_packet), ++g_message_id, label,
-                               accuracy_to_per_mille(accuracy), &packet_length)) {
-        ESP_LOGE(TAG, "Failed to encode result packet");
-        g_messages_failed++;
-        return false;
-    }
+    upload_local_report_t result_report = {0};
     ESP_LOGI(TAG, "Sending inference result");
-    if (send_packet(result_packet, packet_length)) {
-        led_blink(1, 50);
-    } else {
-        ESP_LOGE(TAG, "LoRa transmit failed");
+    if (!send_result(label, accuracy, &result_report)) {
+        ESP_LOGE(TAG, "Inference result was not delivered");
         success = false;
     }
 
@@ -496,10 +554,65 @@ static void report_upload_variant(const upload_variant_report_t *report, void *c
     }
 }
 
+// Local path: on-device inference on the uploaded frame, then the result packet over LoRa.
+// Times stages 1-2 (capture and resize) on a live camera frame. The result is discarded: the local
+// path and the sweep use the uploaded frame, so every run sees the same dataset image.
+static void measure_capture_and_resize(upload_local_report_t *report)
+{
+    report->capture_us = UPLOAD_NOT_MEASURED;
+    report->resize_us = UPLOAD_NOT_MEASURED;
+    if (!g_camera_ok) {
+        return;
+    }
+    // The driver keeps one frame buffer, which may hold a frame captured long ago; drop it so the
+    // timed capture waits for a fresh frame as a triggered capture would.
+    if (!camera_capture_frame(g_capture_buffer)) {
+        ESP_LOGW(TAG, "Camera capture failed; capture and resize not measured");
+        return;
+    }
+    const int64_t capture_start_us = esp_timer_get_time();
+    if (!camera_capture_frame(g_capture_buffer)) {
+        ESP_LOGW(TAG, "Camera capture failed; capture and resize not measured");
+        return;
+    }
+    const int64_t resize_start_us = esp_timer_get_time();
+    experiment_frame_resize(g_capture_buffer, g_frame_buffer);
+    const int64_t resize_end_us = esp_timer_get_time();
+    report->capture_us = (uint32_t)(resize_start_us - capture_start_us);
+    report->resize_us = (uint32_t)(resize_end_us - resize_start_us);
+    ESP_LOGI(TAG, "Capture %lu us, resize %lu us", (unsigned long)report->capture_us,
+             (unsigned long)report->resize_us);
+}
+
+static void run_upload_local_path(uint32_t seq)
+{
+    upload_local_report_t report = {.status = UPLOAD_LOCAL_DELIVERED};
+    measure_capture_and_resize(&report);
+    const int64_t start_us = esp_timer_get_time();
+    inference_result_t result = {0};
+    if (!g_model_ready || !inference_wrapper_run(g_upload_frame, &result)) {
+        ESP_LOGE(TAG, "Upload %lu: on-device inference failed", (unsigned long)seq);
+        report.status = UPLOAD_LOCAL_INFERENCE_FAILED;
+    } else if (!send_result(result.class_name, result.accuracy, &report)) {
+        report.status = UPLOAD_LOCAL_LORA_FAILED;
+    }
+    report.class_index = result.class_index;
+    report.confidence_per_mille = accuracy_to_per_mille(result.accuracy);
+    report.preprocess_us = result.preprocess_us;
+    report.invoke_us = result.invoke_us;
+    report.total_us = (uint32_t)(esp_timer_get_time() - start_us);
+    uint8_t record[UPLOAD_LOCAL_SIZE];
+    upload_encode_local(record, seq, &report);
+    if (!usb_write_all(record, sizeof(record))) {
+        ESP_LOGW(TAG, "Upload %lu: LOC1 not delivered over USB", (unsigned long)seq);
+    }
+}
+
 static void run_upload_sweep(uint32_t seq)
 {
-    ESP_LOGI(TAG, "Upload %lu: sending RAW + %u JPEG variants over LoRa", (unsigned long)seq,
-             (unsigned)(SWEEP_VARIANT_COUNT - 1));
+    run_upload_local_path(seq);
+    ESP_LOGI(TAG, "Upload %lu: sending %u image variants over LoRa", (unsigned long)seq,
+             (unsigned)SWEEP_VARIANT_COUNT);
     const int64_t start_us = esp_timer_get_time();
     const uint8_t delivered = send_image_sweep(g_upload_frame, report_upload_variant, &seq);
     uint8_t record[UPLOAD_END_SIZE];
@@ -600,18 +713,27 @@ static bool usb_upload_init(void)
 static void edge_task(void* pvParameters) {
     (void)pvParameters;
     // Uploaded frames need neither the camera nor the model, so keep serving them if either fails.
-    bool camera_ready = camera_init() && inference_wrapper_init();
+    const bool camera_ok = camera_init();
+    g_model_ready = inference_wrapper_init();
+    if (!g_model_ready) {
+        ESP_LOGE(TAG, "ImageWoof model unavailable; uploads report the local path as failed");
+    }
+    bool camera_ready = camera_ok && g_model_ready;
     g_frame_buffer = heap_caps_malloc(EXPERIMENT_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     g_capture_buffer = heap_caps_malloc(CAMERA_FRAME_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (g_frame_buffer == NULL || g_capture_buffer == NULL) {
         ESP_LOGE(TAG, "Failed to allocate image frame buffers");
         camera_ready = false;
     }
+    g_camera_ok = camera_ok && g_frame_buffer != NULL && g_capture_buffer != NULL;
     if (!camera_ready) {
         ESP_LOGE(TAG, "Camera experiment unavailable; START will report FAILED");
     }
 
     ESP_LOGI(TAG, "Ready; waiting for laptop START or a USB image upload");
+#ifdef LORA_EXP_ONLY_QUALITY
+    ESP_LOGW(TAG, "Single-variant build: sweeps send only quality %u (0 = RAW)", (unsigned)LORA_EXP_ONLY_QUALITY);
+#endif
     while (1) {
         uint32_t upload_seq = 0;
         if (g_upload_queue != NULL && xQueueReceive(g_upload_queue, &upload_seq, 0) == pdTRUE) {

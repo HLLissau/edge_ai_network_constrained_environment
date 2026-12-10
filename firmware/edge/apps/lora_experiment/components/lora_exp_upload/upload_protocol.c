@@ -25,6 +25,25 @@ void upload_encode_accept(uint8_t out[UPLOAD_ACCEPT_SIZE], uint32_t seq, upload_
     out[9] = variant_count;
 }
 
+void upload_encode_local(uint8_t out[UPLOAD_LOCAL_SIZE], uint32_t seq, const upload_local_report_t *report)
+{
+    memset(out, 0, UPLOAD_LOCAL_SIZE);
+    memcpy(out, "LOC1", 4);
+    write_u32(&out[4], seq);
+    write_u16(&out[8], report->result_id);
+    out[10] = (uint8_t)report->status;
+    out[11] = report->class_index;
+    write_u16(&out[12], report->confidence_per_mille);
+    out[14] = report->retries;
+    out[15] = report->ack_timeouts;
+    const uint32_t values[] = {report->preprocess_us, report->invoke_us, report->initial_wait_us,
+                               report->airtime_us, report->duty_wait_us, report->ack_wait_us,
+                               report->total_us, report->capture_us, report->resize_us};
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
+        write_u32(&out[16 + 4 * i], values[i]);
+    }
+}
+
 void upload_encode_variant(uint8_t out[UPLOAD_VARIANT_SIZE], uint32_t seq,
                            const upload_variant_report_t *report)
 {

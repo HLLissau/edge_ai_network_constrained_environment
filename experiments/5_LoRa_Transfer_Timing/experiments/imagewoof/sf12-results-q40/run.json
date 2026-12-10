@@ -1,0 +1,8 @@
+{
+  "edge_port": "COM10",
+  "bridge_port": "COM8",
+  "input": "C:\\Users\\Harald\\.copilot\\session-state\\cdfb3ee6-2e71-4bc5-8099-7d6cce0c326c\\files\\sf12-one-image",
+  "limit_per_class": null,
+  "samples": 1,
+  "cloud": true
+}

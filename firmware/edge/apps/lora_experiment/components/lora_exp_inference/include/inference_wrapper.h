@@ -26,6 +26,9 @@ extern "C" {
 typedef struct {
     const char* class_name;   // Name of the predicted class
     float accuracy;          // Confidence score (0.0 to 1.0)
+    uint8_t class_index;     // Index into the ImageWoof class list
+    uint32_t preprocess_us;  // RGB565 frame to quantized input tensor
+    uint32_t invoke_us;      // Interpreter invoke and softmax
 } inference_result_t;
 
 // ============================================================================

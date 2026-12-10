@@ -20,6 +20,10 @@ ACCEPT_BYTES = bytes([*b"UPL1", 0x04, 0x03, 0x02, 0x01, 2, 15, 0, 0])
 VARIANT_BYTES = bytes([*b"VAR1", 7, 0, 0, 0, 0xEF, 0xBE, 2, 90, 2, 0, 0, 0,
                        0x00, 0x88, 0x01, 0x00, 0x44, 0x33, 0x22, 0x11, 0xD0, 0xC0, 0xB0, 0xA0])
 END_BYTES = bytes([*b"END1", 7, 0, 0, 0, 3, 14, 0, 0, 0xA0, 0xBB, 0x0D, 0x00])
+LOCAL_BYTES = bytes([*b"LOC1", 7, 0, 0, 0, 0x34, 0x12, 2, 9, 0x69, 0x03, 1, 2,
+                     0x04, 0x03, 0x02, 0x01, 0x08, 0x07, 0x06, 0x05, 0x0A, 0x00, 0x00, 0x00,
+                     0x40, 0x4B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xBB, 0x4B, 0x4C, 0x00,
+                     0xD0, 0xC0, 0xB0, 0xA0, 0x40, 0xE2, 0x01, 0x00, 0xFF, 0xFF, 0xFF, 0xFF])
 
 
 def feed_bytewise(parser, data: bytes) -> list:
@@ -31,12 +35,20 @@ def feed_bytewise(parser, data: bytes) -> list:
 
 def test_edge_parser_matches_firmware_golden_bytes_split_and_with_garbage():
     records = feed_bytewise(lora_link.EdgeStreamParser(), b"I (12) log UPL" + ACCEPT_BYTES + b"\x00junk"
-                            + VARIANT_BYTES + END_BYTES)
+                            + LOCAL_BYTES + VARIANT_BYTES + END_BYTES)
     assert records == [
         lora_link.Accept(0x01020304, lora_link.UPLOAD_BAD_CRC, 15),
+        lora_link.LocalReport(7, 0x1234, 2, 9, 873, 1, 2, 0x01020304, 0x05060708, 10, 19264, 0, 5000123,
+                              0xA0B0C0D0, 123456, lora_link.NOT_MEASURED),
         lora_link.VariantReport(7, 0xBEEF, 2, 90, 2, 100352, 0x11223344, 0xA0B0C0D0),
         lora_link.SweepEnd(7, 3, 14, 900000),
     ]
+
+
+def test_decode_result_payload():
+    assert lora_link.decode_result(bytes([6]) + b"Beagle" + b"\x03\x69") == ("Beagle", 873)
+    with pytest.raises(ValueError):
+        lora_link.decode_result(bytes([7]) + b"Beagle" + b"\x03\x69")
 
 
 def test_frame_request_header_and_size_check():
@@ -71,8 +83,13 @@ def test_bridge_parser_reads_images_forward_reports_and_resyncs():
     ]
 
 
+def result_packet(result_id: int, label: str, per_mille: int) -> bytes:
+    payload = bytes([len(label)]) + label.encode() + struct.pack(">H", per_mille)
+    return lora_link.LR_HEADER.pack(b"LR", 2, 1, result_id, 0, 1, len(payload)) + payload
+
+
 class FakeEdgePort:
-    """Answers an IMG1 upload with an accept, one delivered RAW variant, one failed JPEG and an end."""
+    """Answers an IMG1 upload with an accept, the local path, one delivered RAW variant, one failed JPEG and an end."""
 
     def __init__(self, bridge):
         self.bridge = bridge
@@ -89,6 +106,11 @@ class FakeEdgePort:
             del self.written[:16 + lora_link.FRAME_BYTES]
             image_id = 40 + seq * 2
             self.outgoing += struct.pack("<4sIBBH", b"UPL1", seq, 0, 2, 0)
+            result_id = image_id - 1
+            self.bridge.outgoing += result_packet(result_id, "Shih-Tzu", 812)
+            self.bridge.outgoing += forward_packet(result_id, 300, 23)
+            self.outgoing += lora_link.LOCAL.pack(b"LOC1", seq, result_id, 0, 0, 812, 0, 0, 2000, 400000, 5,
+                                                  19000, 0, 60000, 480000, 70000, lora_link.NOT_MEASURED)
             self.bridge.outgoing += forward_packet(image_id, 900, len(frame) + 600)
             self.bridge.outgoing += lu_packet(image_id, 1, 0, frame, {
                 "transfer_duration_ms": 5000, "edge_duty_wait_ms": 12, "data_retries": 1})
@@ -125,10 +147,12 @@ class FakeBridgePort(FakeEdgePort):
 class FakeClassifier:
     def __init__(self, batch_size, settings):
         self.label = settings["classes"][0]["name"]
+        self.calls = 0
 
     def predict(self, images):
-        assert all(image.shape == (224, 224, 3) for image in images)
-        return [(self.label, [1.0]) for _ in images]
+        assert len(images) == 1 and images[0].shape == (224, 224, 3)
+        self.calls += 1
+        return [(self.label, [0.9, 0.1])]
 
 
 def test_runner_uploads_collects_timings_classifies_and_resumes(tmp_path):
@@ -155,11 +179,28 @@ def test_runner_uploads_collects_timings_classifies_and_resumes(tmp_path):
     assert raw["edge_duty_wait_ms"] == "12" and raw["forward_us"] == "900"
     assert raw["correct"] == "1" and raw["laptop_variant_ms"] != ""
     assert raw["bpp"] == "16.000000"
+    assert raw["cloud_confidence"] == "0.9000" and float(raw["cloud_infer_ms"]) >= 0
+    assert float(raw["cloud_decode_ms"]) >= 0 and rows[1]["cloud_infer_ms"] == ""
     assert edge.closed and bridge.closed
 
     metrics = run_experiment.read_rows(output / "metrics.csv")
     assert [(m["format"], m["jpeg_quality"], m["delivery_rate"], m["accuracy"]) for m in metrics] == [
         ("RAW", "", "1.0000", "1.0000"), ("JPEG", "90", "0.0000", "")]
+    assert metrics[0]["mean_cloud_infer_ms"] != "" and metrics[1]["mean_cloud_infer_ms"] == ""
+
+    [local] = run_experiment.read_rows(output / "local.csv")
+    assert (local["result_id"], local["edge_status"], local["edge_prediction"], local["edge_confidence"]) == (
+        "41", "delivered", "Shih-Tzu", "0.812")
+    assert (local["received"], local["correct"], local["forward_us"]) == ("1", "1", "300")
+    assert (local["edge_invoke_us"], local["result_airtime_us"], local["edge_local_total_us"]) == (
+        "400000", "19000", "480000")
+    assert local["laptop_local_ms"] != ""
+    assert (local["edge_capture_us"], local["edge_resize_us"]) == ("70000", "")
+    assert float(local["report_unix_s"]) <= float(rows[0]["report_unix_s"]) <= float(rows[1]["report_unix_s"])
+    assert abs(float(rows[1]["report_unix_s"]) - time.time()) < 60
+    [local_metrics] = run_experiment.read_rows(output / "local_metrics.csv")
+    assert (local_metrics["delivery_rate"], local_metrics["accuracy"]) == ("1.0000", "1.0000")
+    assert local_metrics["mean_edge_invoke_us"] == "400000.000"
 
     resumed = run_experiment.parse_args(["--edge-port", "EDGE", "--bridge-port", "BRIDGE", "--output", str(output),
                                          "--input", str(tmp_path / "data"), "--limit-per-class", "2", "--skip-cloud",
@@ -169,3 +210,17 @@ def test_runner_uploads_collects_timings_classifies_and_resumes(tmp_path):
     rows = run_experiment.read_rows(output / "transfers.csv")
     assert [row["upload_seq"] for row in rows] == ["1", "1", "2", "2"]
     assert rows[2]["sample"].endswith("b.png") and rows[2]["prediction"] == ""
+    assert len(run_experiment.read_rows(output / "local.csv")) == 2
+
+
+def test_runner_refuses_to_resume_a_run_with_old_columns(tmp_path):
+    output = tmp_path / "out"
+    output.mkdir()
+    (output / "transfers.csv").write_text("sample,label\n", encoding="utf-8")
+    folder = run_experiment.effective_settings(run_experiment.DEFAULT_SETTINGS)["classes"][0]["folder"]
+    (tmp_path / "data" / folder).mkdir(parents=True)
+    Image.fromarray(np.zeros((8, 8, 3), dtype=np.uint8)).save(tmp_path / "data" / folder / "a.png")
+    args = run_experiment.parse_args(["--edge-port", "EDGE", "--bridge-port", "BRIDGE", "--output", str(output),
+                                      "--input", str(tmp_path / "data")])
+    with pytest.raises(SystemExit, match="--run"):
+        run_experiment.run(args, open_serial=lambda _: pytest.fail("must not open ports"), log=lambda *_: None)

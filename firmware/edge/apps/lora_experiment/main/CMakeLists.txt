@@ -5,3 +5,7 @@ idf_component_register(
         lora_exp_upload usb_infer_protocol
         driver log esp_timer esp_driver_gpio esp_psram freertos
 )
+
+if(NOT "${LORA_EXP_ONLY_QUALITY}" STREQUAL "")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE LORA_EXP_ONLY_QUALITY=${LORA_EXP_ONLY_QUALITY})
+endif()

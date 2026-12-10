@@ -10,11 +10,13 @@ laptop --USB CDC1 (IMG1)--> edge lora_experiment --LoRa--> bridge_v2 --USB CDC1 
 
 Each upload is the 224x224 big-endian RGB565 frame defined in
 [frames.py](../../ImageWoofTraining/frames.py), the same frame used by Experiments 1–3.
-For every upload the edge runs the full sweep: the RAW frame, then JPEG (software
-`jpge`) at qualities 100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 8, 6, 4 and 2. That is
-15 LoRa transfers per image. No inference runs on the edge for uploaded frames.
-Optionally, the cloud classifier from the experiment settings classifies each image
-that arrives.
+For every upload the edge first runs the **local path**: it classifies the frame with
+its on-device model and sends the result packet (label and confidence) to the bridge
+over LoRa, using stop-and-wait with an ACK. It then runs the full sweep: the RAW frame,
+then JPEG (software `jpge`) at qualities 100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 8,
+6, 4 and 2. That is 15 LoRa image transfers per upload. Unless `--skip-cloud` is
+given, the laptop decodes each image that arrives and classifies it with the cloud
+model, one image at a time, and times both steps.
 
 ## Hardware and firmware
 
@@ -34,8 +36,10 @@ Each board shows up as two COM ports:
 | bridge `bridge_v2` | log console | `--bridge-port` (forwarded images and reports) |
 
 The edge firmware now uses TinyUSB, so its log moves from USB-Serial-JTAG to CDC 0.
-If a later flash cannot find the port, hold BOOT while resetting the board. The
-existing camera START path still works. While a camera experiment is running, uploads
+If a later flash cannot find the port, hold BOOT while resetting the board. If the
+board's COM ports do not appear after flashing over the native USB port, the board did
+not leave the bootloader. Reset it with `python -m esptool --chip esp32s3 -p <port>
+--after watchdog_reset chip_id` (or press RST). The existing camera START path still works. While a camera experiment is running, uploads
 are refused with BUSY and the runner retries.
 
 ## Run
@@ -48,11 +52,10 @@ python experiments\5_LoRa_Transfer_Timing\run_experiment.py --edge-port COM7 --b
 
 | Option | Meaning |
 |---|---|
-| `--settings`, `--run`, `--output` | Shared experiment settings and output selection. Re-use `--output` to resume; samples already in `transfers.csv` are skipped. |
+| `--settings`, `--run`, `--output` | Shared experiment settings and output selection. Re-use `--output` to resume; samples already in `transfers.csv` are skipped. Runs made before the local path and cloud timing columns existed cannot be resumed. |
 | `--input` | Labelled image folder (default: the dataset in the settings) |
 | `--limit-per-class N` | Upload at most N images per class |
-| `--skip-cloud` | Do not classify the received images (no TensorFlow needed) |
-| `--batch-size` | Cloud classifier batch size |
+| `--skip-cloud` | Do not decode and classify the received images (no TensorFlow needed) |
 | `--accept-timeout` | Seconds to wait for the edge to accept an upload (default 30) |
 | `--variant-timeout` | Seconds to wait for each edge variant report (default 4 h) |
 | `--bridge-grace` | Seconds to wait for bridge records after the sweep ends (default 5) |
@@ -89,19 +92,46 @@ Output goes to `experiments/5_LoRa_Transfer_Timing/experiments/<profile>/<run>/`
 | `receiver_ack_duty_wait_ms`, `receiver_ack_airtime_ms` | bridge | Duty-budget wait and airtime of the bridge's ACKs during the transfer |
 | `duplicate_fragments` | bridge | Retransmitted fragments that had already been received |
 | `forward_us`, `forward_bytes` | bridge | Writing header, image and JSON to the laptop over USB, including the flush |
-| `laptop_variant_ms` | laptop | Previous variant report (or upload acceptance) until this image arrived on the laptop |
+| `laptop_variant_ms` | laptop | Previous variant report (or the local-path report, for the first variant) until this image arrived on the laptop |
+| `report_unix_s` | laptop | Unix time at which the edge's VAR1 report for this variant arrived, i.e. when the edge finished it. Gives elapsed time across a run (including resumed runs) for the sustained result-delivery rate and the measured airtime share |
+| `cloud_decode_ms` | laptop | Decoding the received JPEG, or expanding RAW RGB565, to 224x224 RGB |
+| `cloud_infer_ms` | laptop | One cloud-model `predict` call on that single image, after a warm-up call. Includes Keras call overhead |
 
-`received`, `prediction` and `correct` show whether the bridge forwarded the image
-and how the cloud model classified it. `metrics.csv` gives per-variant means, the
-delivery rate and accuracy. `run.json` records the ports and options.
+`received`, `prediction`, `correct` and `cloud_confidence` show whether the bridge
+forwarded the image and how the cloud model classified it. `metrics.csv` gives
+per-variant means, the delivery rate and accuracy. `run.json` records the ports and
+options.
+
+`local.csv` has one row per upload, for the local path. The edge reports it in a LOC1
+record before the sweep starts:
+
+| Column | Source | Meaning |
+|---|---|---|
+| `edge_status` | edge | `delivered`, `inference_failed` or `lora_failed` |
+| `report_unix_s` | laptop | Unix time at which the LOC1 record arrived |
+| `edge_prediction`, `edge_confidence`, `correct` | edge | On-device prediction (the label forwarded by the bridge, if it arrived) and its softmax confidence |
+| `edge_preprocess_us` | edge | RGB565 frame to quantised int8 input tensor |
+| `edge_invoke_us` | edge | Model invocation |
+| `result_initial_wait_us` | edge | Result ready until its first TX starts (waiting for duty budget, if spent) |
+| `result_airtime_us` | edge | Calculated airtime of all result transmissions, including retries |
+| `result_duty_wait_us` | edge | Waits for duty budget before retransmissions |
+| `result_ack_wait_us` | edge | Time spent waiting for the result ACK |
+| `result_retries`, `result_ack_timeouts` | edge | Result retransmissions and ACK timeouts |
+| `edge_local_total_us` | edge | Start of preprocessing until the result ACK |
+| `forward_us` | bridge | Writing the result packet to the laptop over USB |
+| `laptop_local_ms` | laptop | Upload accepted until the result packet arrived on the laptop |
+
+The bridge forwards a result to the laptop before it sends the ACK, so a delivered
+result has reached the laptop. `local_metrics.csv` gives the means over delivered
+results, the delivery rate and on-device accuracy.
 
 Edge and bridge clocks are not synchronised. Each duration is measured on one clock.
 
 ## Wire protocols
 
 [lora_link.py](lora_link.py) documents the records:
-- IMG1, UPL1, VAR1 and END1 on the edge upload port.
-- LU images and LR packets on the bridge, including type 7, the forward report.
+- IMG1, UPL1, LOC1, VAR1 and END1 on the edge upload port.
+- LU images and LR packets on the bridge, including type 1, the inference result, and type 7, the forward report.
 
 The firmware encoders are in
 [upload_protocol.h](../../firmware/edge/apps/lora_experiment/components/lora_exp_upload/include/upload_protocol.h)

@@ -1,4 +1,5 @@
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "imagewoof_labels.h"
 #include "inference.h"
 #include "inference_wrapper.h"
@@ -25,10 +26,17 @@ extern "C" bool inference_wrapper_run(const uint8_t *frame_buffer, inference_res
     }
 
     float prediction[NUM_CLASSES] = {};
-    if (!inference_set_image(frame_buffer) || !inference_predict(prediction))
+    const int64_t start_us = esp_timer_get_time();
+    const bool preprocessed = inference_set_image(frame_buffer);
+    const int64_t preprocessed_us = esp_timer_get_time();
+    const bool predicted = preprocessed && inference_predict(prediction);
+    result->preprocess_us = static_cast<uint32_t>(preprocessed_us - start_us);
+    result->invoke_us = predicted ? static_cast<uint32_t>(esp_timer_get_time() - preprocessed_us) : 0;
+    if (!predicted)
     {
         result->class_name = "InferenceError";
         result->accuracy = 0.0f;
+        result->class_index = 0;
         return false;
     }
     int best_class = 0;
@@ -41,8 +49,10 @@ extern "C" bool inference_wrapper_run(const uint8_t *frame_buffer, inference_res
     }
     result->class_name = kImageWoofClassNames[best_class];
     result->accuracy = prediction[best_class];
-    ESP_LOGI(TAG, "Inference result: class=%s, confidence=%.4f",
-             result->class_name, result->accuracy);
+    result->class_index = static_cast<uint8_t>(best_class);
+    ESP_LOGI(TAG, "Inference result: class=%s, confidence=%.4f (preprocess %lu us, invoke %lu us)",
+             result->class_name, result->accuracy, static_cast<unsigned long>(result->preprocess_us),
+             static_cast<unsigned long>(result->invoke_us));
     return true;
 }
 

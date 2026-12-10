@@ -3,6 +3,11 @@
 Edge board (firmware/edge/apps/lora_experiment, USB CDC port 1), little-endian:
   laptop -> edge  IMG1: "IMG1" | seq u32 | len u32 | crc32 u32 | 224x224 RGB565 big-endian frame
   edge -> laptop  UPL1: "UPL1" | seq u32 | status u8 | variant_count u8 | reserved u16
+                  LOC1: "LOC1" | seq u32 | result_id u16 | status u8 | class_index u8 |
+                        confidence_per_mille u16 | retries u8 | ack_timeouts u8 | preprocess_us u32 |
+                        invoke_us u32 | initial_wait_us u32 | airtime_us u32 | duty_wait_us u32 |
+                        ack_wait_us u32 | total_us u32 | capture_us u32 | resize_us u32
+                        (capture/resize are NOT_MEASURED = 0xFFFFFFFF without a camera)
                   VAR1: "VAR1" | seq u32 | image_id u16 | format u8 | quality u8 | status u8 |
                         reserved[3] | image_size u32 | encode_us u32 | edge_total_ms u32
                   END1: "END1" | seq u32 | status u8 | delivered u8 | reserved u16 | total_ms u32
@@ -10,7 +15,8 @@ Edge board (firmware/edge/apps/lora_experiment, USB CDC port 1), little-endian:
 
 Bridge board (firmware/receiver/apps/bridge_v2, USB CDC port 1), big-endian:
   LR packet : "LR" | ver u8 | type u8 | id u16 | frag u16 | frag_count u16 | payload_len u8 | payload
-              (type 7 = forward report: forward_us u32 | forwarded_bytes u32)
+              (type 1 = inference result: label_len u8 | label | confidence_per_mille u16;
+               type 7 = forward report: forward_us u32 | forwarded_bytes u32)
   LU image  : "LU" | ver u8 | type u8 | id u16 | width u16 | height u16 | format u8 | quality u8 |
               image_size u32 | json_size u32, then the image bytes and the JSON measurements.
   See firmware/common/message_experiment/include/message_protocol.h.
@@ -31,9 +37,11 @@ WRITE_CHUNK = 4096
 
 FRAME_HEADER = struct.Struct("<4sIII")
 ACCEPT = struct.Struct("<4sIBBH")
+LOCAL = struct.Struct("<4sIHBBHBBIIIIIIIII")
+NOT_MEASURED = 0xFFFFFFFF
 VARIANT = struct.Struct("<4sIHBBB3xIII")
 END = struct.Struct("<4sIBBHI")
-EDGE_RECORDS = {b"UPL1": ACCEPT, b"VAR1": VARIANT, b"END1": END}
+EDGE_RECORDS = {b"UPL1": ACCEPT, b"LOC1": LOCAL, b"VAR1": VARIANT, b"END1": END}
 
 UPLOAD_OK = 0
 UPLOAD_BAD_LENGTH = 1
@@ -42,6 +50,7 @@ UPLOAD_FAILED = 3
 UPLOAD_BUSY = 4
 
 VARIANT_STATUS = {0: "delivered", 1: "encode_failed", 2: "lora_failed"}
+LOCAL_STATUS = {0: "delivered", 1: "inference_failed", 2: "lora_failed"}
 FORMAT_RAW = 1
 FORMAT_JPEG = 2
 
@@ -58,6 +67,26 @@ class Accept:
     seq: int
     status: int
     variant_count: int
+
+
+@dataclass(frozen=True)
+class LocalReport:
+    seq: int
+    result_id: int
+    status: int
+    class_index: int
+    confidence_per_mille: int
+    retries: int
+    ack_timeouts: int
+    preprocess_us: int
+    invoke_us: int
+    initial_wait_us: int
+    airtime_us: int
+    duty_wait_us: int
+    ack_wait_us: int
+    total_us: int
+    capture_us: int
+    resize_us: int
 
 
 @dataclass(frozen=True)
@@ -104,6 +133,14 @@ class BridgePacket:
     payload: bytes
 
 
+def decode_result(payload: bytes) -> tuple[str, int]:
+    """(label, confidence_per_mille) from an inference result payload."""
+    if not payload or len(payload) != payload[0] + 3:
+        raise ValueError(f"Malformed result payload of {len(payload)} bytes")
+    label = payload[1:1 + payload[0]].decode("utf-8")
+    return label, struct.unpack(">H", payload[-2:])[0]
+
+
 def encode_frame_request(seq: int, frame: bytes) -> bytes:
     if len(frame) != FRAME_BYTES:
         raise ValueError(f"Frame must be {FRAME_BYTES} bytes, got {len(frame)}")
@@ -111,7 +148,7 @@ def encode_frame_request(seq: int, frame: bytes) -> bytes:
 
 
 class EdgeStreamParser:
-    """Turns the edge's CDC byte stream into Accept/VariantReport/SweepEnd records."""
+    """Turns the edge's CDC byte stream into Accept/LocalReport/VariantReport/SweepEnd records."""
 
     def __init__(self):
         self.buffer = bytearray()
@@ -133,6 +170,8 @@ class EdgeStreamParser:
             del self.buffer[:start + layout.size]
             if magic == b"UPL1":
                 records.append(Accept(values[0], values[1], values[2]))
+            elif magic == b"LOC1":
+                records.append(LocalReport(*values))
             elif magic == b"VAR1":
                 records.append(VariantReport(*values))
             else:
