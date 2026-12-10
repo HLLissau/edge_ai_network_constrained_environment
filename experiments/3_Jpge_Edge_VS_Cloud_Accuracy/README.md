@@ -28,28 +28,28 @@ The default
 edge model is `ImageWoofTraining/gen/imagewoof_model.tflite`; its config is
 `ImageWoofTraining/gen/export_config.json`.
 
-The experiment builds the firmware's `jpge` encoder for the host. On Windows,
-that needs MSVC; elsewhere it uses the system C++ compiler. The model should
-have been trained and exported with RGB565 input
+First run [Experiment 1](../1_Jpeg_Compression_VS_Accuracy_Laptop/README.md) to
+produce the JPEGs and cloud predictions. Experiment 3 requires that completed
+run; it does not re-encode or reclassify the JPEGs. The model should have been
+trained and exported with RGB565 input
 (`IMAGEWOOF_RGB565=true`). The run records each model's hash and config in
 `metadata.json`.
 
 ## How to run
 
-Run the default model on the full holdout and all configured JPEG qualities:
-
-The default quality sweep is 100, 95, 90, 80, 70, 60, 50, 40, 30, 20,
-15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, and 2.
-Use `--qualities` to override this sweep.
+Run the default model on all samples and qualities in the Experiment 1 run:
 
 ```powershell
-python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py
+python experiments\3_Jpge_Edge_VS_Cloud_Accuracy\run_experiment.py `
+  --experiment1 experiments\1_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run
 ```
 
 For a quick check, use one image from each class and two JPEG qualities:
+First make an Experiment 1 run with `--limit-per-class 1 --qualities 90 10`.
 
 ```powershell
-python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
+python experiments\3_Jpge_Edge_VS_Cloud_Accuracy\run_experiment.py `
+  --experiment1 experiments\1_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run `
   --limit-per-class 1 --qualities 90 10 `
   --run my-smoke
 ```
@@ -60,6 +60,7 @@ use `--edge-config NAME=PATH` when a config has a different name:
 
 ```powershell
 python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
+  --experiment1 experiments\1_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run `
   --edge-model custom-cnn=ImageWoofTraining/gen/imagewoof_model_custom_rgb565_224.tflite `
   --edge-config custom-cnn=ImageWoofTraining/gen/export_config_rgb565_224.json `
   --edge-model mobilenetv2-050=ImageWoofTraining/gen/mnv2_050/imagewoof_model.tflite `
@@ -75,6 +76,7 @@ which is which in Device Manager (COM8 below is only an example):
 
 ```powershell
 python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
+  --experiment1 experiments\1_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run `
   --edge-model mobilenetv2-050=ImageWoofTraining/gen/mnv2_050/imagewoof_model.tflite `
   --edge-device COM8
 ```
@@ -90,8 +92,11 @@ has not yet been validated on hardware.
 
 Each model gets its own accuracy row and 95% Wilson confidence interval.
 Use `--model` and `--config` for the older single-model command, or pass
-`--input`, `--output`, `--threads`, `--batch-size`, and `--keep-jpeg` to adjust
-the run.
+`--input`, `--output`, `--threads`, and `--keep-jpeg` to adjust the run.
+`--qualities` selects a subset present in Experiment 1; `--keep-jpeg` copies
+those JPEGs into this run. The dataset, class and cloud settings must match.
+Frame, JPEG and prediction-file hashes are checked before use, so changes fail
+explicitly instead of silently pairing stale results.
 
 Results go to `experiments/3_Jpge_Edge_VS_Cloud_Accuracy/experiments/<profile>/<run>`
 by default; see the [output profile instructions](../../README.md#experiment-settings-and-output-profiles):
@@ -106,8 +111,8 @@ by default; see the [output profile instructions](../../README.md#experiment-set
   window (sigma 1.5) averaged over RGB ([image_metrics.py](image_metrics.py)).
   Per-image `psnr` and `ssim` are saved in `results/cloud_q<quality>.json`.
 - `results/` has per-image predictions for each model and JPEG quality.
-- `metadata.json` records the dataset, model hashes, frame details, and
-  encoder/decoder versions.
+- `metadata.json` records the source Experiment 1 run, dataset, model hashes,
+  frame details, encoder source digest and decoder version.
 
 Experiment 4 can read `metrics.csv` to use the mean JPEG sizes as JPEG AI
 bitrate targets; see its [instructions](../4_Jpeg_AI_Compression_VS_Accuracy_Laptop/README.md).

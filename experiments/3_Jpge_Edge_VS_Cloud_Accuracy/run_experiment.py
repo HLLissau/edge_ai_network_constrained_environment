@@ -3,8 +3,7 @@
 Every holdout image is mapped once to the 224x224 big-endian RGB565 frame the
 edge device produces (shared definition in ImageWoofTraining/frames.py).
 - Edge: deployed int8 TFLite model on that frame (firmware bit-replication expansion).
-- Cloud: the configured classifier on the frame after the device path: RAW RGB565 as
-  decoded by the laptop receiver, or JPEG encoded by the firmware's jpge encoder.
+- Cloud: predictions and JPEGs from an Experiment 1 run on those same frames.
 """
 
 from __future__ import annotations
@@ -29,18 +28,15 @@ for path in (ROOT / "ImageWoofTraining", ROOT / "experiments/2_Jpeg_Compression_
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from frames import model_frame, pack_rgb565_be, unpack_rgb565_be  # noqa: E402
-from cloud_classifier import CloudClassifier as CloudModel  # noqa: E402
+from frames import unpack_rgb565_be  # noqa: E402
+from edge_frames import FRAME_SIZE, make_frame, receiver_rgb  # noqa: E402
 from experiment_settings import (DEFAULT_SETTINGS, add_output_arguments, class_names,
                                  discover_samples as discover_configured_samples, effective_settings,
                                  prepare_output, setting_path)  # noqa: E402
-import jpge_codec  # noqa: E402
 import edge_device  # noqa: E402
 from image_metrics import add_fidelity  # noqa: E402
 from experiment_metrics import FRAGMENT_PAYLOAD, summarize, wilson_interval  # noqa: E402
 
-FRAME_SIZE = 224
-QUALITIES = [100, 95, 90, 80, 70, 60, 50, 40, 30, 20, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2]
 OUTPUT_BASE = HERE / "experiments"
 DEFAULTS = effective_settings(DEFAULT_SETTINGS)
 DEFAULT_INPUT = setting_path(DEFAULTS["dataset"])
@@ -52,20 +48,6 @@ BREEDS = class_names(DEFAULTS)
 
 def discover_samples(directory: Path, settings: dict | None = None) -> list[tuple[Path, str]]:
     return discover_configured_samples(directory, settings or effective_settings(DEFAULT_SETTINGS))
-
-
-def make_frame(path: Path) -> bytes:
-    with Image.open(path) as image:
-        return pack_rgb565_be(np.asarray(model_frame(image, FRAME_SIZE, FRAME_SIZE), dtype=np.uint8))
-
-
-def receiver_rgb(frame: bytes) -> np.ndarray:
-    """Vectorised laptop receiver conversion (laptop/src/processor.py: value * 255 // max)."""
-    pixels = np.frombuffer(frame, dtype=">u2").reshape(FRAME_SIZE, FRAME_SIZE).astype(np.uint32)
-    red = ((pixels >> 11) & 0x1F) * 255 // 31
-    green = ((pixels >> 5) & 0x3F) * 255 // 63
-    blue = (pixels & 0x1F) * 255 // 31
-    return np.stack([red, green, blue], axis=-1).astype(np.uint8)
 
 
 def decode_jpeg(data: bytes) -> np.ndarray:
@@ -314,45 +296,119 @@ def annotate_edge_run(run: EdgeRun, records: list[dict], metric: dict) -> None:
     metric["MeanInvokeMs"] = run.metadata["mean_invoke_ms"]
 
 
+def load_predictions(path: Path, expected_paths: list[Path], labels: list[str], names: list[str],
+                     verify_images: bool, result_digest: str) -> tuple[list[tuple[str, list[float]]], list[str]]:
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != result_digest:
+        raise ValueError(f"Experiment 1 predictions have changed: {path}")
+    records = json.loads(data)
+    by_path = {}
+    for record in records:
+        image_path = Path(record["image"]).resolve()
+        if image_path in by_path:
+            raise ValueError(f"Duplicate prediction for {image_path} in {path}")
+        by_path[image_path] = record
+    predictions = []
+    digests = []
+    for image_path, label in zip(expected_paths, labels):
+        image_path = image_path.resolve()
+        record = by_path.get(image_path)
+        if record is None or record["true_label"] != label:
+            raise ValueError(f"Missing or mismatched prediction for {image_path} in {path}")
+        if verify_images and hashlib.sha256(image_path.read_bytes()).hexdigest() != record.get("image_sha256"):
+            raise ValueError(f"JPEG differs from the classified image: {image_path}")
+        scores = {item["label"]: item["probability"] for item in record["top_predictions"]}
+        if set(scores) != set(names) or len(record["top_predictions"]) != len(names):
+            raise ValueError(f"Prediction classes do not match settings for {image_path}")
+        values = [scores[name] for name in names]
+        if (not np.isfinite(values).all() or any(value < 0 or value > 1 for value in values)
+                or not np.isclose(sum(values), 1.0, atol=1e-4)
+                or record["prediction"] != names[int(np.argmax(values))]):
+            raise ValueError(f"Invalid prediction scores for {image_path}")
+        predictions.append((record["prediction"], values))
+        digests.append(record["image_sha256"])
+    return predictions, digests
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input", type=Path)
     add_output_arguments(parser)
     add_edge_arguments(parser)
-    parser.add_argument("--qualities", type=int, nargs="+", default=QUALITIES)
+    parser.add_argument("--experiment1", type=Path, required=True, help="Completed Experiment 1 run directory")
+    parser.add_argument("--qualities", type=int, nargs="+", help="Subset of qualities from Experiment 1")
     parser.add_argument("--limit-per-class", type=positive_integer)
-    parser.add_argument("--batch-size", type=positive_integer, default=64)
-    parser.add_argument("--keep-jpeg", action="store_true", help="Write every encoded JPEG under output/jpeg")
+    parser.add_argument("--keep-jpeg", action="store_true", help="Copy selected Experiment 1 JPEGs under output/jpeg")
     args = parser.parse_args()
-    if any(quality < 2 or quality > 100 for quality in args.qualities):
+    if args.qualities and any(quality < 2 or quality > 100 for quality in args.qualities):
         parser.error("JPEG qualities must be between 2 and 100 (firmware limit)")
+    source = args.experiment1.resolve()
+    metadata = json.loads((source / "metadata.json").read_text(encoding="utf-8"))
+    if metadata.get("pipeline") != "rgb565_jpge_v1" or metadata.get("complete") is not True:
+        raise ValueError(f"Not a completed device-frame Experiment 1 run: {source}")
+    source_settings = effective_settings(source / "settings.json")
     settings = effective_settings(args.settings)
+    if any(settings[key] != source_settings[key] for key in ("classes", "cloud")):
+        raise ValueError("Experiment 1 and Experiment 3 class and cloud settings must match")
     names = class_names(settings)
-    args.input = args.input or setting_path(settings["dataset"])
+    args.input = (args.input or Path(metadata["dataset"])).resolve()
+    if args.input != Path(metadata["dataset"]).resolve():
+        raise ValueError("--input must match the dataset used by Experiment 1")
+    qualities = sorted(set(args.qualities if args.qualities is not None else metadata["qualities"]), reverse=True)
+    if not set(qualities).issubset(metadata["qualities"]):
+        raise ValueError("Requested qualities are not present in the Experiment 1 run")
+    manifest_data = (source / "frames.json").read_bytes()
+    if hashlib.sha256(manifest_data).hexdigest() != metadata["frames_sha256"]:
+        raise ValueError("Experiment 1 frame manifest has changed")
+    manifest = json.loads(manifest_data)
+    if len(manifest) != metadata["images"]:
+        raise ValueError("Experiment 1 frame count does not match its metadata")
+    discovered = dict(discover_samples(args.input, settings))
+    entries = []
+    seen = set()
+    counts = Counter()
+    for item in manifest:
+        path = Path(item["image"]).resolve()
+        if path in seen or discovered.get(path) != item["label"]:
+            raise ValueError(f"Duplicate, missing or mismatched Experiment 1 sample: {path}")
+        seen.add(path)
+        if args.limit_per_class is None or counts[item["label"]] < args.limit_per_class:
+            entries.append(item)
+            counts[item["label"]] += 1
+    if not entries:
+        raise ValueError("Experiment 1 contains no selected frames")
+    samples = [(Path(item["image"]).resolve(), item["label"]) for item in entries]
+    frames = [make_frame(path) for path, _ in samples]
+    for (path, _), frame, item in zip(samples, frames, entries):
+        if hashlib.sha256(frame).hexdigest() != item["frame_sha256"]:
+            raise ValueError(f"Frame differs from Experiment 1: {path}")
+    labels = [label for _, label in samples]
+    raw_predictions, _ = load_predictions(source / "results" / "original.json",
+                                          [path for path, _ in samples], labels, names, False,
+                                          metadata["results_sha256"]["original"])
+    jpeg_paths = {
+        q: [source / "compressed" / f"quality_{q}" / path.relative_to(args.input).with_suffix(".jpg")
+            for path, _ in samples]
+        for q in qualities
+    }
+    jpeg_results = {
+        q: load_predictions(source / "results" / f"quality_{q}.json", jpeg_paths[q], labels, names, True,
+                            metadata["results_sha256"][f"quality_{q}"])
+        for q in qualities
+    }
     edge_models = resolve_edge_models(parser, args, settings)
     if args.edge_device and len(names) != edge_device.NUM_CLASSES:
         raise ValueError(f"usb_infer firmware currently requires {edge_device.NUM_CLASSES} classes")
     for spec in edge_models:
         if json.loads(spec.config_path.read_text(encoding="utf-8")).get("class_names") != names:
             raise ValueError(f"{spec.config_path}: edge model class order differs from settings")
-    qualities = sorted(set(args.qualities), reverse=True)
-
-    samples = discover_samples(args.input.resolve(), settings)
-    if args.limit_per_class is not None:
-        selected, counts = [], Counter()
-        for path, label in samples:
-            if counts[label] < args.limit_per_class:
-                selected.append((path, label))
-                counts[label] += 1
-        samples = selected
-
+    if args.output is not None and (args.output.resolve() == source or source in args.output.resolve().parents):
+        raise ValueError("Experiment 3 output must not be inside the Experiment 1 run")
     args.output = prepare_output(args, OUTPUT_BASE)
-    cloud = CloudModel(args.batch_size, settings)
     results_dir = args.output / "results"
     results_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"Building {len(samples)} device frames ({FRAME_SIZE}x{FRAME_SIZE} RGB565)", flush=True)
-    frames = [make_frame(path) for path, _ in samples]
     raw_sizes = [len(frame) for frame in frames]
 
     metrics = []
@@ -367,22 +423,26 @@ def main() -> None:
         metrics.append(metric)
         edge_metadata.append(run.metadata)
 
-    print("Cloud model on RAW frames...", flush=True)
+    print("Reading Experiment 1 RAW-frame predictions...", flush=True)
     references = [receiver_rgb(frame) for frame in frames]
-    cloud_raw = records_for(samples, cloud.predict(references), raw_sizes, names)
+    cloud_raw = records_for(samples, raw_predictions, raw_sizes, names)
     variants = [("cloud_raw", "cloud", None, cloud_raw)]
     fidelity = {}
 
     for quality in qualities:
-        print(f"Cloud model on jpge quality {quality}...", flush=True)
-        encoded = [jpge_codec.encode_rgb565_be(frame, FRAME_SIZE, FRAME_SIZE, quality) for frame in frames]
+        print(f"Reading Experiment 1 JPEG quality {quality}...", flush=True)
+        encoded = [path.read_bytes() for path in jpeg_paths[quality]]
+        predictions, digests = jpeg_results[quality]
+        for path, data, digest in zip(jpeg_paths[quality], encoded, digests):
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError(f"JPEG differs from the classified image: {path}")
         if args.keep_jpeg:
             for (path, _), data in zip(samples, encoded):
                 destination = args.output / "jpeg" / f"quality_{quality}" / path.parent.name / (path.stem + ".jpg")
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(data)
         decoded = [decode_jpeg(data) for data in encoded]
-        records = records_for(samples, cloud.predict(decoded), [len(d) for d in encoded], names)
+        records = records_for(samples, predictions, [len(d) for d in encoded], names)
         fidelity[f"cloud_q{quality}"] = add_fidelity(records, references, decoded)
         variants.append((f"cloud_q{quality}", "cloud", quality, records))
 
@@ -401,10 +461,9 @@ def main() -> None:
         writer.writeheader()
         writer.writerows(metrics)
 
-    import tensorflow as tf
-
-    metadata = {
+    output_metadata = {
         "dataset": str(args.input.resolve()), "images": len(samples), "qualities": qualities,
+        "experiment1": str(source),
         "frame": {
             "definition": "aspect-preserving bilinear cover resize + centre crop (ImageWoofTraining/frames.py)",
             "width": FRAME_SIZE, "height": FRAME_SIZE, "format": "RGB565 big-endian", "raw_bytes": FRAME_SIZE * FRAME_SIZE * 2,
@@ -412,16 +471,16 @@ def main() -> None:
         "edge_models": edge_metadata,
         "edge_input_expansion": "RGB565 bit replication (firmware image_preprocess.cpp)",
         "cloud": {
-            **cloud.identity,
+            **metadata["cloud"],
             "raw_expansion": "value * 255 // max (laptop/src/processor.py)",
-            "jpeg_encoder": "firmware jpge (esp32-camera to_jpg.cpp path), H2V2, RGB565 zero-fill expansion",
-            "jpeg_decoder": f"Pillow {Image.__version__}",
-            "jpge_source_digest": jpge_codec.source_digest(),
-            "tensorflow": tf.__version__,
+            "jpeg_encoder": metadata["jpeg_encoder"],
+            "jpeg_decoder": metadata["jpeg_decoder"],
+            "fidelity_decoder": f"Pillow {Image.__version__}",
+            "jpge_source_digest": metadata["jpge_source_digest"],
         },
         "fragment_payload_bytes": FRAGMENT_PAYLOAD,
     }
-    (args.output / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    (args.output / "metadata.json").write_text(json.dumps(output_metadata, indent=2), encoding="utf-8")
 
     print(f"Experiment complete: {args.output.resolve()}")
 

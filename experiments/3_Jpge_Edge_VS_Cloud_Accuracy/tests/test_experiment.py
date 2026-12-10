@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -27,6 +28,14 @@ from frames import model_frame, pack_rgb565_be, rgb565_round_trip, unpack_rgb565
 
 def random_rgb(height, width, seed=0):
     return np.random.default_rng(seed).integers(0, 256, (height, width, 3), dtype=np.uint8)
+
+
+def run_experiment1(dataset, output, qualities, settings=None):
+    command = [sys.executable, str(ROOT / "experiments" / "1_Jpeg_Compression_VS_Accuracy_Laptop" / "run_experiment.py"),
+               "--input", str(dataset), "--output", str(output), "--qualities", *map(str, qualities)]
+    if settings is not None:
+        command.extend(["--settings", str(settings)])
+    subprocess.run(command, check=True)
 
 
 def test_rgb565_pack_is_big_endian_and_unpack_replicates_bits():
@@ -247,8 +256,10 @@ def test_end_to_end(tmp_path):
         Image.fromarray(random_rgb(240, 320, index)).save(folder / f"ILSVRC2012_val_{index}.JPEG")
         Image.fromarray(random_rgb(320, 240, index + 50)).save(folder / f"{synset}_{index}.JPEG")
     output = tmp_path / "output"
+    source = tmp_path / "experiment1"
+    run_experiment1(dataset, source, [90, 10])
     arguments = ["run_experiment", "--input", str(dataset), "--output", str(output), "--limit-per-class", "2",
-                 "--qualities", "90", "10", "--keep-jpeg", "--threads", "2",
+                 "--experiment1", str(source), "--qualities", "90", "10", "--keep-jpeg", "--threads", "2",
                  "--edge-model", f"custom-cnn={run_experiment.DEFAULT_MODEL}",
                  "--edge-config", f"custom-cnn={run_experiment.DEFAULT_CONFIG}",
                  "--edge-model", f"mobile-test={run_experiment.DEFAULT_MODEL}"]
@@ -278,6 +289,11 @@ def test_end_to_end(tmp_path):
     assert record["psnr"] == pytest.approx(psnr(reference, run_experiment.decode_jpeg(jpeg.read_bytes())))
     assert record["ssim"] == pytest.approx(ssim(reference, run_experiment.decode_jpeg(jpeg.read_bytes())))
     assert len(list((output / "jpeg").rglob("*.jpg"))) == 40
+    experiment1_records = json.loads((source / "results" / "quality_10.json").read_text())
+    source_record = next(r for r in experiment1_records if Path(r["image"]).stem == jpeg.stem)
+    assert record["prediction"] == source_record["prediction"]
+    assert record["scores"] == {p["label"]: p["probability"] for p in source_record["top_predictions"]}
+    assert jpeg.read_bytes() == Path(source_record["image"]).read_bytes()
     metadata = json.loads((output / "metadata.json").read_text())
     assert metadata["frame"]["raw_bytes"] == 100352
     assert len(metadata["edge_models"]) == 2
@@ -325,8 +341,10 @@ def test_custom_two_class_models_end_to_end(tmp_path):
         "cloud": {"type": "keras", "model": str(cloud_path), "preprocessing": "unit_range", "output": "logits"},
     }), encoding="utf-8")
     output = tmp_path / "output"
+    source = tmp_path / "experiment1"
+    run_experiment1(dataset, source, [10], settings_path)
     with patch.object(sys, "argv", ["run_experiment", "--settings", str(settings_path), "--output", str(output),
-                                   "--qualities", "10", "--threads", "1"]):
+                                   "--experiment1", str(source), "--qualities", "10", "--threads", "1"]):
         run_experiment.main()
     metadata = json.loads((output / "metadata.json").read_text())
     assert metadata["cloud"]["class_names"] == ["cat", "dog"]
@@ -335,6 +353,30 @@ def test_custom_two_class_models_end_to_end(tmp_path):
         records = json.loads((output / "results" / f"{variant}.json").read_text())
         assert {record["true_label"] for record in records} == {"cat", "dog"}
         assert all(set(record["scores"]) == {"cat", "dog"} for record in records)
+
+    arguments = ["run_experiment", "--settings", str(settings_path), "--output", str(tmp_path / "bad"),
+                 "--experiment1", str(source), "--qualities", "10"]
+    jpeg = source / "compressed" / "quality_10" / "cats" / "sample.jpg"
+    original = jpeg.read_bytes()
+    jpeg.write_bytes(original + b"changed")
+    with patch.object(sys, "argv", arguments), patch.object(run_experiment, "run_edge_model") as edge:
+        with pytest.raises(ValueError, match="JPEG differs"):
+            run_experiment.main()
+        edge.assert_not_called()
+    jpeg.write_bytes(original)
+    predictions = source / "results" / "quality_10.json"
+    original_predictions = predictions.read_bytes()
+    predictions.write_bytes(original_predictions + b" ")
+    with patch.object(sys, "argv", arguments), patch.object(run_experiment, "run_edge_model") as edge:
+        with pytest.raises(ValueError, match="predictions have changed"):
+            run_experiment.main()
+        edge.assert_not_called()
+    predictions.write_bytes(original_predictions)
+    Image.new("RGB", (20, 20), (0, 200, 30)).save(dataset / "cats" / "sample.png")
+    with patch.object(sys, "argv", arguments), patch.object(run_experiment, "run_edge_model") as edge:
+        with pytest.raises(ValueError, match="Frame differs"):
+            run_experiment.main()
+        edge.assert_not_called()
 
 
 def test_invalid_arguments():

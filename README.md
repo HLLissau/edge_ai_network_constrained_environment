@@ -107,7 +107,8 @@ write to an explicit directory, including when resuming a JPEG AI cache.
 `--run` and `--output` cannot be combined. New runs save the selected profile
 as `settings.json`; run-specific overrides are recorded in experiment metadata
 where available. A reused output directory must have compatible settings.
-Explicit output paths can overwrite existing results. Legacy schema-1 profile
+Explicit output paths can overwrite existing results, except in Experiment 1,
+which requires a fresh directory. Legacy schema-1 profile
 files still use the current default dataset and models.
 
 Existing local ImageWoof results were moved under the `imagewoof` profile,
@@ -159,7 +160,7 @@ The edge model must exist before this experiment runs:
 The actual export path is:
 1. train the ImageWoof checkpoint with `ImageWoofTraining/main.py`
 2. export the int8 TFLite model with `ImageWoofTraining/export_tflite.py`
-3. run the Experiment 3 script
+3. run Experiment 1 to create JPEGs and cloud predictions, then pass that run to Experiment 3
 
 Linux/macOS:
 ```bash
@@ -170,7 +171,8 @@ python -m pip install -r requirements-export.txt
 python main.py
 python export_tflite.py
 cd ..
-python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py
+python experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/run_experiment.py --run my-run
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --experiment1 experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/experiments/imagewoof/my-run
 ```
 
 PowerShell on Windows:
@@ -182,7 +184,8 @@ python -m pip install -r requirements-export.txt
 python main.py
 python export_tflite.py
 cd ..
-python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py
+python experiments\1_Jpeg_Compression_VS_Accuracy_Laptop\run_experiment.py --run my-run
+python experiments\3_Jpge_Edge_VS_Cloud_Accuracy\run_experiment.py --experiment1 experiments\1_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run
 ```
 
 #### Quick smoke test
@@ -192,7 +195,8 @@ source ../.venv/bin/activate
 IMAGEWOOF_EPOCHS=1 IMAGEWOOF_DISTILLATION_WEIGHT=0 IMAGEWOOF_BATCH_SIZE=64 IMAGEWOOF_PARALLEL_CALLS=8 python main.py
 python export_tflite.py
 cd ..
-python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --limit-per-class 1 --qualities 90 10 --run my-smoke
+python experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/run_experiment.py --limit-per-class 1 --qualities 90 10 --run my-smoke-input
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --experiment1 experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/experiments/imagewoof/my-smoke-input --limit-per-class 1 --qualities 90 10 --run my-smoke
 ```
 
 To redraw the saved results plots:

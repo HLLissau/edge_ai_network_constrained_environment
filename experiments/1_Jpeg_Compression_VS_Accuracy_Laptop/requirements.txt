@@ -4,6 +4,7 @@
 # Core dependencies
 numpy>=1.23.5
 pillow>=9.5.0
+setuptools>=70
 
 # TensorFlow for ResNet50 classification
 tensorflow>=2.12.0

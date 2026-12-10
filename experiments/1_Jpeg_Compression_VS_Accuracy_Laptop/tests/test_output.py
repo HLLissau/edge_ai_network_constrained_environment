@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -11,29 +12,44 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import batch_classify
+import compress
 import plot_comparison
 import run_experiment
+from edge_frames import FRAME_SIZE, make_frame, receiver_rgb
 
 
 def test_runner_uses_named_profile_output(tmp_path):
     dataset = tmp_path / "input"
-    dataset.mkdir()
-    (dataset / "image.jpg").touch()
+    folder = dataset / "n02086240"
+    folder.mkdir(parents=True)
+    Image.new("RGB", (20, 10), (200, 30, 0)).save(folder / "image.png")
     base = tmp_path / "runs"
     settings = tmp_path / "profile.json"
     settings.write_text('{"schema_version": 1, "profile": "example"}', encoding="utf-8")
     args = ["run_experiment", "--settings", str(settings), "--run", "first", "--input", str(dataset)]
+    output = base / "example" / "first"
+
+    def fake_run(command, check):
+        if command[1].endswith("batch_classify.py"):
+            if "quality_10.json" in command[-1]:
+                (output / "results" / "quality_10.json").write_text(json.dumps([{
+                    "image": str(output / "compressed" / "quality_10" / "n02086240" / "image.jpg"),
+                    "true_label": "Shih-Tzu",
+                }]))
+            else:
+                (output / "results" / "original.json").write_text("[]")
+
     with patch.object(sys, "argv", args), \
          patch.object(run_experiment, "OUTPUT_BASE", base), \
          patch.object(run_experiment, "QUALITIES", [10]), \
-         patch.object(run_experiment.subprocess, "run") as run, \
+         patch.object(run_experiment.subprocess, "run", side_effect=fake_run) as run, \
          patch.object(run_experiment.subprocess, "check_output", return_value="0.5"):
         run_experiment.main()
-    output = base / "example" / "first"
     assert json.loads((output / "settings.json").read_text())["profile"] == "example"
     with (output / "metrics.csv").open(newline="") as handle:
         assert [row["Quality"] for row in csv.DictReader(handle)] == ["original", "quality_10"]
     assert all(str(output) in " ".join(call.args[0]) for call in run.call_args_list)
+    assert json.loads((output / "metadata.json").read_text())["complete"] is True
 
 
 def test_plot_reads_and_writes_selected_run(tmp_path):
@@ -56,6 +72,7 @@ def test_batch_classifier_accepts_custom_classes_and_model(tmp_path):
     for folder in ("cats", "dogs"):
         (dataset / folder).mkdir(parents=True)
         Image.new("RGB", (4, 4), (255, 0, 0)).save(dataset / folder / "image.png")
+        Image.new("RGB", (4, 4), (255, 0, 0)).save(dataset / folder / "second.png")
     cloud_path = tmp_path / "cloud.keras"
     model = tf.keras.Sequential([
         tf.keras.layers.Input(shape=(224, 224, 3)),
@@ -79,8 +96,45 @@ def test_batch_classifier_accepts_custom_classes_and_model(tmp_path):
     settings_path.write_text(json.dumps(settings), encoding="utf-8")
     experiment_output = tmp_path / "experiment"
     with patch.object(sys, "argv", ["run_experiment", "--settings", str(settings_path),
-                                   "--output", str(experiment_output)]), \
+                                   "--output", str(experiment_output), "--limit-per-class", "1"]), \
          patch.object(run_experiment, "QUALITIES", [10]):
         run_experiment.main()
     compressed = json.loads((experiment_output / "results" / "quality_10.json").read_text())
+    assert len(compressed) == 2
     assert {record["true_label"] for record in compressed} == {"cat", "dog"}
+    image_path = dataset / "cats" / "image.png"
+    jpeg_path = experiment_output / "compressed" / "quality_10" / "cats" / "image.jpg"
+    assert jpeg_path.read_bytes() == compress.jpge_codec.encode_rgb565_be(
+        make_frame(image_path), FRAME_SIZE, FRAME_SIZE, 10
+    )
+    with Image.open(jpeg_path) as image:
+        assert image.size == (224, 224)
+    record = next(item for item in compressed if item["true_label"] == "cat")
+    assert record["image_sha256"] == hashlib.sha256(jpeg_path.read_bytes()).hexdigest()
+    manifest = json.loads((experiment_output / "frames.json").read_text())
+    assert manifest[0]["frame_sha256"] == hashlib.sha256(make_frame(image_path)).hexdigest()
+
+
+def test_raw_classification_uses_receiver_frame(tmp_path):
+    dataset = tmp_path / "dataset"
+    folder = dataset / "cats"
+    folder.mkdir(parents=True)
+    image_path = folder / "image.png"
+    Image.fromarray(np.random.default_rng(42).integers(0, 256, (40, 80, 3), dtype=np.uint8)).save(image_path)
+    frame = make_frame(image_path)
+    manifest = tmp_path / "frames.json"
+    manifest.write_text(json.dumps([{"image": str(image_path), "frame_sha256": hashlib.sha256(frame).hexdigest()}]))
+    settings = {"classes": [{"folder": "cats", "name": "cat"}], "cloud": {"type": "keras"}}
+    seen = []
+
+    class Model:
+        def __init__(self, batch_size, settings):
+            pass
+
+        def predict_details(self, images):
+            seen.extend(images)
+            return [("cat", [1.0], [1.0])]
+
+    with patch.object(batch_classify, "CloudClassifier", Model):
+        batch_classify.batch_classify(dataset, tmp_path / "results.json", settings, frame_manifest=manifest)
+    np.testing.assert_array_equal(seen[0], receiver_rgb(frame))

@@ -52,9 +52,12 @@ def calculate_per_class_accuracy(results_path):
 def main(output_dir, show=False):
     baselines = EDGE_BASELINES
     title = "ImageWoof ResNet50"
+    raw_label = "Original"
     metadata_path = output_dir / "metadata.json"
     if metadata_path.is_file():
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if metadata.get("pipeline") == "rgb565_jpge_v1":
+            raw_label = "RAW frame"
         defaults = effective_settings(DEFAULT_SETTINGS)
         default_names = [item["name"] for item in defaults["classes"]]
         if (metadata.get("dataset") != str(setting_path(defaults["dataset"])) or
@@ -68,10 +71,11 @@ def main(output_dir, show=False):
     
     # Prepare data for plotting
     df["Quality.Label"] = df["Quality"].apply(
-        lambda x: "Original" if x == "original" else f"Q{x.replace('quality_', '')}"
+        lambda x: raw_label if x == "original" else f"Q{x.replace('quality_', '')}"
     )
     df["Quality.Numeric"] = df["Quality"].apply(
-        lambda x: 100 if x == "original" else int(x.replace("quality_", ""))
+        lambda x: 105 if x == "original" and "quality_100" in df["Quality"].values
+        else 100 if x == "original" else int(x.replace("quality_", ""))
     )
     
     # Sort by quality descending (Original -> lowest quality left to right)
