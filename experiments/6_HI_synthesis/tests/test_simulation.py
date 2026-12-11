@@ -10,7 +10,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from decisions import DecisionState, ThresholdDecision
-from run_experiment import DEFAULT_EDGE_RUN, DEFAULT_THRESHOLD, _baseline_accuracies
+from hi_io import baseline_accuracies
+from run_experiment import DEFAULT_EDGE_RUN, DEFAULT_THRESHOLD
 from simulation import Budget, Simulation, confidence_from_logits
 from timing import Timings, airtime_s, image_packets
 
@@ -177,10 +178,10 @@ def test_baselines_come_from_selected_experiment_metrics(tmp_path):
         "Variant,Accuracy\nedge_raw,0.875\ncloud_raw,0.975\ncloud_q50,0.9\n",
         encoding="utf-8",
     )
-    assert _baseline_accuracies(tmp_path) == {"edge_raw": 0.875, "cloud_raw": 0.975}
+    assert baseline_accuracies(tmp_path) == {"edge_raw": 0.875, "cloud_raw": 0.975}
     (tmp_path / "metrics.csv").write_text("Variant,Accuracy\nedge_raw,0.875\n", encoding="utf-8")
     with pytest.raises(ValueError, match="cloud_raw"):
-        _baseline_accuracies(tmp_path)
+        baseline_accuracies(tmp_path)
 
 
 def test_accuracy_plot_includes_experiment_baselines(tmp_path, monkeypatch):

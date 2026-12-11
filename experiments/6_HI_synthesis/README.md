@@ -94,6 +94,7 @@ forwarding and control traffic are not modeled.
 the complete selected-quality cloud record **only after successful offload**,
 decision and delivery flags, confidence, timing, budget and error information.
 `offload_attempted` distinguishes budget rejection from transmission failure.
+Input loading and result-file writing are handled by [hi_io.py](hi_io.py).
 
 `accuracy_delivered` excludes undelivered results; `accuracy_all` counts them
 as incorrect. Summaries also include edge/cloud accuracy among delivered

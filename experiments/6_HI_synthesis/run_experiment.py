@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import importlib
-import json
 import math
-import random
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -20,44 +17,8 @@ from hi_constants import (BUILTIN_PLOTTER, DEFAULT_DECISION, DEFAULT_EDGE_RUN, D
                           DEFAULT_INTERVAL_S, DEFAULT_MAX_RETRIES, DEFAULT_PLOTTER,
                           DEFAULT_QUALITIES, DEFAULT_QUALITY, DEFAULT_SEED, DEFAULT_THRESHOLD,
                           DEFAULT_TIMING_RUNS, HERE, MAX_JPEG_QUALITY, MIN_JPEG_QUALITY)
+from hi_io import ExperimentData, load_inputs, prepare_output, save_run, save_summary
 from simulation import Simulation
-from timing import Timings, load_timings
-
-
-@dataclass(frozen=True)
-class ExperimentData:
-    edge: list[dict[str, Any]]
-    clouds: dict[str, dict[str, dict[str, Any]]]
-    timings: Timings
-    baselines: dict[str, float] | None
-
-
-def _read_json(path: Path) -> Any:
-    with path.open(encoding="utf-8") as file:
-        return json.load(file)
-
-
-def _index(rows: list[dict[str, Any]], name: str) -> dict[str, dict[str, Any]]:
-    indexed = {row["image"]: row for row in rows}
-    if len(indexed) != len(rows):
-        raise ValueError(f"Duplicate image in {name}")
-    return indexed
-
-
-def _baseline_accuracies(source: Path) -> dict[str, float]:
-    path = source / "metrics.csv"
-    with path.open(newline="", encoding="utf-8") as file:
-        rows = list(csv.DictReader(file))
-    baselines = {}
-    for variant in ("edge_raw", "cloud_raw"):
-        matching = [row for row in rows if row["Variant"] == variant]
-        if len(matching) != 1:
-            raise ValueError(f"Expected exactly one {variant} row in {path}")
-        accuracy = float(matching[0]["Accuracy"])
-        if not math.isfinite(accuracy) or not 0 <= accuracy <= 1:
-            raise ValueError(f"Invalid {variant} accuracy in {path}: {accuracy}")
-        baselines[variant] = accuracy
-    return baselines
 
 
 def _quality(value: str) -> str:
@@ -126,40 +87,8 @@ def _load_policy(decision: str) -> Callable[[float], DecisionPolicy]:
     return getattr(importlib.import_module(module_name), class_name)
 
 
-def _load_inputs(args: argparse.Namespace, qualities: list[str], has_plotter: bool) -> ExperimentData:
-    baselines = (_baseline_accuracies(args.source)
-                 if has_plotter and args.plotter == BUILTIN_PLOTTER else None)
-    timings = load_timings(args.timing_runs)
-    source_results = args.source / "results"
-    edge = _read_json(source_results / "edge_raw.json")
-    _index(edge, "edge results")
-    if not edge:
-        raise ValueError("The edge results contain no images")
-    if args.count is not None and args.count > len(edge):
-        raise ValueError(f"--count exceeds available images ({len(edge)})")
-    random.Random(args.seed).shuffle(edge)
-    if args.count is not None:
-        edge = edge[:args.count]
-    clouds = {}
-    for quality in qualities:
-        filename = "cloud_raw.json" if quality == "raw" else f"cloud_q{quality}.json"
-        clouds[quality] = _index(_read_json(source_results / filename), filename)
-        missing = [row["image"] for row in edge if row["image"] not in clouds[quality]]
-        if missing:
-            raise ValueError(f"{filename} is missing {len(missing)} selected images, e.g. {missing[0]}")
-        mismatched = [row["image"] for row in edge
-                      if clouds[quality][row["image"]]["true_label"] != row["true_label"]]
-        if mismatched:
-            raise ValueError(f"{filename} has mismatched labels, e.g. {mismatched[0]}")
-        timings.encode(quality)
-        timings.cloud(quality)
-    return ExperimentData(edge, clouds, timings, baselines)
-
-
-def _prepare_output(args: argparse.Namespace, thresholds: list[float], qualities: list[str],
-                    data: ExperimentData) -> Path:
-    output = args.output or HERE / "experiments" / datetime.now().strftime("hi-%Y%m%d-%H%M%S")
-    output.mkdir(parents=True, exist_ok=False)
+def _build_config(args: argparse.Namespace, thresholds: list[float], qualities: list[str],
+                  data: ExperimentData) -> dict[str, Any]:
     config = {
         "source": str(args.source.resolve()), "timing_runs": [str(p.resolve()) for p in args.timing_runs],
         "count": len(data.edge), "seed": args.seed, "classification_interval_s": args.interval,
@@ -169,19 +98,7 @@ def _prepare_output(args: argparse.Namespace, thresholds: list[float], qualities
     }
     if data.baselines is not None:
         config["baseline_accuracies"] = data.baselines
-    (output / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
-    return output
-
-
-def _save_run(directory: Path, records: list[dict[str, Any]], summary: dict[str, Any],
-              trace: list[tuple[float, float]]) -> None:
-    directory.mkdir()
-    (directory / "results.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
-    (directory / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    with (directory / "budget.csv").open("w", newline="", encoding="utf-8") as file:
-        writer = csv.writer(file)
-        writer.writerow(["time_s", "edge_budget_s"])
-        writer.writerows(trace)
+    return config
 
 
 def _run_sweep(args: argparse.Namespace, thresholds: list[float], qualities: list[str],
@@ -196,7 +113,7 @@ def _run_sweep(args: argparse.Namespace, thresholds: list[float], qualities: lis
             records, summary, trace = sim.run()
             summary["threshold"] = threshold
             directory = output / f"threshold_{threshold_index}_quality_{quality}"
-            _save_run(directory, records, summary, trace)
+            save_run(directory, records, summary, trace)
             run = {"threshold": threshold, "summary": summary, "trace": trace}
             if data.baselines is not None:
                 run["baseline_accuracies"] = data.baselines
@@ -207,22 +124,17 @@ def _run_sweep(args: argparse.Namespace, thresholds: list[float], qualities: lis
     return runs
 
 
-def _save_summary(output: Path, runs: list[dict[str, Any]]) -> None:
-    with (output / "summary.csv").open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=list(runs[0]["summary"]))
-        writer.writeheader()
-        writer.writerows(run["summary"] for run in runs)
-
-
 def main(argv: list[str] | None = None) -> None:
     args = parser().parse_args(argv)
     thresholds, qualities = _validate_arguments(args)
     policy_class = _load_policy(args.decision)
     plotter = None if args.no_plots else importlib.import_module(args.plotter)
-    data = _load_inputs(args, qualities, plotter is not None)
-    output = _prepare_output(args, thresholds, qualities, data)
+    data = load_inputs(args.source, args.timing_runs, qualities, args.count, args.seed,
+                       plotter is not None and args.plotter == BUILTIN_PLOTTER)
+    output = args.output or HERE / "experiments" / datetime.now().strftime("hi-%Y%m%d-%H%M%S")
+    prepare_output(output, _build_config(args, thresholds, qualities, data))
     runs = _run_sweep(args, thresholds, qualities, data, policy_class, output)
-    _save_summary(output, runs)
+    save_summary(output, runs)
     if plotter is not None:
         plotter.plot_results(runs, output)
     print(f"Results: {output.resolve()}")

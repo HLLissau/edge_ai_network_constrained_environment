@@ -1,0 +1,102 @@
+"""Load experiment inputs and save simulation outputs."""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+import random
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from timing import Timings, load_timings
+
+
+@dataclass(frozen=True)
+class ExperimentData:
+    edge: list[dict[str, Any]]
+    clouds: dict[str, dict[str, dict[str, Any]]]
+    timings: Timings
+    baselines: dict[str, float] | None
+
+
+def _read_json(path: Path) -> Any:
+    with path.open(encoding="utf-8") as file:
+        return json.load(file)
+
+
+def _index(rows: list[dict[str, Any]], name: str) -> dict[str, dict[str, Any]]:
+    indexed = {row["image"]: row for row in rows}
+    if len(indexed) != len(rows):
+        raise ValueError(f"Duplicate image in {name}")
+    return indexed
+
+
+def baseline_accuracies(source: Path) -> dict[str, float]:
+    path = source / "metrics.csv"
+    with path.open(newline="", encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
+    baselines = {}
+    for variant in ("edge_raw", "cloud_raw"):
+        matching = [row for row in rows if row["Variant"] == variant]
+        if len(matching) != 1:
+            raise ValueError(f"Expected exactly one {variant} row in {path}")
+        accuracy = float(matching[0]["Accuracy"])
+        if not math.isfinite(accuracy) or not 0 <= accuracy <= 1:
+            raise ValueError(f"Invalid {variant} accuracy in {path}: {accuracy}")
+        baselines[variant] = accuracy
+    return baselines
+
+
+def load_inputs(source: Path, timing_runs: list[Path], qualities: list[str],
+                count: int | None, seed: int, with_baselines: bool) -> ExperimentData:
+    baselines = baseline_accuracies(source) if with_baselines else None
+    timings = load_timings(timing_runs)
+    source_results = source / "results"
+    edge = _read_json(source_results / "edge_raw.json")
+    _index(edge, "edge results")
+    if not edge:
+        raise ValueError("The edge results contain no images")
+    if count is not None and count > len(edge):
+        raise ValueError(f"--count exceeds available images ({len(edge)})")
+    random.Random(seed).shuffle(edge)
+    if count is not None:
+        edge = edge[:count]
+    clouds = {}
+    for quality in qualities:
+        filename = "cloud_raw.json" if quality == "raw" else f"cloud_q{quality}.json"
+        clouds[quality] = _index(_read_json(source_results / filename), filename)
+        missing = [row["image"] for row in edge if row["image"] not in clouds[quality]]
+        if missing:
+            raise ValueError(f"{filename} is missing {len(missing)} selected images, e.g. {missing[0]}")
+        mismatched = [row["image"] for row in edge
+                      if clouds[quality][row["image"]]["true_label"] != row["true_label"]]
+        if mismatched:
+            raise ValueError(f"{filename} has mismatched labels, e.g. {mismatched[0]}")
+        timings.encode(quality)
+        timings.cloud(quality)
+    return ExperimentData(edge, clouds, timings, baselines)
+
+
+def prepare_output(output: Path, config: dict[str, Any]) -> None:
+    output.mkdir(parents=True, exist_ok=False)
+    (output / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+
+
+def save_run(directory: Path, records: list[dict[str, Any]], summary: dict[str, Any],
+             trace: list[tuple[float, float]]) -> None:
+    directory.mkdir()
+    (directory / "results.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
+    (directory / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    with (directory / "budget.csv").open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["time_s", "edge_budget_s"])
+        writer.writerows(trace)
+
+
+def save_summary(output: Path, runs: list[dict[str, Any]]) -> None:
+    with (output / "summary.csv").open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=list(runs[0]["summary"]))
+        writer.writeheader()
+        writer.writerows(run["summary"] for run in runs)
