@@ -14,9 +14,11 @@ from decisions import DecisionPolicy
 from hi_constants import DEFAULT_TIMING_BASE as DEFAULT_TIMING_BASE
 from hi_constants import EXPERIMENTS as EXPERIMENTS
 from hi_constants import (BUILTIN_PLOTTER, DEFAULT_DECISION, DEFAULT_EDGE_RUN, DEFAULT_ERROR_RATE,
-                          DEFAULT_INTERVAL_S, DEFAULT_MAX_RETRIES, DEFAULT_PLOTTER,
+                          DEFAULT_IMAGE_QUEUE_BYTES, DEFAULT_INTERVAL_S, DEFAULT_MAX_RETRIES, DEFAULT_PLOTTER,
+                          DEFAULT_RESULT_QUEUE_BYTES,
                           DEFAULT_QUALITIES, DEFAULT_QUALITY, DEFAULT_SEED, DEFAULT_THRESHOLD,
-                          DEFAULT_TIMING_RUNS, HERE, MAX_JPEG_QUALITY, MIN_JPEG_QUALITY)
+                          DEFAULT_TIMING_RUNS, HEADER_BYTES, HERE, MAX_JPEG_QUALITY, MIN_JPEG_QUALITY,
+                          RESULT_BATCH_COUNT_BYTES, RESULT_RECORD_BYTES)
 from hi_io import ExperimentData, load_inputs, prepare_output, save_run, save_summary
 from simulation import Simulation
 
@@ -47,6 +49,10 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_S)
     result.add_argument("--error-rate", type=float, default=DEFAULT_ERROR_RATE)
     result.add_argument("--max-retries", type=int, default=DEFAULT_MAX_RETRIES)
+    result.add_argument("--image-queue-bytes", type=int, default=DEFAULT_IMAGE_QUEUE_BYTES,
+                        help="Image memory capacity, including the active transmission (default: 1 MiB)")
+    result.add_argument("--result-queue-bytes", type=int, default=DEFAULT_RESULT_QUEUE_BYTES,
+                        help="Result queue and batch-buffer capacity (default: 100 KiB)")
     result.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
     result.add_argument("--quality", type=_quality, default=DEFAULT_QUALITY)
     result.add_argument("--sweep", action="store_true")
@@ -69,6 +75,10 @@ def _validate_arguments(args: argparse.Namespace) -> tuple[list[float], list[str
         raise ValueError("--interval must be a positive finite number")
     if not 0 <= args.error_rate <= 1 or args.max_retries < 0:
         raise ValueError("--error-rate must be between 0 and 1 and --max-retries must be nonnegative")
+    min_result_bytes = HEADER_BYTES + RESULT_BATCH_COUNT_BYTES + RESULT_RECORD_BYTES
+    if args.image_queue_bytes < 0 or args.result_queue_bytes < min_result_bytes:
+        raise ValueError(f"--image-queue-bytes must be nonnegative and "
+                         f"--result-queue-bytes must be at least {min_result_bytes}")
     if not args.sweep and (args.qualities is not None or args.thresholds is not None):
         raise ValueError("--qualities and --thresholds require --sweep")
     thresholds = (args.thresholds or [args.threshold]) if args.sweep else [args.threshold]
@@ -93,6 +103,7 @@ def _build_config(args: argparse.Namespace, thresholds: list[float], qualities: 
         "source": str(args.source.resolve()), "timing_runs": [str(p.resolve()) for p in args.timing_runs],
         "count": len(data.edge), "seed": args.seed, "classification_interval_s": args.interval,
         "error_rate": args.error_rate, "max_retries": args.max_retries,
+        "image_queue_bytes": args.image_queue_bytes, "result_queue_bytes": args.result_queue_bytes,
         "thresholds": thresholds, "qualities": qualities, "decision": args.decision,
         "plotter": None if args.no_plots else args.plotter, "timings": asdict(data.timings),
     }
@@ -109,7 +120,9 @@ def _run_sweep(args: argparse.Namespace, thresholds: list[float], qualities: lis
         for quality in qualities:
             policy = policy_class(threshold)
             sim = Simulation(data.edge, data.clouds[quality], quality, policy, data.timings, args.seed,
-                             args.interval, args.error_rate, args.max_retries)
+                             args.interval, args.error_rate, args.max_retries,
+                             image_queue_bytes=args.image_queue_bytes,
+                             result_queue_bytes=args.result_queue_bytes)
             records, summary, trace = sim.run()
             summary["threshold"] = threshold
             directory = output / f"threshold_{threshold_index}_quality_{quality}"

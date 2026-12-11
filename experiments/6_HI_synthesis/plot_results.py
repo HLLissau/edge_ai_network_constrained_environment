@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from hi_constants import ACCURACY_Y_LIMITS, OFFLOAD_RATE_Y_LIMITS
+from hi_constants import ACCURACY_Y_LIMITS, ERROR_RATE_Y_LIMITS
 
 
 def plot_results(runs: list[dict[str, Any]], output_dir: Path) -> None:
@@ -31,12 +31,20 @@ def plot_results(runs: list[dict[str, Any]], output_dir: Path) -> None:
 
         for metric, ylabel, filename in (
             ("accuracy_all", "Accuracy (all classifications)", "accuracy"),
-            ("offload_rate", "Successful offload rate", "offload_rate"),
+            ("missed_offload_rate", "Missed offload error rate", "error_rate"),
         ):
             fig, ax = plt.subplots()
             labels = [str(run["summary"]["quality"]) for run in group]
-            values = [run["summary"][metric] for run in group]
-            ax.plot(labels, values, marker="o", label="HI accuracy")
+            if metric == "missed_offload_rate":
+                values = [
+                    run["summary"]["missed_offloads"] / run["summary"]["HI_decisions"]
+                    if run["summary"]["HI_decisions"] else None
+                    for run in group
+                ]
+            else:
+                values = [run["summary"][metric] for run in group]
+            ax.plot(labels, values, marker="o",
+                    label="HI accuracy" if metric == "accuracy_all" else ylabel)
             if metric == "accuracy_all":
                 baselines = group[0]["baseline_accuracies"]
                 ax.axhline(baselines["edge_raw"], color="tab:orange", linestyle="--",
@@ -46,7 +54,7 @@ def plot_results(runs: list[dict[str, Any]], output_dir: Path) -> None:
                 ax.legend()
             ax.set(xlabel="JPEG quality (raw is uncompressed)", ylabel=ylabel,
                    title=f"{ylabel}, threshold {threshold:g}",
-                   ylim=ACCURACY_Y_LIMITS if metric == "accuracy_all" else OFFLOAD_RATE_Y_LIMITS)
+                   ylim=ACCURACY_Y_LIMITS if metric == "accuracy_all" else ERROR_RATE_Y_LIMITS)
             fig.tight_layout()
             fig.savefig(output_dir / f"threshold_{number}_{filename}.png", dpi=150)
             plt.close(fig)

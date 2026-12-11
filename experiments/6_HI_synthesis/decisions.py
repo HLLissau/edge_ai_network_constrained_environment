@@ -14,6 +14,10 @@ class DecisionState:
     receiver_budget_s: float
     queue_length: int
     quality: str
+    image_queue_bytes: int = 0
+    result_queue_bytes: int = 0
+    image_queue_capacity_bytes: int = 0
+    result_queue_capacity_bytes: int = 0
 
 
 class DecisionPolicy(Protocol):

@@ -10,8 +10,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from decisions import DecisionState, ThresholdDecision
+from hi_constants import DEFAULT_EDGE_RUN, DEFAULT_THRESHOLD
 from hi_io import baseline_accuracies
-from run_experiment import DEFAULT_EDGE_RUN, DEFAULT_THRESHOLD
+from plot_results import plot_results
 from simulation import Budget, Simulation, confidence_from_logits
 from timing import Timings, airtime_s, image_packets
 
@@ -32,6 +33,34 @@ def records(count=1, size=1):
     cloud = {str(i): {"image": str(i), "true_label": "dog",
                       "prediction": "dog", "size_bytes": size} for i in range(count)}
     return edge, cloud
+
+
+def test_error_plot_uses_requested_offloads_and_leaves_no_decisions_undefined(monkeypatch, tmp_path):
+    from matplotlib.figure import Figure
+
+    saved = {}
+    savefig = Figure.savefig
+
+    def capture_plot(figure, filename, **kwargs):
+        ax = figure.axes[0]
+        saved[filename.name] = (ax.get_ylabel(), list(ax.lines[0].get_ydata()))
+        savefig(figure, filename, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", capture_plot)
+    runs = [{
+        "threshold": 0.5, "trace": [(0, 972)],
+        "baseline_accuracies": {"edge_raw": 0.9, "cloud_raw": 0.97},
+        "summary": {"quality": quality, "classifications": 100,
+                    "accuracy_all": 0.95, "HI_decisions": decisions,
+                    "missed_offloads": missed},
+    } for quality, decisions, missed in [("50", 4, 2), ("15", 0, 0)]]
+
+    plot_results(runs, tmp_path)
+
+    assert saved["threshold_1_error_rate.png"] == ("Missed offload error rate", [0.5, None])
+    assert saved["threshold_1_accuracy.png"][1] == [0.95, 0.95]
+    assert (tmp_path / "threshold_1_error_rate.png").stat().st_size > 0
+    assert not (tmp_path / "threshold_1_offload_rate.png").exists()
 
 
 def test_firmware_airtime_and_partial_fragment():
@@ -105,7 +134,7 @@ def test_loss_retries_use_airtime_and_fallback(monkeypatch, timings):
     assert row["HI_decision"] and not row["offloaded"] and row["result_delivered"]
     assert row["error_message"] == "LoRa transmission failed due to packet loss"
     assert summary["retries"] == 3
-    assert summary["edge_airtime_s"] == pytest.approx(4 * airtime_s(12) + airtime_s(17))
+    assert summary["edge_airtime_s"] == pytest.approx(4 * airtime_s(12) + airtime_s(19))
     assert min(balance for _, balance in trace) < 0
     assert row["result_time_s"] >= 60
 
@@ -139,7 +168,7 @@ def test_lost_ack_retries_and_charges_receiver_budget(monkeypatch, timings):
     rows, summary, _ = sim.run()
     assert rows[0]["result_delivered"]
     assert summary["retries"] == 1
-    assert summary["edge_airtime_s"] == pytest.approx(2 * airtime_s(17))
+    assert summary["edge_airtime_s"] == pytest.approx(2 * airtime_s(19))
     assert summary["receiver_airtime_s"] == pytest.approx(2 * airtime_s(11))
     assert summary["receiver_budget_final_s"] == pytest.approx(-2 * airtime_s(11))
 
@@ -200,7 +229,8 @@ def test_accuracy_plot_includes_experiment_baselines(tmp_path, monkeypatch):
     monkeypatch.setattr(Figure, "savefig", capture)
     runs = [{
         "threshold": 0.9, "trace": [(0, 972), (1, 971)],
-        "summary": {"quality": "50", "accuracy_all": 0.93, "offload_rate": 0.2},
+        "summary": {"quality": "50", "accuracy_all": 0.93,
+                    "HI_decisions": 5, "missed_offloads": 3},
         "baseline_accuracies": {"edge_raw": 0.875, "cloud_raw": 0.975},
     }]
     plot_results(runs, tmp_path)
@@ -208,9 +238,123 @@ def test_accuracy_plot_includes_experiment_baselines(tmp_path, monkeypatch):
     assert limits == (0.8, 1.0)
     assert lines[1] == ("Mean edge accuracy (87.50%)", [0.875, 0.875])
     assert lines[2] == ("Mean cloud raw accuracy (97.50%)", [0.975, 0.975])
-    assert len(captured["threshold_1_offload_rate.png"][1]) == 1
+    assert len(captured["threshold_1_error_rate.png"][1]) == 1
 
 
 def test_invalid_scores_are_rejected():
     with pytest.raises(ValueError):
         confidence_from_logits({"a": math.nan})
+
+
+def test_image_memory_counts_active_and_waiting_images(timings):
+    edge, cloud = records(3, size=501)
+    sim = Simulation(edge, cloud, "50", ThresholdDecision(0.5), timings,
+                     interval_s=0.01, error_rate=0, image_queue_bytes=1002)
+    rows, summary, _ = sim.run()
+    assert [row["offloaded"] for row in rows] == [True, True, False]
+    assert rows[2]["HI_decision"]
+    assert rows[2]["error_message"] == "Image queue memory exhausted"
+    assert rows[2]["result_delivered"]
+    assert summary["peak_image_queue_bytes"] == 1002
+    assert summary["memory_fallbacks"] == 1
+    assert summary["budget_fallbacks"] == 0
+    assert summary["image_queue_final_bytes"] == 0
+
+
+def test_full_result_batch_and_final_partial_batch(timings):
+    edge, cloud = records(35)
+    sim = Simulation(edge, cloud, "50", ThresholdDecision(0), timings,
+                     interval_s=0.01, error_rate=0)
+    rows, summary, _ = sim.run()
+    assert summary["result_packets"] == 2
+    assert [row["result_packet_count"] for row in rows] == [34] * 34 + [1]
+    assert rows[0]["result_packet_bytes"] == 250
+    assert rows[-1]["result_packet_bytes"] == 19
+    assert rows[0]["result_time_s"] == rows[33]["result_time_s"]
+    assert rows[0]["edge_result_transfer_start_s"] < rows[-1]["decision_time_s"]
+    assert summary["result_queue_final_bytes"] == 0
+
+
+def test_result_batches_preempt_images_only_between_packets(timings):
+    edge, cloud = records(35, size=244 * 4)
+
+    class FirstImageOnly:
+        def decide(self, record, confidence, state):
+            return record["image"] == "0"
+
+    sim = Simulation(edge, cloud, "50", FirstImageOnly(), timings,
+                     interval_s=0.005, error_rate=0)
+    rows, summary, _ = sim.run()
+    start = rows[0]["image_transfer_start_s"]
+    batch_start = rows[1]["edge_result_transfer_start_s"]
+    assert batch_start >= start + airtime_s(255) + timings.fragment_overhead_s
+    assert rows[1]["result_time_s"] < rows[0]["image_transfer_end_s"]
+    assert rows[0]["offloaded"]
+    assert summary["result_packets"] == 1
+    assert summary["peak_image_queue_bytes"] == 244 * 4
+
+
+def test_result_memory_overflow_drops_new_result(timings):
+    edge, cloud = records(3)
+    sim = Simulation(edge, cloud, "50", ThresholdDecision(0), timings,
+                     interval_s=0.01, error_rate=0, result_queue_bytes=26)
+    rows, summary, _ = sim.run()
+    assert [row["result_delivered"] for row in rows] == [True, True, False]
+    assert rows[2]["error_message"] == "Result queue memory exhausted"
+    assert summary["peak_result_queue_bytes"] == 26
+    assert summary["dropped_results"] == 1
+    assert summary["result_queue_final_bytes"] == 0
+    assert summary["result_packets"] == 1
+
+
+def test_failed_batch_marks_every_member_undelivered(timings):
+    edge, cloud = records(3)
+    sim = Simulation(edge, cloud, "50", ThresholdDecision(0), timings,
+                     interval_s=0.01, error_rate=1, max_retries=1)
+    rows, summary, _ = sim.run()
+    assert summary["result_packets"] == 1
+    assert summary["retries"] == 1
+    assert summary["undelivered"] == 3
+    assert summary["result_queue_final_bytes"] == 0
+    assert all("packet loss" in row["error_message"] for row in rows)
+
+
+def test_failed_image_releases_memory_before_result_fallback(timings):
+    edge, cloud = records(1, size=501)
+    sim = Simulation(edge, cloud, "50", ThresholdDecision(0.5), timings,
+                     error_rate=1, max_retries=0, image_queue_bytes=501)
+    rows, summary, _ = sim.run()
+    assert rows[0]["offload_attempted"]
+    assert not rows[0]["offloaded"]
+    assert summary["image_queue_final_bytes"] == 0
+    assert summary["result_queue_final_bytes"] == 0
+
+
+def test_in_flight_batch_still_consumes_result_memory(timings):
+    edge, cloud = records(35)
+    sim = Simulation(edge, cloud, "50", ThresholdDecision(0), timings,
+                     interval_s=0.01, error_rate=0, result_queue_bytes=250)
+    rows, summary, _ = sim.run()
+    assert all(row["result_delivered"] for row in rows[:34])
+    assert not rows[34]["result_delivered"]
+    assert rows[34]["error_message"] == "Result queue memory exhausted"
+    assert summary["peak_result_queue_bytes"] == 250
+    assert summary["dropped_results"] == 1
+
+
+def test_decision_plugin_receives_queue_memory_state(timings):
+    edge, cloud = records(2, size=501)
+    states = []
+
+    class ObserveMemory:
+        def decide(self, record, confidence, state):
+            states.append(state)
+            return True
+
+    sim = Simulation(edge, cloud, "50", ObserveMemory(), timings,
+                     interval_s=0.01, error_rate=0, image_queue_bytes=501)
+    sim.run()
+    assert states[0].image_queue_bytes == 0
+    assert states[1].image_queue_bytes == 501
+    assert states[1].image_queue_capacity_bytes == 501
+    assert states[1].result_queue_capacity_bytes == 102400

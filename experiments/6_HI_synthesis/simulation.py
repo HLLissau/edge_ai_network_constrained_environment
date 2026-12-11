@@ -10,10 +10,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from decisions import DecisionPolicy, DecisionState
-from hi_constants import (ACK_BYTES, CAPACITY_S, DEFAULT_ERROR_RATE, DEFAULT_INTERVAL_S,
+from hi_constants import (ACK_BYTES, CAPACITY_S, DEFAULT_ERROR_RATE, DEFAULT_IMAGE_QUEUE_BYTES,
+                          DEFAULT_INTERVAL_S, DEFAULT_RESULT_QUEUE_BYTES,
                           DEFAULT_MAX_RETRIES, DEFAULT_SEED, DEFAULT_SPREADING_FACTOR,
-                          HEADER_BYTES, MAX_RESULT_LABEL_BYTES, PERIOD_S, REFILL_S,
-                          RESULT_PAYLOAD_OVERHEAD_BYTES)
+                          HEADER_BYTES, PERIOD_S, REFILL_S, RESULT_BATCH_COUNT_BYTES,
+                          RESULT_RECORD_BYTES, RESULTS_PER_PACKET)
 from timing import Timings, airtime_s, image_packets
 
 
@@ -54,6 +55,8 @@ class Job:
     reserved_s: float
     packet_index: int = 0
     attempt: int = 0
+    image_bytes: int = 0
+    result_indices: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -68,6 +71,8 @@ class Simulation:
     error_rate: float = DEFAULT_ERROR_RATE
     max_retries: int = DEFAULT_MAX_RETRIES
     spreading_factor: int = DEFAULT_SPREADING_FACTOR
+    image_queue_bytes: int = DEFAULT_IMAGE_QUEUE_BYTES
+    result_queue_bytes: int = DEFAULT_RESULT_QUEUE_BYTES
     edge_budget: Budget = field(default_factory=Budget, init=False)
     receiver_budget: Budget = field(default_factory=Budget, init=False)
 
@@ -75,18 +80,32 @@ class Simulation:
         if (not math.isfinite(self.interval_s) or self.interval_s <= 0
                 or not 0 <= self.error_rate <= 1 or self.max_retries < 0):
             raise ValueError("Invalid classification interval, error rate, or retry limit")
+        batch_header = HEADER_BYTES + RESULT_BATCH_COUNT_BYTES
+        if self.image_queue_bytes < 0 or self.result_queue_bytes < batch_header + RESULT_RECORD_BYTES:
+            raise ValueError("Image capacity must be nonnegative and result capacity must fit one result")
         random_loss = random.Random(self.seed)
         events: list[tuple[float, int, str, Any]] = []
         sequence = 0
         queue: deque[Job] = deque()
+        results_queue: deque[int] = deque()
         current: Job | None = None
         reserved = 0.0
+        image_memory = 0
+        result_records = 0
+        peak_image_memory = 0
+        peak_result_memory = 0
+        decisions_completed = 0
+        result_packets = 0
+        dropped_results = 0
+        memory_fallbacks = 0
+        budget_fallbacks = 0
         edge_airtime = 0.0
         receiver_airtime = 0.0
         retries = 0
         peak_pending = 0
         trace = [(0.0, self.edge_budget.balance)]
         last_trace_bucket = 0
+        last_event_time = 0.0
         output: list[dict[str, Any]] = []
 
         def schedule(time_s: float, kind: str, payload: Any = None) -> None:
@@ -101,26 +120,72 @@ class Simulation:
                 trace.append((time_s, self.edge_budget.balance))
                 last_trace_bucket = bucket
 
-        def make_result(index: int, now: float) -> Job:
-            label = str(output[index]["edge"]["prediction"])
-            label_bytes = len(label.encode("utf-8"))
-            if not 1 <= label_bytes <= MAX_RESULT_LABEL_BYTES:
-                raise ValueError(f"Result label has invalid encoded length: {label!r}")
-            packet = HEADER_BYTES + RESULT_PAYLOAD_OVERHEAD_BYTES + label_bytes
-            return Job(index, "result", [packet], now,
-                       airtime_s(packet, self.spreading_factor))
+        def result_memory() -> int:
+            return result_records * RESULT_RECORD_BYTES + (batch_header if result_records else 0)
 
-        def enqueue(job: Job) -> None:
-            nonlocal reserved, peak_pending
+        def available_budget() -> float:
+            full, remaining = divmod(len(results_queue), RESULTS_PER_PACKET)
+            pending = full * airtime_s(batch_header + RESULTS_PER_PACKET * RESULT_RECORD_BYTES,
+                                      self.spreading_factor)
+            if remaining:
+                pending += airtime_s(batch_header + remaining * RESULT_RECORD_BYTES,
+                                     self.spreading_factor)
+            return self.edge_budget.balance - reserved - pending
+
+        def fail_result(index: int, now: float, message: str) -> None:
+            previous = output[index]["error_message"]
+            output[index]["error_message"] = f"{previous}; {message}" if previous else message
+            output[index]["result_time_s"] = now
+
+        def enqueue_result(index: int, now: float) -> None:
+            nonlocal result_records, peak_result_memory, dropped_results, peak_pending
+            needed = (result_records + 1) * RESULT_RECORD_BYTES + batch_header
+            if needed > self.result_queue_bytes:
+                dropped_results += 1
+                fail_result(index, now, "Result queue memory exhausted")
+                return
+            result_records += 1
+            results_queue.append(index)
+            output[index]["result_queued_s"] = now
+            peak_result_memory = max(peak_result_memory, result_memory())
+            peak_pending = max(peak_pending, len(queue) + len(results_queue) + int(current is not None))
+
+        def enqueue_image(job: Job) -> None:
+            nonlocal reserved, peak_pending, image_memory, peak_image_memory
             reserved += job.reserved_s
+            image_memory += job.image_bytes
+            peak_image_memory = max(peak_image_memory, image_memory)
             queue.append(job)
-            peak_pending = max(peak_pending, len(queue) + int(current is not None))
+            peak_pending = max(peak_pending, len(queue) + len(results_queue) + int(current is not None))
 
         def pump(now: float) -> None:
-            nonlocal current
-            if current is None and queue:
-                current = queue.popleft()
-                schedule(max(now, current.ready_s), "send")
+            nonlocal current, result_packets, reserved
+            if current is not None:
+                return
+            can_batch = len(results_queue) >= RESULTS_PER_PACKET or (
+                results_queue and decisions_completed == len(self.edge_records))
+            if can_batch:
+                count = min(len(results_queue), RESULTS_PER_PACKET)
+                size = batch_header + count * RESULT_RECORD_BYTES
+                needed = airtime_s(size, self.spreading_factor)
+                if self.edge_budget.balance >= needed:
+                    indices = [results_queue.popleft() for _ in range(count)]
+                    current = Job(indices[0], "result", [size], now, needed, result_indices=indices)
+                    reserved += needed
+                    result_packets += 1
+                    for index in indices:
+                        output[index]["result_packet_id"] = result_packets
+                        output[index]["result_packet_count"] = count
+                        output[index]["result_packet_bytes"] = size
+                    schedule(now, "send")
+                    return
+                schedule(self.edge_budget.next_time(now, needed), "pump")
+            if queue:
+                if queue[0].ready_s > now:
+                    schedule(queue[0].ready_s, "pump")
+                else:
+                    current = queue.popleft()
+                    schedule(now, "send")
 
         processing_s = (self.timings.capture_s + self.timings.resize_s +
                         self.timings.preprocess_s + self.timings.inference_s)
@@ -130,6 +195,9 @@ class Simulation:
 
         while events:
             now, _, kind, payload = heapq.heappop(events)
+            if kind == "pump" and current is None and not queue and not results_queue:
+                continue
+            last_event_time = now
             for period in range(self.edge_budget.last_period + 1, int(now // PERIOD_S) + 1):
                 boundary = period * PERIOD_S
                 trace.append((boundary, self.edge_budget.balance))
@@ -147,9 +215,11 @@ class Simulation:
                 cloud = self.cloud_records[image]
                 confidence = confidence_from_logits(edge["scores"])
                 state = DecisionState(now, self.edge_budget.balance,
-                                      self.edge_budget.balance - reserved,
+                                      available_budget(),
                                       self.receiver_budget.balance,
-                                      len(queue) + int(current is not None), self.quality)
+                                      len(queue) + len(results_queue) + int(current is not None), self.quality,
+                                      image_memory, result_memory(),
+                                      self.image_queue_bytes, self.result_queue_bytes)
                 decision = self.policy.decide(edge, confidence, state)
                 if not isinstance(decision, bool):
                     raise TypeError("Decision plugin must return a bool")
@@ -160,32 +230,45 @@ class Simulation:
                     "classification_start_s": index * self.interval_s,
                     "decision_time_s": now, "result_time_s": None,
                     "edge_budget_at_decision_s": self.edge_budget.balance,
-                    "available_budget_at_decision_s": self.edge_budget.balance - reserved,
+                    "available_budget_at_decision_s": available_budget(),
+                    "image_queue_bytes_at_decision": image_memory,
+                    "result_queue_bytes_at_decision": result_memory(),
                 }
+                decisions_completed += 1
                 if decision:
-                    packets = image_packets(int(cloud["size_bytes"]))
+                    image_size = int(cloud["size_bytes"])
+                    packets = image_packets(image_size)
                     needed = sum(airtime_s(size, self.spreading_factor) for size in packets)
-                    if self.edge_budget.balance - reserved >= needed:
+                    if image_memory + image_size > self.image_queue_bytes:
+                        memory_fallbacks += 1
+                        output[index]["error_message"] = "Image queue memory exhausted"
+                        enqueue_result(index, now)
+                    elif available_budget() >= needed:
                         output[index]["offload_attempted"] = True
-                        enqueue(Job(index, "image", packets, now + self.timings.encode(self.quality), needed))
+                        enqueue_image(Job(index, "image", packets, now + self.timings.encode(self.quality),
+                                          needed, image_bytes=image_size))
                     else:
+                        budget_fallbacks += 1
                         output[index]["error_message"] = "Insufficient LoRa budget for image"
-                        enqueue(make_result(index, now))
+                        enqueue_result(index, now)
                 else:
-                    enqueue(make_result(index, now))
+                    enqueue_result(index, now)
+                pump(now)
+
+            elif kind == "pump":
                 pump(now)
 
             elif kind == "send":
                 if current is None:
                     raise RuntimeError("Scheduled transmission has no active job")
                 packet_airtime = airtime_s(current.packets[current.packet_index], self.spreading_factor)
-                if current.kind == "result" and current.attempt == 0 and self.edge_budget.balance < packet_airtime:
-                    schedule(self.edge_budget.next_time(now, packet_airtime), "send")
-                    continue
                 if current.attempt == 0:
                     if current.packet_index == 0:
-                        key = "image_transfer_start_s" if current.kind == "image" else "edge_result_transfer_start_s"
-                        output[current.index][key] = now
+                        if current.kind == "image":
+                            output[current.index].setdefault("image_transfer_start_s", now)
+                        else:
+                            for index in current.result_indices:
+                                output[index]["edge_result_transfer_start_s"] = now
                     current.reserved_s -= packet_airtime
                     reserved -= packet_airtime
                 self.edge_budget.balance -= packet_airtime
@@ -215,22 +298,24 @@ class Simulation:
                 if current.attempt < self.max_retries:
                     current.attempt += 1
                     retries += 1
-                    schedule(now, "send")
+                    if current.kind == "image":
+                        queue.appendleft(current)
+                        current = None
+                        pump(now)
+                    else:
+                        schedule(now, "send")
                 else:
                     job = current
                     reserved -= job.reserved_s
                     current = None
                     if job.kind == "image":
+                        image_memory -= job.image_bytes
                         output[job.index]["error_message"] = "LoRa transmission failed due to packet loss"
-                        enqueue(make_result(job.index, now))
+                        enqueue_result(job.index, now)
                     else:
-                        previous = output[job.index]["error_message"]
-                        failure = "Edge result transmission failed due to packet loss"
-                        if previous:
-                            output[job.index]["error_message"] = previous + "; " + failure
-                        else:
-                            output[job.index]["error_message"] = failure
-                        output[job.index]["result_time_s"] = now
+                        result_records -= len(job.result_indices)
+                        for index in job.result_indices:
+                            fail_result(index, now, "Edge result transmission failed due to packet loss")
                     pump(now)
 
             elif kind == "packet_done":
@@ -239,20 +324,25 @@ class Simulation:
                 current.packet_index += 1
                 current.attempt = 0
                 if current.packet_index < len(current.packets):
-                    schedule(now, "send")
+                    queue.appendleft(current)
+                    current = None
+                    pump(now)
                 else:
                     job = current
                     reserved -= job.reserved_s
                     current = None
                     if job.kind == "image":
+                        image_memory -= job.image_bytes
                         output[job.index]["offloaded"] = True
                         output[job.index]["image_transfer_end_s"] = now
                         output[job.index]["cloud"] = self.cloud_records[self.edge_records[job.index]["image"]]
                         schedule(now + self.timings.cloud(self.quality), "cloud_done", job.index)
                     else:
-                        output[job.index]["result_delivered"] = True
-                        output[job.index]["result_time_s"] = now
-                        output[job.index]["prediction"] = output[job.index]["edge"]["prediction"]
+                        result_records -= len(job.result_indices)
+                        for index in job.result_indices:
+                            output[index]["result_delivered"] = True
+                            output[index]["result_time_s"] = now
+                            output[index]["prediction"] = output[index]["edge"]["prediction"]
                     trace_budget(now, True)
                     pump(now)
 
@@ -263,7 +353,7 @@ class Simulation:
             else:
                 raise RuntimeError(f"Unknown event: {kind}")
 
-        trace_budget(now if output else 0.0, True)
+        trace_budget(last_event_time, True)
         delivered = sum(bool(row["result_delivered"]) for row in output)
         correct = sum(row.get("prediction") == row["edge"]["true_label"]
                       for row in output if row["result_delivered"])
@@ -278,7 +368,8 @@ class Simulation:
             "quality": self.quality, "classifications": len(output),
             "HI_decisions": selected, "offload_attempted": admitted, "offloaded": offloaded,
             "missed_offloads": selected - offloaded,
-            "budget_fallbacks": selected - admitted, "failed_image_transfers": admitted - offloaded,
+            "budget_fallbacks": budget_fallbacks, "memory_fallbacks": memory_fallbacks,
+            "failed_image_transfers": admitted - offloaded,
             "offload_rate": offloaded / len(output) if output else 0.0,
             "delivered": delivered, "undelivered": len(output) - delivered,
             "correct": correct,
@@ -293,6 +384,13 @@ class Simulation:
             "mean_delivered_latency_s": sum(latencies) / len(latencies) if latencies else None,
             "max_delivered_latency_s": max(latencies) if latencies else None,
             "peak_pending_transmissions": peak_pending,
+            "image_queue_capacity_bytes": self.image_queue_bytes,
+            "result_queue_capacity_bytes": self.result_queue_bytes,
+            "peak_image_queue_bytes": peak_image_memory,
+            "peak_result_queue_bytes": peak_result_memory,
+            "image_queue_final_bytes": image_memory,
+            "result_queue_final_bytes": result_memory(),
+            "result_packets": result_packets, "dropped_results": dropped_results,
             "duration_s": max((row["result_time_s"] for row in output), default=0.0),
             "edge_airtime_s": edge_airtime, "receiver_airtime_s": receiver_airtime,
             "edge_budget_final_s": self.edge_budget.balance,
