@@ -13,6 +13,20 @@ from typing import Any
 from .timing import Timings, load_timings
 
 
+CONFIGURATION_SECTIONS = {
+    "Simulation_settings": {"count", "seed", "interval", "workers"},
+    "Evaluation_settings": {"train_fraction", "split_seed"},
+    "Decision_settings": {"sweep", "decision", "decisions", "threshold", "threshold_min",
+                          "thresholds", "threshold_max", "curvature", "quality", "qualities"},
+    "Board_configurations": {"image_queue_bytes", "result_queue_bytes"},
+    "Radio_settings": {"error_rate", "max_retries", "spreading_factor", "bandwidth_hz",
+                       "coding_rate", "preamble_symbols", "duty_cycle_percent",
+                       "duty_window_s", "initial_budget_s"},
+    "Input_sources": {"source", "timing_runs"},
+    "Output_settings": {"output", "plotter", "plot_mode", "no_plots"},
+}
+
+
 @dataclass(frozen=True)
 class ExperimentData:
     edge: list[dict[str, Any]]
@@ -26,10 +40,32 @@ def _read_json(path: Path) -> Any:
         return json.load(file)
 
 
+def _flatten_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    options = {}
+    for key, value in settings.items():
+        if key in CONFIGURATION_SECTIONS:
+            if not isinstance(value, dict):
+                raise ValueError(f"Configuration section {key} must be a JSON object")
+            unknown = set(value) - CONFIGURATION_SECTIONS[key]
+            if unknown:
+                raise ValueError(f"Unknown option(s) in {key}: {', '.join(sorted(unknown))}")
+            entries = value.items()
+        else:
+            if isinstance(value, dict):
+                raise ValueError(f"Unknown configuration section: {key}")
+            entries = [(key, value)]
+        for option, setting in entries:
+            if option in options:
+                raise ValueError(f"Duplicate configuration option: {option}")
+            options[option] = setting
+    return options
+
+
 def load_config_arguments(path: Path) -> list[str]:
     settings = _read_json(path)
     if not isinstance(settings, dict):
         raise ValueError("Input configuration must be a JSON object")
+    settings = _flatten_settings(settings)
     if "threshold" in settings and "threshold_min" in settings:
         raise ValueError("Specify only one of threshold and threshold_min")
     arguments = []
@@ -108,9 +144,10 @@ def load_inputs(source: Path, timing_runs: list[Path], qualities: list[str],
     return ExperimentData(edge, clouds, timings, baselines)
 
 
-def prepare_output(output: Path, config: dict[str, Any]) -> None:
+def prepare_output(output: Path, config: dict[str, Any], *, create_results: bool = True) -> None:
     output.mkdir(parents=True, exist_ok=False)
-    (output / "results").mkdir()
+    if create_results:
+        (output / "results").mkdir()
     (output / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
 
 

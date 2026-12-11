@@ -9,13 +9,13 @@ from string import Template
 from typing import Any
 from urllib.parse import quote
 
-from .hi_constants import ADAPTIVE_DECISIONS, CAPACITY_S, PERIOD_S, REFILL_S
+from .hi_constants import ADAPTIVE_DECISIONS, GREEDY_DECISION
 
 
-def best_runs_by_threshold(by_threshold: dict[float, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+def best_runs_by_threshold(by_threshold: dict[float | None, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     return [
         max(by_threshold[threshold], key=lambda run: run["summary"]["accuracy_all"])
-        for threshold in sorted(by_threshold)
+        for threshold in sorted(by_threshold, key=lambda value: -1.0 if value is None else value)
     ]
 
 
@@ -32,6 +32,8 @@ def _link(path: Path, directory: Path, label: str) -> str:
 
 
 def _threshold(summary: dict[str, Any]) -> str:
+    if summary["threshold"] is None:
+        return "N/A (budget only)"
     if summary["threshold_max"] is not None:
         return f"[{summary['threshold_min']:g}, {summary['threshold_max']:g}]"
     return f"{summary['threshold']:g}"
@@ -41,10 +43,12 @@ def _seconds(value: float | None) -> str:
     return "N/A" if value is None else f"{value:.2f}"
 
 
-def _configuration_path(run: dict[str, Any], config: dict[str, Any], output: Path) -> Path:
+def configuration_path(run: dict[str, Any], config: dict[str, Any], output: Path) -> Path:
     directory = output / "results"
     if "decisions" in config:
         directory = directory / f"decision_{config['decisions'].index(run['decision']) + 1}"
+    if run["decision"] == GREEDY_DECISION:
+        return directory / f"quality_{run['summary']['quality']}"
     uppers = config.get("adaptive_threshold_max")
     if isinstance(uppers, list) and run["summary"]["threshold_max"] is not None:
         directory = directory / f"upper_{uppers.index(run['summary']['threshold_max']) + 1}"
@@ -61,8 +65,12 @@ def _settings(config: dict[str, Any], runs: list[dict[str, Any]]) -> str:
         f"additional retries: {config['max_retries']}.",
         f"- Image/result queue limits: {config['image_queue_bytes']:,} / "
         f"{config['result_queue_bytes']:,} bytes.",
-        f"- Airtime budgets: {CAPACITY_S:g} s initially and maximum; "
-        f"refill {REFILL_S:g} s every {PERIOD_S:g} s.",
+        f"- Radio: SF{config['spreading_factor']}, bandwidth {config['bandwidth_hz']:,} Hz, "
+        f"coding rate 4/{config['coding_rate']}, preamble {config['preamble_symbols']} symbols.",
+        f"- Duty cycle: {config['duty_cycle_percent']:g}% over {config['duty_window_s']:g} s.",
+        f"- Airtime budgets: {config['initial_budget_s']:g} s initially; "
+        f"maximum {config['budget_capacity_s']:g} s; refill {config['budget_refill_s']:g} s "
+        f"every {config['budget_refill_period_s']:g} s.",
         f"- Threshold parameters: {', '.join(f'{value:g}' for value in config['thresholds'])}.",
         f"- Qualities: {', '.join(map(str, config['qualities']))}.",
         f"- Prediction source: `{config['source']}`.",
@@ -71,12 +79,20 @@ def _settings(config: dict[str, Any], runs: list[dict[str, Any]]) -> str:
                            if run["summary"]["threshold_max"] is not None})
     if upper_bounds:
         lines.append(f"- Adaptive upper bound: {', '.join(f'{value:g}' for value in upper_bounds)}.")
+    if any(run["decision"] == GREEDY_DECISION for run in runs):
+        lines.append("- Greedy offloading ignores confidence and threshold bounds; one run per quality.")
     if "curvature" in config and any(run["decision"] == ADAPTIVE_DECISIONS[1] for run in runs):
         lines.append(f"- Exponential curvature: {config['curvature']:g}.")
     if "baseline_accuracies" in config:
         baselines = config["baseline_accuracies"]
-        lines.append(f"- Full-source edge/raw-cloud references: "
+        reference_scope = "Phase-specific" if "phase" in config else "Full-source"
+        lines.append(f"- {reference_scope} edge/raw-cloud references: "
                      f"{baselines['edge_raw']:.3%} / {baselines['cloud_raw']:.3%}.")
+    if "phase" in config:
+        lines.append(f"- Evaluation phase: **{config['phase']}**.")
+        if config["phase"] == "val":
+            lines.append("- Only frozen training winners are evaluated; the listed grid is "
+                         "retained for configuration indexing, not swept on validation.")
     return "\n".join(lines)
 
 
@@ -85,7 +101,7 @@ def _highlights(runs: list[dict[str, Any]], config: dict[str, Any],
     best = max(runs, key=lambda run: run["summary"]["accuracy_all"])
     summary = best["summary"]
     ties = sum(run["summary"]["accuracy_all"] == summary["accuracy_all"] for run in runs)
-    details = _link(_configuration_path(best, config, output) / "summary.json", directory, "details")
+    details = _link(configuration_path(best, config, output) / "summary.json", directory, "details")
     undelivered = [run["summary"]["undelivered"] for run in runs]
     return "\n".join([
         f"- Highest accuracy: **{summary['accuracy_all']:.3%}** "
@@ -120,7 +136,7 @@ def _table(runs: list[dict[str, Any]], config: dict[str, Any],
     ]
     for run in runs:
         summary = run["summary"]
-        details = _link(_configuration_path(run, config, output) / "summary.json", directory, "Summary")
+        details = _link(configuration_path(run, config, output) / "summary.json", directory, "Summary")
         lines.append(
             f"| `{run['decision']}` | {_threshold(summary)} | {summary['quality']} | "
             f"{summary['accuracy_all']:.3%} | {summary['correct']:,} | {summary['offloaded']:,} | "
@@ -148,11 +164,24 @@ def write_reports(runs: list[dict[str, Any]], config: dict[str, Any], output: Pa
                          else "No PNG plots were produced by the selected plotter.")
         artifacts = [("Configuration", output / "config.json"),
                      ("Aggregate summary", output / "summary.csv"), *artifacts]
+        phase = config.get("phase")
+        if phase is not None:
+            title += f" ({phase})"
+        if phase == "val":
+            scope = ("These configurations were selected using training accuracy and frozen "
+                     "before validation. No settings are selected using these validation scores.")
+        selection_note = (
+            "Settings were selected only on training data; these validation scores were not "
+            "used for selection. Repeated seeds are needed to measure run variability."
+            if phase == "val" else
+            "Settings were selected on this evaluation set and seed. Small differences "
+            "require repeated seeds and held-out evaluation before claiming superiority.")
         text = template.substitute(
             title=title, scope=scope, settings=_settings(config, group),
             highlights=_highlights(group, config, output, directory),
             table=_table(representatives, config, output, directory), plots=plot_text,
             artifacts="\n".join(f"- {_link(path, directory, label)}" for label, path in artifacts),
+            selection_note=selection_note,
         )
         (directory / "result.md").write_text(text, encoding="utf-8")
 
@@ -164,7 +193,7 @@ def write_reports(runs: list[dict[str, Any]], config: dict[str, Any], output: Pa
         directory = output / f"decision_{number}" if multiple else output
         representatives = []
         for upper_group in runs_by_upper_bound(group).values():
-            by_threshold: dict[float, list[dict[str, Any]]] = defaultdict(list)
+            by_threshold: dict[float | None, list[dict[str, Any]]] = defaultdict(list)
             for run in upper_group:
                 by_threshold[run["threshold"]].append(run)
             representatives.extend(best_runs_by_threshold(by_threshold))
@@ -183,3 +212,49 @@ def write_reports(runs: list[dict[str, Any]], config: dict[str, Any], output: Pa
             scope += "\n\nNo valid adaptive bound pairs for: " + ", ".join(f"`{d}`" for d in skipped) + "."
         save(output, "HI synthesis: decision algorithm comparison", runs,
              model_winners, model_reports, scope)
+
+
+def write_evaluation_report(winners: list[dict[str, Any]], validation: list[dict[str, Any]],
+                            config: dict[str, Any], output: Path) -> None:
+    template = Template(Path(__file__).with_name("result_template.md").read_text(encoding="utf-8"))
+    by_decision = {run["decision"]: run for run in validation}
+    lines = [
+        "| Model | Frozen threshold / interval | Quality | Train accuracy | Validation accuracy | Data |",
+        "| --- | --- | --- | ---: | ---: | --- |",
+    ]
+    for winner in winners:
+        val = by_decision[winner["decision"]]
+        summary = winner["summary"]
+        details = configuration_path(val, config, output / "val") / "summary.json"
+        lines.append(
+            f"| `{winner['decision']}` | {_threshold(summary)} | {summary['quality']} | "
+            f"{summary['accuracy_all']:.3%} | {val['summary']['accuracy_all']:.3%} | "
+            f"{_link(details, output, 'Validation summary')} |")
+    artifacts = [(name, output / filename) for name, filename in [
+        ("Configuration", "config.json"), ("Frozen winner comparison", "summary.csv"),
+        ("Exact split membership", "split.json"), ("Frozen settings", "selected_configurations.json"),
+        ("Training results", "train/result.md"), ("Validation results", "val/result.md"),
+    ]]
+    settings = "\n".join([
+        f"- Class-stratified split: **{config['train_fraction']:.0%} train / "
+        f"{1 - config['train_fraction']:.0%} validation**; fixed split seed: **{config['split_seed']}**.",
+        f"- Images: **{config['train_count']:,} train / {config['val_count']:,} validation**.",
+        f"- Both phases start independently with **{config['initial_budget_s']:g} s** airtime budget.",
+        f"- Classification interval: {config['classification_interval_s']:g} s; "
+        f"simulation seed: {config['seed']}.",
+    ])
+    text = template.substitute(
+        title="HI synthesis: training selection and held-out validation",
+        scope="Train means tuning the decision settings, not retraining the inference models. "
+              "The full sweep runs only on train; one frozen winner per algorithm runs on validation.",
+        settings=settings,
+        highlights="- Winners maximise training accuracy; ties use configured sweep order.\n"
+                   "- Validation accuracy does not select or replace these settings.\n"
+                   "- Phase-specific accuracy references use only images in that phase.",
+        table="\n".join(lines),
+        plots="\n".join("- " + _link(output / phase / "result.md", output, f"{phase} plots and report")
+                        for phase in ["train", "val"]),
+        artifacts="\n".join(f"- {_link(path, output, label)}" for label, path in artifacts),
+        selection_note="Validation images are disjoint from tuning images. Repeated seeds and "
+                       "additional data are needed to assess stability and generalisation.")
+    (output / "result.md").write_text(text, encoding="utf-8")

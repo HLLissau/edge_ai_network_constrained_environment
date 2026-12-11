@@ -1,4 +1,4 @@
-"""Console progress for the complete decision/threshold/quality sweep."""
+"""Overview-only console progress for simulation sweeps and plot generation."""
 
 from __future__ import annotations
 
@@ -7,13 +7,71 @@ import shutil
 import sys
 import textwrap
 import time
-from typing import Any
+from pathlib import Path
+from typing import Any, TextIO
+
+from .hi_constants import GREEDY_DECISION
 
 
 def _duration(seconds: float) -> str:
     hours, remainder = divmod(math.ceil(seconds), 3600)
     minutes, seconds = divmod(remainder, 60)
     return f"{hours:02}:{minutes:02}:{seconds:02}"
+
+
+def _progress_summary(completed: int, total: int, started: float) -> str:
+    elapsed = time.perf_counter() - started
+    eta = _duration(elapsed / completed * (total - completed)) if completed else "--:--:--"
+    filled = 24 * completed // total
+    return (f"[{'#' * filled}{'-' * (24 - filled)}] "
+            f"{completed}/{total} ({completed / total:.1%}) | "
+            f"Elapsed {_duration(elapsed)} | ETA {eta}")
+
+
+def _write_lines(stream: TextIO, interactive: bool, lines: list[str], rendered_lines: int) -> int:
+    if interactive:
+        width = max(1, shutil.get_terminal_size().columns - 1)
+        wrapped = [part for line in lines for part in textwrap.wrap(line, width=width)]
+        if rendered_lines:
+            stream.write(f"\x1b[{rendered_lines}A")
+        wrapped.extend([""] * max(0, rendered_lines - len(wrapped)))
+        for line in wrapped:
+            stream.write(f"\r\x1b[2K{line}\n")
+        rendered_lines = len(wrapped)
+    else:
+        stream.write(" | ".join(lines) + "\n")
+    stream.flush()
+    return rendered_lines
+
+
+class PlotProgress:
+    def __init__(self, total: int, output_dir: Path):
+        if total <= 0:
+            raise ValueError("Plot progress requires a positive total")
+        self.total = total
+        self.output_dir = output_dir
+        self.completed = 0
+        self.started = time.perf_counter()
+        self.stream = sys.stdout
+        self.interactive = self.stream.isatty()
+        self.rendered_lines = 0
+        self.current = "Preparing plots"
+        self._render()
+
+    def start_plot(self, path: Path) -> None:
+        self.current = path.relative_to(self.output_dir).as_posix()
+        self._render("Rendering")
+
+    def finish_plot(self) -> None:
+        self.completed += 1
+        self._render("Saved")
+
+    def _render(self, status: str = "") -> None:
+        self.rendered_lines = _write_lines(
+            self.stream, self.interactive,
+            [f"Plots {_progress_summary(self.completed, self.total, self.started)}",
+             f"{status} {self.current}".strip()],
+            self.rendered_lines)
 
 
 class SweepProgress:
@@ -49,38 +107,18 @@ class SweepProgress:
                      f"Offloaded {summary['offloaded']} | Missed {summary['missed_offloads']}")
 
     def _render(self, status: str) -> None:
-        elapsed = time.perf_counter() - self.started
-        remaining = self.total - self.completed
-        eta = _duration(elapsed / self.completed * remaining) if self.completed else "--:--:--"
-        filled = 24 * self.completed // self.total
+        threshold_label = ("Threshold: N/A (greedy)"
+                           if self.decisions[self.model - 1] == GREEDY_DECISION else
+                           f"Threshold {self.threshold}/{len(self.thresholds)}: "
+                           f"{self.thresholds[self.threshold - 1]:g}")
         lines = [
-            f"[{'#' * filled}{'-' * (24 - filled)}] "
-            f"{self.completed}/{self.total} ({self.completed / self.total:.1%}) | "
-            f"Elapsed {_duration(elapsed)} | ETA {eta} | Active {len(self.active)}",
+            f"{_progress_summary(self.completed, self.total, self.started)} | Active {len(self.active)}",
             f"Model {self.model}/{len(self.decisions)}: {self.decisions[self.model - 1]}",
-            f"Threshold {self.threshold}/{len(self.thresholds)}: "
-            f"{self.thresholds[self.threshold - 1]:g} | "
+            f"{threshold_label} | "
             f"Quality {self.quality}/{len(self.qualities)}: {self.qualities[self.quality - 1]}"
             f"{self._upper_label(self.upper)} | {status}",
         ]
-        current = (self.model, self.threshold, self.quality, self.upper)
-        for model, threshold, quality, upper in sorted(self.active - {current}):
-            lines.append(f"Running | Model {model}/{len(self.decisions)}: {self.decisions[model - 1]} | "
-                         f"Threshold {threshold}/{len(self.thresholds)}: {self.thresholds[threshold - 1]:g} | "
-                         f"Quality {quality}/{len(self.qualities)}: {self.qualities[quality - 1]}"
-                         f"{self._upper_label(upper)}")
-        if self.interactive:
-            width = max(1, shutil.get_terminal_size().columns - 1)
-            wrapped = [part for line in lines for part in textwrap.wrap(line, width=width)]
-            if self.rendered_lines:
-                self.stream.write(f"\x1b[{self.rendered_lines}A")
-            wrapped.extend([""] * max(0, self.rendered_lines - len(wrapped)))
-            for line in wrapped:
-                self.stream.write(f"\r\x1b[2K{line}\n")
-            self.rendered_lines = len(wrapped)
-        else:
-            self.stream.write(" | ".join(lines) + "\n")
-        self.stream.flush()
+        self.rendered_lines = _write_lines(self.stream, self.interactive, lines, self.rendered_lines)
 
     def _upper_label(self, upper: int) -> str:
         if upper == 0:

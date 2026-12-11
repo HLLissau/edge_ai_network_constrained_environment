@@ -10,16 +10,27 @@ from pathlib import Path
 from typing import Any
 
 from .decisions import canonical_decision
-from .hi_constants import (ADAPTIVE_DECISIONS, BUILTIN_PLOTTER, CAPACITY_S,
+from .hi_constants import (ADAPTIVE_DECISIONS, BANDWIDTH_HZ, BUILTIN_PLOTTER, CODING_RATE,
                           DEFAULT_ADAPTIVE_THRESHOLD_MAX, DEFAULT_CURVATURE,
                           DEFAULT_DECISION, DEFAULT_EDGE_RUN, DEFAULT_ERROR_RATE,
+                          DEFAULT_DUTY_CYCLE_PERCENT, DEFAULT_DUTY_WINDOW_S,
                           DEFAULT_IMAGE_QUEUE_BYTES, DEFAULT_INTERVAL_S, DEFAULT_MAX_RETRIES, DEFAULT_PLOTTER,
                           DEFAULT_RESULT_QUEUE_BYTES,
                           DEFAULT_QUALITIES, DEFAULT_QUALITY, DEFAULT_SEED, DEFAULT_THRESHOLD,
                           DEFAULT_THRESHOLD_MIN, DEFAULT_WORKERS,
+                          DEFAULT_SPREADING_FACTOR,
                           DEFAULT_TIMING_RUNS, HEADER_BYTES, MAX_JPEG_QUALITY, MIN_JPEG_QUALITY,
-                          RESULT_BATCH_COUNT_BYTES, RESULT_RECORD_BYTES)
+                          PERIOD_S, PREAMBLE_SYMBOLS, RESULT_BATCH_COUNT_BYTES, RESULT_RECORD_BYTES)
 from .hi_io import ExperimentData, load_config_arguments
+from .radio import RadioSettings
+
+
+def radio_settings(args: argparse.Namespace) -> RadioSettings:
+    return RadioSettings(
+        spreading_factor=args.spreading_factor, bandwidth_hz=args.bandwidth_hz,
+        coding_rate=args.coding_rate, preamble_symbols=args.preamble_symbols,
+        duty_cycle_percent=args.duty_cycle_percent, duty_window_s=args.duty_window_s,
+        initial_budget_s=args.initial_budget_s)
 
 
 def _quality(value: str) -> str:
@@ -42,15 +53,34 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--source", type=Path, default=DEFAULT_EDGE_RUN,
                         help="Experiment 3 run containing results/")
     result.add_argument("--timing-runs", nargs="+", type=Path, default=DEFAULT_TIMING_RUNS,
-                        help="Experiment 5 run directories (SF7)")
+                        help="Experiment 5 timing calibration directories (default: SF7 runs)")
     result.add_argument("--output", type=Path, help="New output directory")
     result.add_argument("--count", type=int, help="Number of images (default: all)")
     result.add_argument("--workers", type=int, default=DEFAULT_WORKERS,
                         help=f"Maximum worker processes; 1 runs sequentially (default: {DEFAULT_WORKERS})")
     result.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    result.add_argument("--train-fraction", type=float,
+                        help="Enable stratified train/validation evaluation, e.g. 0.8; "
+                             "omitting this retains single-phase replay")
+    result.add_argument("--split-seed", type=int,
+                        help=f"Independent, fixed stratified split seed (default: {DEFAULT_SEED})")
     result.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_S)
     result.add_argument("--error-rate", type=float, default=DEFAULT_ERROR_RATE)
     result.add_argument("--max-retries", type=int, default=DEFAULT_MAX_RETRIES)
+    result.add_argument("--spreading-factor", type=int, default=DEFAULT_SPREADING_FACTOR,
+                        help="LoRa spreading factor, 7 through 12 (default: 7)")
+    result.add_argument("--bandwidth-hz", type=int, default=BANDWIDTH_HZ,
+                        help="LoRa bandwidth: 125000, 250000 or 500000 Hz (default: 500000)")
+    result.add_argument("--coding-rate", type=int, default=CODING_RATE,
+                        help="LoRa coding-rate denominator, 5 through 8 (default: 5 means 4/5)")
+    result.add_argument("--preamble-symbols", type=int, default=PREAMBLE_SYMBOLS,
+                        help="LoRa preamble length, 6 through 65535 symbols (default: 8)")
+    result.add_argument("--duty-cycle-percent", type=float, default=DEFAULT_DUTY_CYCLE_PERCENT,
+                        help="TX duty-cycle percentage, greater than 0 and at most 100 (default: 9)")
+    result.add_argument("--duty-window-s", type=float, default=DEFAULT_DUTY_WINDOW_S,
+                        help="Duty-cycle window in seconds, at least 60 (default: 10800)")
+    result.add_argument("--initial-budget-s", type=float,
+                        help="Initial airtime seconds for both radios (default: full duty-cycle capacity)")
     result.add_argument("--image-queue-bytes", type=int, default=DEFAULT_IMAGE_QUEUE_BYTES,
                         help="Image memory capacity, including the active transmission (default: 1 MiB)")
     result.add_argument("--result-queue-bytes", type=int, default=DEFAULT_RESULT_QUEUE_BYTES,
@@ -71,11 +101,15 @@ def parser() -> argparse.ArgumentParser:
                         help="Qualities in sweep mode (default: raw, 90 down to 15)")
     decision_group = result.add_mutually_exclusive_group()
     decision_group.add_argument("--decision",
-                        help="Importable module:class; fixed, LinearBudgetDecision or ExponentialBudgetDecision")
+                        help="Importable module:class; ThresholdDecision, LinearBudgetDecision, "
+                             "ExponentialBudgetDecision or GreedyBudgetDecision")
     decision_group.add_argument("--decisions", nargs="+",
                                help="Compare multiple module:class policies on the same settings")
     result.add_argument("--plotter", default=DEFAULT_PLOTTER,
                         help="Importable module exposing plot_results(runs, output_dir)")
+    result.add_argument("--plot-mode", choices=["auto", "overview", "all"], default="auto",
+                        help="Built-in plots: auto uses overview for multiple configurations, "
+                             "all for a single configuration (default: auto)")
     result.add_argument("--no-plots", action="store_true")
     return result
 
@@ -99,6 +133,11 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
         args.decisions = [canonical_decision(decision) for decision in args.decisions]
     if args.plotter == "plot_results":
         args.plotter = BUILTIN_PLOTTER
+    if args.train_fraction is not None:
+        if args.split_seed is None:
+            args.split_seed = DEFAULT_SEED
+        if args.initial_budget_s is None:
+            args.initial_budget_s = 0.0
     return args
 
 
@@ -107,10 +146,17 @@ def validate_arguments(args: argparse.Namespace) -> tuple[list[float], list[str]
         raise ValueError("--workers must be positive (maximum 61 on Windows)")
     if args.count is not None and args.count <= 0:
         raise ValueError("--count must be positive")
+    if args.train_fraction is not None and not 0 < args.train_fraction < 1:
+        raise ValueError("--train-fraction must be finite and strictly between 0 and 1")
+    if args.train_fraction is None and args.split_seed is not None:
+        raise ValueError("--split-seed requires --train-fraction")
     if not math.isfinite(args.interval) or args.interval <= 0:
         raise ValueError("--interval must be a positive finite number")
     if not 0 <= args.error_rate <= 1 or args.max_retries < 0:
         raise ValueError("--error-rate must be between 0 and 1 and --max-retries must be nonnegative")
+    if not args.no_plots and args.plotter != BUILTIN_PLOTTER and args.plot_mode != "auto":
+        raise ValueError("--plot-mode applies only to the built-in plotter")
+    radio_settings(args)
     min_result_bytes = HEADER_BYTES + RESULT_BATCH_COUNT_BYTES + RESULT_RECORD_BYTES
     if args.image_queue_bytes < 0 or args.result_queue_bytes < min_result_bytes:
         raise ValueError(f"--image-queue-bytes must be nonnegative and "
@@ -145,22 +191,33 @@ def validate_arguments(args: argparse.Namespace) -> tuple[list[float], list[str]
 
 def build_config(args: argparse.Namespace, thresholds: list[float], qualities: list[str],
                   data: ExperimentData) -> dict[str, Any]:
+    radio = radio_settings(args)
+    decisions = args.decisions or [args.decision]
     config = {
         "source": str(args.source.resolve()), "timing_runs": [str(p.resolve()) for p in args.timing_runs],
         "count": len(data.edge), "seed": args.seed, "classification_interval_s": args.interval,
         "workers": args.workers,
         "error_rate": args.error_rate, "max_retries": args.max_retries,
         "image_queue_bytes": args.image_queue_bytes, "result_queue_bytes": args.result_queue_bytes,
-        "thresholds": thresholds, "qualities": qualities, "decision": args.decision,
-        "plotter": None if args.no_plots else args.plotter, "timings": asdict(data.timings),
+        "thresholds": thresholds, "qualities": qualities, "decision": decisions[0],
+        "plotter": None if args.no_plots else args.plotter, "plot_mode": args.plot_mode,
+        "timings": asdict(data.timings),
+        **asdict(radio), "initial_budget_s": radio.initial_balance_s,
+        "budget_capacity_s": radio.budget_capacity_s, "budget_refill_s": radio.budget_refill_s,
+        "budget_refill_period_s": PERIOD_S,
     }
     if data.baselines is not None:
         config["baseline_accuracies"] = data.baselines
-    if args.decision in ADAPTIVE_DECISIONS:
+    if len(decisions) > 1:
+        config.pop("decision")
+        config["decisions"] = decisions
+    if args.train_fraction is not None:
+        config["train_fraction"] = args.train_fraction
+        config["split_seed"] = args.split_seed
+    if any(decision in ADAPTIVE_DECISIONS for decision in decisions):
         config["adaptive_threshold_max"] = (args.threshold_max[0] if len(args.threshold_max) == 1
                                           else args.threshold_max)
-        config["budget_capacity_s"] = CAPACITY_S
-        if args.decision == ADAPTIVE_DECISIONS[1]:
+        if ADAPTIVE_DECISIONS[1] in decisions:
             config["curvature"] = args.curvature
     return config
 

@@ -16,14 +16,38 @@ Use `--count 100` for a smaller test, `--no-plots` to skip plotting, and `--help
 for all options. Plots require [requirements.txt](requirements.txt).
 `--output` selects a new directory; existing directories are never overwritten.
 
-Use `--config settings.json` to load CLI options from a JSON object; explicit
-CLI arguments override file values. Keys use underscores instead of hyphens.
+Use `--config settings.json` to load grouped or flat JSON settings; explicit
+CLI arguments override file values. Option keys use underscores instead of hyphens.
 File paths are relative to the settings file; CLI paths are relative to the
 working directory. Unknown keys and invalid values are rejected.
-Console progress shows completed/total runs, active models, lower/upper thresholds and qualities
-with their counters, elapsed time and ETA based on completed-run throughput.
-The bar tracks saved simulations; plotting follows afterward. Terminals update
-in place; redirected logs use plain lines.
+Console progress shows one overview with completed/total runs, active-worker count,
+the latest model, lower/upper thresholds and quality with their counters, elapsed
+time and ETA based on completed-run throughput. Per-worker rows are not displayed.
+The simulation bar tracks saved runs. Built-in plotting then shows its own bar
+with completed/total PNGs, elapsed time, ETA and the current plot's relative path.
+Counts include per-upper-bound plots and comparison charts and advance only
+after a PNG is saved successfully. Both bars update in place in terminals;
+redirected logs use plain lines. Custom plotters manage their own progress.
+`Output_settings.plot_mode` (CLI: `--plot-mode`) controls the built-in plot set:
+
+- `auto` (default): overview-only for multiple configurations; detailed plots for one.
+- `overview`: one best-accuracy chart per decision model, with separate upper-bound
+  curves, plus the algorithm comparison and configuration-distribution boxplot
+  when multiple models were configured.
+- `all`: all budget, per-threshold accuracy/error and overview plots.
+
+Every built-in plotted run also saves `thresholds_over_time_best_runs.png`,
+regardless of plot mode. It shows the actual decision-time confidence threshold
+for each algorithm's highest-accuracy configuration; ties use sweep order.
+The thresholds are recorded during simulation, not inferred from budget plots.
+Greedy policies have no confidence threshold and are noted rather than given
+a fabricated curve. Custom policies without a supported threshold are also
+identified in the chart. Custom plotters retain their two-argument API and
+manage their own plot set.
+
+Overview mode never renders the large detailed plots. The bar counts only the
+selected PNGs. `--no-plots` still disables everything. Existing saved plots are
+not removed. Explicit `overview`/`all` modes require the built-in plotter.
 `--workers` (JSON: `workers`) caps parallel configuration processes, default 3.
 Use `--workers 1` for sequential execution. Each worker receives input data once,
 saves its own results and uses the same per-configuration seed. Summary and plot
@@ -31,20 +55,112 @@ order stay deterministic regardless of completion order. More workers use more
 memory; process startup can make small tests slower. Plotting runs in the main
 process after simulations finish. Policy plugins must be importable in workers.
 
+### Training selection and held-out validation
+
+The bundled `all_configurations.json` enables an 80/20, class-stratified split:
+
+```json
+"Evaluation_settings": {
+  "train_fraction": 0.8,
+  "split_seed": 42
+}
+```
+
+Equivalent CLI: `--train-fraction 0.8 --split-seed 42`. Here **train means tuning
+decision settings**, not retraining the inference models.
+
+1. Split the selected image IDs once, independently of candidate settings.
+   The split seed controls membership; the simulation seed controls replay order
+   and packet losses. Changing replay order does not change membership when the
+   selected input image set stays the same.
+2. Run the entire configured threshold/bound/quality sweep on training images only.
+3. Freeze one highest-training-accuracy configuration per algorithm; ties use
+   configured sweep order.
+4. Evaluate **only those frozen configurations** once on disjoint validation
+   images. Validation accuracy never selects settings.
+
+Both phases start as fresh simulations at **zero airtime budget** by default in
+held-out mode. The bundled radio settings explicitly set `initial_budget_s: 0`.
+There are no repeats, warm-up images or budget/queue carry-over between phases.
+An explicit initial-budget setting can override zero for other experiments.
+
+The total training count is `floor(train_fraction * selected_images)`, with
+class proportions approximated while keeping every selected class in both
+subsets. With all 3,929 images, this gives **3,143 train / 786 validation**.
+`--count` limits the input pool *before* splitting; every selected class needs
+at least two images, and both subsets must be large enough to retain all classes.
+An infeasible split fails before creating output; increase `--count` or use all images.
+
+Held-out outputs:
+
+- Root `result.md` / `summary.csv`: training-winner versus validation comparison.
+- `split.json`: exact ordered image membership and class counts for both subsets.
+- `selected_configurations.json`: settings frozen after the training sweep,
+  including their training accuracies.
+- `train/`: full training sweep, reports, per-configuration records and plots.
+- `val/`: only frozen winners, with separate records, reports and plots.
+
+Validation configuration files retain the candidate grid for stable directory
+indices, but `selected_configurations` identifies the configurations actually
+evaluated. Accuracy reference lines are recomputed from each phase's images;
+full-source reference accuracies are not reused for these plots.
+The settings-distribution boxplot belongs to training only; validation has just
+one frozen configuration per algorithm, not a settings distribution.
+
+Omit `train_fraction` / `--train-fraction` for the legacy single-phase replay
+and output layout. Old saved runs are never changed. This preserves small
+one-image smoke tests; normal runs using the bundled JSON use held-out evaluation.
+
 ```json
 {
-  "sweep": true,
-  "decisions": ["components.decisions:ThresholdDecision", "components.decisions:LinearBudgetDecision",
-                "components.decisions:ExponentialBudgetDecision"],
-  "thresholds": [0.9, 0.94, 0.96],
-  "threshold_max": [0.95, 0.97, 1.0],
-  "qualities": [50, 30, 15],
-  "seed": 42
+  "Simulation_settings": {
+    "seed": 42,
+    "interval": 5,
+    "workers": 3
+  },
+  "Decision_settings": {
+    "sweep": true,
+    "decisions": ["components.decisions:ThresholdDecision", "components.decisions:LinearBudgetDecision",
+                  "components.decisions:ExponentialBudgetDecision"],
+    "thresholds": [0.9, 0.94, 0.96],
+    "threshold_max": [0.95, 0.97, 1.0],
+    "qualities": [50, 30, 15]
+  },
+  "Board_configurations": {
+    "image_queue_bytes": 1048576,
+    "result_queue_bytes": 102400
+  },
+  "Radio_settings": {
+    "spreading_factor": 7,
+    "bandwidth_hz": 500000,
+    "coding_rate": 5,
+    "preamble_symbols": 8,
+    "duty_cycle_percent": 9,
+    "duty_window_s": 10800,
+    "initial_budget_s": 972,
+    "error_rate": 0.02,
+    "max_retries": 3
+  },
+  "Output_settings": {
+    "plot_mode": "auto",
+    "no_plots": false
+  }
 }
 ```
 
 For example, `--config settings.json --count 100` runs a smaller test.
 This input format is separate from the generated output `config.json`.
+The full [all_configurations.json](all_configurations.json) additionally groups
+`source` and `timing_runs` under `Input_sources`. Sections are optional:
+`Simulation_settings` holds `count`, `seed`, `interval`, `workers`;
+`Evaluation_settings` holds `train_fraction`, `split_seed`;
+`Decision_settings` holds policy, threshold, quality and sweep options;
+`Board_configurations` holds queue limits; `Radio_settings` holds the radio profile,
+duty budget and loss/retry settings;
+`Output_settings` holds `output`, `plotter`, `plot_mode`, `no_plots`.
+Existing flat files remain supported, but duplicate
+options across flat and grouped settings and misplaced/unknown section keys
+are rejected.
 
 Defaults are defined in [hi_constants.py](components/hi_constants.py):
 
@@ -55,6 +171,41 @@ Defaults are defined in [hi_constants.py](components/hi_constants.py):
 | Packet and ACK loss / additional retries | 0.02 independently / 3 |
 | Image / result queue capacity | 1 MiB / 100 KiB |
 | Seed / radio profile | 42 / SF7, BW500, CR4/5 |
+
+### Radio and duty-cycle settings
+
+`Radio_settings` accepts one profile per run (CLI overrides use the same names
+with hyphens, e.g. `--spreading-factor 9 --bandwidth-hz 125000`):
+
+| Key | Meaning / valid values |
+| --- | --- |
+| `spreading_factor` | Integer 7-12 |
+| `bandwidth_hz` | 125000, 250000 or 500000 Hz |
+| `coding_rate` | Denominator 5-8, meaning 4/5 through 4/8 |
+| `preamble_symbols` | Integer 6-65535 |
+| `duty_cycle_percent` | Percentage greater than 0 and at most 100; default 9 |
+| `duty_window_s` | Window in seconds, at least 60; default 10800 (3 hours) |
+| `initial_budget_s` | Initial airtime seconds for both radios, between zero and capacity; omit to start full |
+
+Capacity is `duty_window_s * duty_cycle_percent / 100`, **not** the window
+duration. Thus 9% of 3 hours gives 972 seconds of airtime, not 3 hours of airtime.
+Refills remain once every 60 seconds at `60 * duty_cycle_percent / 100`,
+capped at capacity; changing the window alone does not change the refill rate.
+Capacity must fit a maximum-size LoRa packet. To change the window while still
+starting full, omit `initial_budget_s`, or update it to the desired valid balance.
+
+The selected profile affects every image, result and ACK packet, airtime
+reservations, admission decisions, retries and simulated latency. Adaptive
+policies normalize against the configured capacity. Settings and derived budget
+values are saved in `config.json` and reports. Protocol byte sizes and the refill
+period remain fixed.
+
+Experiment 5 processing, ACK-wait/timeout and turnaround measurements are still
+used as calibration; changing SF/BW does not create new hardware measurements.
+Actual ACK airtime is always a lower bound on successful packet turnaround.
+Other profiles are synthetic estimates; select appropriate `timing_runs` if
+matching measurements are available. Packet-loss probability remains the
+configured `error_rate`, not an RF propagation model.
 
 `--sweep` tests each threshold-quality combination with the same shuffled image
 order and seed. Default qualities are raw, 90, 80, 70, 60, 50, 40, 30, 20 and 15.
@@ -90,25 +241,63 @@ with `--curvature` (default 3). Every transmission and retry still consumes airt
 Plot thresholds denote the interval's lower bound. Less budget lowers the
 dynamic threshold toward this bound, making offloading less likely.
 
+### Greedy budget-only policy
+
+Select `--decision components.decisions:GreedyBudgetDecision` to offload whenever
+the **whole image** fits the unreserved airtime budget, regardless of confidence.
+The same queue-memory, transmission and retry rules still apply. If the image
+does not fit, the edge result is queued instead.
+
+Greedy ignores threshold and adaptive-bound settings, running **once per quality**
+in a sweep. Its records use `results/quality_Q` (under `decision_N` in comparisons);
+threshold fields in summaries are `null` / empty CSV cells and reports say
+`N/A (budget only)`. Overview charts show accuracy by quality. The algorithm
+comparison includes its best-quality accuracy as a horizontal baseline,
+since it is independent of threshold. The bundled `all_configurations.json`
+includes this policy.
+
+```powershell
+python experiments\6_HI_synthesis\run_experiment.py --sweep `
+    --decision components.decisions:GreedyBudgetDecision --qualities 50 30 15
+```
+
 ### Compare algorithms
 
 ```powershell
 python experiments\6_HI_synthesis\run_experiment.py --sweep `
-    --decisions components.decisions:ThresholdDecision components.decisions:LinearBudgetDecision components.decisions:ExponentialBudgetDecision `
+    --decisions components.decisions:ThresholdDecision components.decisions:LinearBudgetDecision components.decisions:ExponentialBudgetDecision components.decisions:GreedyBudgetDecision `
     --thresholds 0.95 0.975 0.99 --qualities 50 30 15
 ```
 
 `--decisions` replaces `--decision` and uses common settings for every algorithm.
-If thresholds are omitted, all policies use 0.941228 as their sweep parameter:
+If thresholds are omitted, confidence-based policies use 0.941228 as their sweep parameter:
 a fixed cutoff for the original policy, a lower bound for adaptive policies.
-`decision_comparison.png` shows each algorithm's best accuracy at each threshold,
-labeled with its winning quality (first quality wins ties). Its Y-axis fits the
+`decision_comparison.png` shows one curve per confidence-based algorithm across
+thresholds. Each point selects the best accuracy across all qualities and adaptive
+upper bounds at that threshold; the winning upper bound can vary between points.
+Greedy appears as a horizontal best-quality baseline. Labels are
+`threshold`, `linear`, `exponential` and `greedy`; custom policies use their class
+name. Ties use configured sweep order. The reports and threshold-time chart
+still select each algorithm's overall best configuration. Winning settings
+remain in the reports. Its Y-axis fits the
 plotted values with 10% padding (at least 0.001), clipped to [0, 1].
+Multi-algorithm training or legacy single-phase runs also save
+`accuracy_by_algorithm_threshold_boxplot.png`
+in every plot mode, including overview. Each algorithm/threshold box contains
+**all** tested qualities and upper bounds, without selecting winners. Greedy has
+one separate threshold-free box across qualities. Boxes show median and
+interquartile range; whiskers extend to 1.5 IQR and outliers are shown.
+Sample counts may differ (adaptive policies sweep additional upper bounds).
+This measures sensitivity to the tested settings, **not** confidence intervals,
+repeated-seed uncertainty or held-out generalisation. Best-of-sweep comparisons
+on the evaluation set can be optimistic; establishing generalisation requires
+separate tuning/evaluation data and, for run variability, repeated seeds.
 Detailed plots go under `decision_N`; records under `results/decision_N`.
 For multiple upper bounds, adaptive records and detailed plots are additionally
 nested under `upper_M` (the upper bound's configured index). The model-level
-best-quality chart and algorithm comparison distinguish upper bounds with
-separate curves. Reports list one winning quality per valid lower/upper pair.
+best-quality chart distinguishes upper bounds with separate curves; the
+algorithm comparison selects one winner per threshold for each algorithm.
+Reports list one winning quality per valid lower/upper pair.
 Single-upper-bound runs retain their existing paths.
 The configuration and aggregate summary identify each algorithm. Single-policy
 runs keep the existing layout. Comparisons also work with one threshold.
@@ -118,7 +307,8 @@ and should not be interpreted as lower-bound sweeps.
 ## Simulation rules
 
 - Offload when edge top-1 softmax confidence is **at or below** the threshold.
-  Successful offloads use the selected-quality cloud prediction.
+  This is the fixed policy; adaptive policies use their dynamic cutoff and
+  greedy uses budget only. Successful offloads use the selected-quality cloud prediction.
 - Images require sufficient unreserved airtime and queue memory at decision
   time. Budget rejection, memory exhaustion or transfer failure falls back to
   sending the edge result.
@@ -127,8 +317,9 @@ and should not be interpreted as lower-bound sweeps.
   Full batches of 34 take priority between image packets; the final partial
   batch drains after classification ends. Result overflow or exhausted retries
   produces an explicitly undelivered result.
-- Both airtime budgets start at 972 seconds and refill 5.4 seconds every
-  60 seconds, capped at 972. Initial result batches wait for budget; retries and
+- Both airtime budgets use the configured duty cycle, window and initial balance.
+  Defaults start at 972 seconds and refill 5.4 seconds every 60 seconds, capped
+  at 972. Initial result batches wait for budget; retries and
   receiver ACKs may drive budgets negative **by simulation design**.
 - Capture, inference, encoding and cloud processing use pooled measured means;
   intermediate-quality timings are interpolated. Work may overlap queued

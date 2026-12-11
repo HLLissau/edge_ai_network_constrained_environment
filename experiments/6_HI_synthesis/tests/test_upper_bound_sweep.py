@@ -17,12 +17,53 @@ SCRIPT = Path(__file__).resolve().parents[1] / "run_experiment.py"
 FIXED = "components.decisions:ThresholdDecision"
 LINEAR = "components.decisions:LinearBudgetDecision"
 EXPONENTIAL = "components.decisions:ExponentialBudgetDecision"
+GREEDY = "components.decisions:GreedyBudgetDecision"
 
 
 def assert_report_links(output):
     for report in output.rglob("result.md"):
         for target in re.findall(r"\[[^\]]+\]\(([^)]+)\)", report.read_text()):
             assert (report.parent / unquote(target)).exists(), (report, target)
+
+
+def test_greedy_mixed_sweep_runs_once_per_quality_and_gets_budget_only_reports(tmp_path):
+    output = tmp_path / "mixed"
+    result = subprocess.run([
+        sys.executable, str(SCRIPT), "--sweep", "--count", "2", "--workers", "2",
+        "--decisions", FIXED, GREEDY, LINEAR, "--thresholds", "0.6", "0.9",
+        "--threshold-max", "0.8", "0.97", "--qualities", "50", "15", "--output", str(output),
+    ], check=True, capture_output=True, text=True, timeout=60)
+    with (output / "summary.csv").open(newline="") as file:
+        rows = list(csv.DictReader(file))
+    greedy = [row for row in rows if row["decision"] == GREEDY]
+    assert len(rows) == 12
+    assert [row["quality"] for row in greedy] == ["50", "15"]
+    assert all(row["threshold"] == row["threshold_min"] == row["threshold_max"] == "" for row in greedy)
+    directory = output / "results" / "decision_2"
+    assert {path.name for path in directory.iterdir()} == {"quality_50", "quality_15"}
+    assert "Threshold: N/A (greedy)" in result.stdout
+    assert "12/12 (100.0%)" in result.stdout
+    assert "6/6 (100.0%)" in result.stdout
+    assert len(list(output.rglob("*.png"))) == 6
+    assert (output / "accuracy_by_algorithm_threshold_boxplot.png").exists()
+    assert (output / "decision_2" / "accuracy_by_quality.png").exists()
+    assert (output / "thresholds_over_time_best_runs.png").exists()
+    assert "N/A (budget only)" in (output / "decision_2" / "result.md").read_text()
+    assert_report_links(output)
+
+
+def test_single_greedy_run_supports_all_plots_without_a_threshold(tmp_path):
+    output = tmp_path / "greedy"
+    result = subprocess.run([
+        sys.executable, str(SCRIPT), "--decision", GREEDY, "--count", "1",
+        "--plot-mode", "all", "--output", str(output),
+    ], check=True, capture_output=True, text=True, timeout=60)
+    assert {path.name for path in output.glob("*.png")} == {
+        "greedy_budget.png", "greedy_accuracy.png", "greedy_error_rate.png",
+        "thresholds_over_time_best_runs.png",
+    }
+    assert "4/4 (100.0%)" in result.stdout
+    assert_report_links(output)
 
 
 def test_json_sweep_schedules_exact_valid_pairs_and_keeps_fixed_runs_unique(tmp_path):
@@ -109,7 +150,7 @@ def test_invalid_or_empty_upper_sweeps_fail_before_creating_output(tmp_path, opt
     assert not output.exists()
 
 
-def test_multi_upper_plots_keep_distinct_curves_and_nested_paths(monkeypatch, tmp_path):
+def test_multi_upper_plots_keep_distinct_curves_and_nested_paths(monkeypatch, tmp_path, capsys):
     from matplotlib.figure import Figure
 
     captured = {}
@@ -133,7 +174,7 @@ def test_multi_upper_plots_keep_distinct_curves_and_nested_paths(monkeypatch, tm
     } for index, upper, lower, accuracy in [
         (1, 0.97, 0.6, 0.94), (1, 0.97, 0.9, 0.96), (3, 0.8, 0.6, 0.93),
     ]]
-    plot_results(runs, tmp_path)
+    plot_results(runs, tmp_path, plot_mode="all")
     assert captured["best_quality_by_threshold.png"] == [
         ("Upper 0.97", [0.6, 0.9], [0.94, 0.96]),
         ("Upper 0.8", [0.6], [0.93]),
@@ -141,6 +182,8 @@ def test_multi_upper_plots_keep_distinct_curves_and_nested_paths(monkeypatch, tm
     assert (tmp_path / "upper_1" / "threshold_1_accuracy.png").exists()
     assert (tmp_path / "upper_3" / "threshold_1_accuracy.png").exists()
     assert not (tmp_path / "upper_2").exists()
+    count = len(list(tmp_path.rglob("*.png")))
+    assert f"{count}/{count} (100.0%)" in capsys.readouterr().out
     fixed = {
         "decision": FIXED, "threshold": 0.6, "trace": [(0, 972)],
         "baseline_accuracies": {"edge_raw": 0.88, "cloud_raw": 0.97},
@@ -149,7 +192,9 @@ def test_multi_upper_plots_keep_distinct_curves_and_nested_paths(monkeypatch, tm
     }
     comparison = tmp_path / "comparison"
     comparison.mkdir()
-    plot_results([fixed, *runs], comparison)
-    lines = captured["comparison/decision_comparison.png"]
-    assert [line[0] for line in lines] == [
-        FIXED, f"{LINEAR} (upper 0.97)", f"{LINEAR} (upper 0.8)"]
+    plot_results([fixed, *runs], comparison, plot_mode="all")
+    assert captured["comparison/decision_comparison.png"] == [
+        ("threshold", [0.6], [0.92]), ("linear", [0.6, 0.9], [0.94, 0.96]),
+    ]
+    count = len(list(comparison.rglob("*.png")))
+    assert f"{count}/{count} (100.0%)" in capsys.readouterr().out

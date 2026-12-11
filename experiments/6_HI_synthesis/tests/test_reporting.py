@@ -21,6 +21,9 @@ def saved_sweep(output, multiple=True, plotted=True):
         "max_retries": 3, "image_queue_bytes": 1048576, "result_queue_bytes": 102400,
         "source": "prediction source", "plotter": "components.plot_results" if plotted else None,
         "baseline_accuracies": {"edge_raw": 0.88, "cloud_raw": 0.97},
+        "spreading_factor": 7, "bandwidth_hz": 500000, "coding_rate": 5, "preamble_symbols": 8,
+        "duty_cycle_percent": 9, "duty_window_s": 10800, "initial_budget_s": 972,
+        "budget_capacity_s": 972, "budget_refill_s": 5.4, "budget_refill_period_s": 60,
     }
     if multiple:
         config["decisions"] = decisions

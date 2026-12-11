@@ -11,7 +11,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from components.decisions import DecisionState, ExponentialBudgetDecision, LinearBudgetDecision, ThresholdDecision
+from components.decisions import (DecisionState, ExponentialBudgetDecision, GreedyBudgetDecision,
+                                 LinearBudgetDecision, ThresholdDecision)
 from components.hi_constants import DEFAULT_EDGE_RUN, DEFAULT_THRESHOLD
 from components.hi_io import baseline_accuracies, load_config_arguments
 from components.plot_results import plot_results
@@ -37,7 +38,7 @@ def records(count=1, size=1):
     return edge, cloud
 
 
-def test_error_plot_uses_requested_offloads_and_leaves_no_decisions_undefined(monkeypatch, tmp_path):
+def test_error_plot_uses_requested_offloads_and_leaves_no_decisions_undefined(monkeypatch, tmp_path, capsys):
     from matplotlib.figure import Figure
 
     saved = {}
@@ -57,13 +58,43 @@ def test_error_plot_uses_requested_offloads_and_leaves_no_decisions_undefined(mo
                     "missed_offloads": missed},
     } for quality, decisions, missed in [("50", 4, 2), ("15", 0, 0)]]
 
-    plot_results(runs, tmp_path)
+    plot_results(runs, tmp_path, plot_mode="all")
 
     assert saved["threshold_1_error_rate.png"] == ("Missed offload error rate", [0.5, None])
     assert saved["threshold_1_accuracy.png"][1] == [0.95, 0.95]
     assert (tmp_path / "threshold_1_error_rate.png").stat().st_size > 0
     assert not (tmp_path / "threshold_1_offload_rate.png").exists()
     assert not (tmp_path / "best_quality_by_threshold.png").exists()
+    assert "3/3 (100.0%)" in capsys.readouterr().out
+
+
+def test_plot_save_failure_does_not_increment_progress_or_report_completion(monkeypatch, tmp_path, capsys):
+    from matplotlib.figure import Figure
+    import matplotlib.pyplot as plt
+
+    savefig = Figure.savefig
+
+    def fail_accuracy(figure, path, **kwargs):
+        if path.name.endswith("_accuracy.png"):
+            raise OSError("Intentional plot save failure")
+        savefig(figure, path, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", fail_accuracy)
+    runs = [{
+        "threshold": 0.9, "trace": [(0, 972)],
+        "baseline_accuracies": {"edge_raw": 0.88, "cloud_raw": 0.97},
+        "summary": {"quality": "50", "accuracy_all": 0.95,
+                    "HI_decisions": 1, "missed_offloads": 0},
+    }]
+    with pytest.raises(OSError, match="Intentional plot save failure"):
+        plot_results(runs, tmp_path, plot_mode="all")
+    text = capsys.readouterr().out
+    assert "1/3 (33.3%)" in text
+    assert "2/3" not in text
+    assert "100.0%" not in text
+    assert (tmp_path / "threshold_1_budget.png").exists()
+    assert not (tmp_path / "threshold_1_accuracy.png").exists()
+    assert not plt.get_fignums()
 
 
 def test_best_quality_plot_compares_thresholds_in_order_and_labels_winners(monkeypatch, tmp_path):
@@ -92,7 +123,7 @@ def test_best_quality_plot_compares_thresholds_in_order_and_labels_winners(monke
         (0.8, "50", 0.95), (0.8, "raw", 0.95),
     ]]
 
-    plot_results(runs, tmp_path)
+    plot_results(runs, tmp_path, plot_mode="all")
 
     assert captured == {"thresholds": [0.7, 0.8, 0.9],
                         "accuracies": [0.93, 0.95, 0.96],
@@ -102,7 +133,7 @@ def test_best_quality_plot_compares_thresholds_in_order_and_labels_winners(monke
 
 
 @pytest.mark.parametrize("thresholds", [[0.9], [0.9, 0.7]])
-def test_algorithm_comparison_selects_best_quality_independently(monkeypatch, tmp_path, thresholds):
+def test_algorithm_comparison_selects_best_result_at_each_threshold(monkeypatch, tmp_path, thresholds, capsys):
     from matplotlib.figure import Figure
 
     captured = {}
@@ -117,7 +148,6 @@ def test_algorithm_comparison_selects_best_quality_independently(monkeypatch, tm
             captured["limits"] = ax.get_ylim()
             captured["lines"] = [(line.get_label(), list(line.get_xdata()), list(line.get_ydata()))
                                  for line in ax.lines]
-            captured["qualities"] = [text.get_text() for text in ax.texts]
         savefig(figure, filename, **kwargs)
 
     monkeypatch.setattr(Figure, "savefig", capture_plot)
@@ -131,18 +161,19 @@ def test_algorithm_comparison_selects_best_quality_independently(monkeypatch, tm
         ("fixed", [("50", 0.94), ("raw", 0.96)]),
         ("linear", [("50", 0.95), ("raw", 0.93)]),
     ] for threshold in thresholds for quality, accuracy in qualities]
-    plot_results(runs, tmp_path)
+    plot_results(runs, tmp_path, plot_mode="all")
     assert captured["lines"] == [
         ("fixed", sorted(thresholds), [0.96] * len(thresholds)),
         ("linear", sorted(thresholds), [0.95] * len(thresholds)),
     ]
-    assert captured["qualities"] == ["raw"] * len(thresholds) + ["Q50"] * len(thresholds)
     assert captured["limits"] == pytest.approx((0.949, 0.961))
-    assert "upper = 0.97" in captured["xlabel"]
+    assert captured["xlabel"] == "Threshold (lower bound for adaptive policies)"
     if len(thresholds) > 1:
         assert captured["adaptive_xlabel"] == "Adaptive lower bound (upper bound = 0.97)"
     assert (tmp_path / "decision_1" / "threshold_1_accuracy.png").is_file()
     assert (tmp_path / "decision_2" / "threshold_1_accuracy.png").is_file()
+    count = len(list(tmp_path.rglob("*.png")))
+    assert f"{count}/{count} (100.0%)" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("accuracy,expected_limits", [
@@ -174,12 +205,109 @@ def test_firmware_airtime_and_partial_fragment():
     assert image_packets(245) == [255, 12, 53]
 
 
+def test_custom_radio_charges_images_results_acks_and_reserves_correct_airtime(timings):
+    edge, cloud = records(count=2, size=300)
+    edge[1]["scores"] = {"cat": 10.0, "dog": 0.0}
+    sim = Simulation(
+        edge, cloud, "50", ThresholdDecision(0.5), timings, interval_s=0.01, error_rate=0,
+        spreading_factor=9, bandwidth_hz=125000, coding_rate=6, preamble_symbols=12,
+        duty_cycle_percent=2.5, duty_window_s=600, initial_budget_s=3)
+    rows, summary, _ = sim.run()
+    image_airtime = sum(sim.radio.airtime_s(size) for size in image_packets(300))
+    result_airtime = sim.radio.airtime_s(19)
+    assert summary["offloaded"] == 1
+    assert summary["delivered"] == 2
+    assert [row["decision_threshold"] for row in rows] == [0.5, 0.5]
+    assert rows[0]["image_airtime_at_decision_s"] == pytest.approx(image_airtime)
+    assert rows[1]["available_budget_at_decision_s"] == pytest.approx(3 - image_airtime)
+    assert summary["edge_airtime_s"] == pytest.approx(image_airtime + result_airtime)
+    assert summary["receiver_airtime_s"] == pytest.approx(4 * sim.radio.airtime_s(11))
+    assert summary["edge_budget_final_s"] == pytest.approx(3 - image_airtime - result_airtime)
+
+
+def test_custom_duty_budget_starts_empty_refills_and_caps_at_configured_capacity(timings):
+    states = []
+
+    class ObserveBudget:
+        def decide(self, edge_record, confidence, state):
+            states.append(state)
+            return False
+
+    edge, cloud = records()
+    sim = Simulation(edge, cloud, "50", ObserveBudget(), timings, error_rate=0,
+                     duty_cycle_percent=2.5, duty_window_s=600, initial_budget_s=0)
+    assert sim.edge_budget.next_time(0, 1.6) == 120
+    rows, summary, _ = sim.run()
+    assert states[0].budget_capacity_s == 15
+    assert states[0].available_budget_s == states[0].receiver_budget_s == 0
+    assert rows[0]["edge_result_transfer_start_s"] == 60
+    assert summary["edge_budget_final_s"] == pytest.approx(1.5 - airtime_s(19))
+    assert summary["receiver_budget_final_s"] == pytest.approx(1.5 - airtime_s(11))
+    sim.edge_budget.update(6000)
+    assert sim.edge_budget.balance == 15
+    full = Simulation(edge, cloud, "50", ObserveBudget(), timings,
+                      duty_cycle_percent=2.5, duty_window_s=600)
+    assert full.edge_budget.balance == full.receiver_budget.balance == 15
+
+
+@pytest.mark.parametrize("policy_class", [LinearBudgetDecision, ExponentialBudgetDecision])
+def test_adaptive_policies_normalize_against_custom_duty_capacity(timings, policy_class):
+    edge, cloud = records()
+    edge[0]["scores"] = {"cat": math.log(4), "dog": 0.0}
+    sim = Simulation(edge, cloud, "50", policy_class(0.6, threshold_max=0.97), timings,
+                     error_rate=0, duty_cycle_percent=2.5, duty_window_s=600)
+    rows, summary, _ = sim.run()
+    assert rows[0]["edge_confidence"] == pytest.approx(0.8)
+    assert rows[0]["HI_decision"]
+    assert summary["offloaded"] == 1
+    score = (15 - rows[0]["image_airtime_at_decision_s"]) / 15
+    adaptation = score if policy_class is LinearBudgetDecision else math.expm1(3 * score) / math.expm1(3)
+    assert rows[0]["decision_threshold"] == pytest.approx(0.6 + (0.97 - 0.6) * adaptation)
+
+
 def test_softmax_and_inclusive_threshold():
     confidence = confidence_from_logits({"a": 1000.0, "b": 1000.0})
     state = DecisionState(0, 972, 972, 972, 0, "50")
     assert confidence == 0.5
     assert ThresholdDecision(0.5).decide({}, confidence, state)
     assert not ThresholdDecision(0.49).decide({}, confidence, state)
+
+
+@pytest.mark.parametrize("available,confidence,expected", [
+    (10, 1.0, True), (9.99, 0.0, False), (10.01, 0.0, True),
+    (0, 1.0, False), (-1, 0.5, False),
+])
+def test_greedy_requires_full_unreserved_image_budget_not_low_confidence(available, confidence, expected):
+    state = DecisionState(0, 1000, available, 1000, 0, "50", image_airtime_s=10)
+    assert GreedyBudgetDecision().decide({}, confidence, state) is expected
+
+
+@pytest.mark.parametrize("changes", [
+    {"image_airtime_s": None}, {"image_airtime_s": float("nan")},
+    {"image_airtime_s": -1}, {"available_budget_s": float("inf")},
+])
+def test_greedy_rejects_missing_or_invalid_image_budget(changes):
+    state = DecisionState(0, 1000, 1000, 1000, 0, "50", image_airtime_s=10)
+    with pytest.raises(ValueError, match="finite"):
+        GreedyBudgetDecision().decide({}, 1.0, replace(state, **changes))
+
+
+def test_greedy_offloads_high_confidence_and_does_not_spend_reserved_budget_twice(timings):
+    edge, cloud = records(count=2, size=300)
+    for record in edge:
+        record["scores"] = {"cat": 1000.0, "dog": 0.0}
+    needed = sum(airtime_s(size) for size in image_packets(300))
+    sim = Simulation(edge, cloud, "50", GreedyBudgetDecision(), timings,
+                     interval_s=0.01, error_rate=0, initial_budget_s=needed)
+    rows, summary, _ = sim.run()
+    assert [row["edge_confidence"] for row in rows] == [1, 1]
+    assert [row["HI_decision"] for row in rows] == [True, False]
+    assert rows[1]["edge_budget_at_decision_s"] == pytest.approx(needed)
+    assert rows[1]["available_budget_at_decision_s"] == pytest.approx(0)
+    assert all(row["decision_threshold"] is None for row in rows)
+    assert summary["offloaded"] == 1
+    assert summary["delivered"] == 2
+    assert summary["budget_fallbacks"] == 0
 
 
 @pytest.mark.parametrize("policy_class", [LinearBudgetDecision, ExponentialBudgetDecision])
@@ -429,6 +557,7 @@ def test_multi_algorithm_cli_saves_all_combinations_and_validates_bounds(tmp_pat
     assert "Threshold 2/2: 0.95" in result.stdout
     assert "Quality 2/2: 15" in result.stdout
     assert "\x1b[" not in result.stdout
+    assert "Plots [" not in result.stdout
     config = json.loads((output / "config.json").read_text())
     assert config["decisions"] == decisions
     assert config["adaptive_threshold_max"] == 0.97
@@ -633,7 +762,7 @@ def test_accuracy_plot_includes_experiment_baselines(tmp_path, monkeypatch):
                     "HI_decisions": 5, "missed_offloads": 3},
         "baseline_accuracies": {"edge_raw": 0.875, "cloud_raw": 0.975},
     }]
-    plot_results(runs, tmp_path)
+    plot_results(runs, tmp_path, plot_mode="all")
     limits, lines = captured["threshold_1_accuracy.png"]
     assert limits == (0.8, 1.0)
     assert lines[1] == ("Mean edge accuracy (87.50%)", [0.875, 0.875])

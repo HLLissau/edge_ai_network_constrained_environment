@@ -9,13 +9,16 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from .decisions import DecisionPolicy, DecisionState
-from .hi_constants import (ACK_BYTES, CAPACITY_S, DEFAULT_ERROR_RATE, DEFAULT_IMAGE_QUEUE_BYTES,
+from .decisions import DecisionPolicy, DecisionState, decision_threshold
+from .hi_constants import (ACK_BYTES, BANDWIDTH_HZ, CAPACITY_S, CODING_RATE,
+                          DEFAULT_DUTY_CYCLE_PERCENT, DEFAULT_DUTY_WINDOW_S,
+                          DEFAULT_ERROR_RATE, DEFAULT_IMAGE_QUEUE_BYTES,
                           DEFAULT_INTERVAL_S, DEFAULT_RESULT_QUEUE_BYTES,
                           DEFAULT_MAX_RETRIES, DEFAULT_SEED, DEFAULT_SPREADING_FACTOR,
-                          HEADER_BYTES, PERIOD_S, REFILL_S, RESULT_BATCH_COUNT_BYTES,
+                          HEADER_BYTES, PERIOD_S, PREAMBLE_SYMBOLS, REFILL_S, RESULT_BATCH_COUNT_BYTES,
                           RESULT_RECORD_BYTES, RESULTS_PER_PACKET)
-from .timing import Timings, airtime_s, image_packets
+from .radio import RadioSettings
+from .timing import Timings, image_packets
 
 
 def confidence_from_logits(scores: dict[str, float]) -> float:
@@ -32,17 +35,19 @@ def confidence_from_logits(scores: dict[str, float]) -> float:
 class Budget:
     balance: float = CAPACITY_S
     last_period: int = 0
+    capacity_s: float = CAPACITY_S
+    refill_s: float = REFILL_S
 
     def update(self, time_s: float) -> None:
         period = int(time_s // PERIOD_S)
         if period > self.last_period:
-            self.balance = min(CAPACITY_S, self.balance + (period - self.last_period) * REFILL_S)
+            self.balance = min(self.capacity_s, self.balance + (period - self.last_period) * self.refill_s)
             self.last_period = period
 
     def next_time(self, time_s: float, needed: float) -> float:
-        if needed > CAPACITY_S:
+        if needed > self.capacity_s:
             raise ValueError("Packet airtime exceeds the maximum budget")
-        periods = max(1, math.ceil((needed - self.balance) / REFILL_S))
+        periods = max(1, math.ceil((needed - self.balance) / self.refill_s))
         return (int(time_s // PERIOD_S) + periods) * PERIOD_S
 
 
@@ -73,8 +78,28 @@ class Simulation:
     spreading_factor: int = DEFAULT_SPREADING_FACTOR
     image_queue_bytes: int = DEFAULT_IMAGE_QUEUE_BYTES
     result_queue_bytes: int = DEFAULT_RESULT_QUEUE_BYTES
-    edge_budget: Budget = field(default_factory=Budget, init=False)
-    receiver_budget: Budget = field(default_factory=Budget, init=False)
+    bandwidth_hz: int = BANDWIDTH_HZ
+    coding_rate: int = CODING_RATE
+    preamble_symbols: int = PREAMBLE_SYMBOLS
+    duty_cycle_percent: float = DEFAULT_DUTY_CYCLE_PERCENT
+    duty_window_s: float = DEFAULT_DUTY_WINDOW_S
+    initial_budget_s: float | None = None
+    radio: RadioSettings = field(init=False, repr=False)
+    edge_budget: Budget = field(init=False)
+    receiver_budget: Budget = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.radio = RadioSettings(
+            spreading_factor=self.spreading_factor, bandwidth_hz=self.bandwidth_hz,
+            coding_rate=self.coding_rate, preamble_symbols=self.preamble_symbols,
+            duty_cycle_percent=self.duty_cycle_percent, duty_window_s=self.duty_window_s,
+            initial_budget_s=self.initial_budget_s)
+        self.edge_budget = Budget(balance=self.radio.initial_balance_s,
+                                  capacity_s=self.radio.budget_capacity_s,
+                                  refill_s=self.radio.budget_refill_s)
+        self.receiver_budget = Budget(balance=self.radio.initial_balance_s,
+                                      capacity_s=self.radio.budget_capacity_s,
+                                      refill_s=self.radio.budget_refill_s)
 
     def run(self) -> tuple[list[dict[str, Any]], dict[str, Any], list[tuple[float, float]]]:
         if (not math.isfinite(self.interval_s) or self.interval_s <= 0
@@ -125,11 +150,9 @@ class Simulation:
 
         def available_budget() -> float:
             full, remaining = divmod(len(results_queue), RESULTS_PER_PACKET)
-            pending = full * airtime_s(batch_header + RESULTS_PER_PACKET * RESULT_RECORD_BYTES,
-                                      self.spreading_factor)
+            pending = full * self.radio.airtime_s(batch_header + RESULTS_PER_PACKET * RESULT_RECORD_BYTES)
             if remaining:
-                pending += airtime_s(batch_header + remaining * RESULT_RECORD_BYTES,
-                                     self.spreading_factor)
+                pending += self.radio.airtime_s(batch_header + remaining * RESULT_RECORD_BYTES)
             return self.edge_budget.balance - reserved - pending
 
         def fail_result(index: int, now: float, message: str) -> None:
@@ -167,7 +190,7 @@ class Simulation:
             if can_batch:
                 count = min(len(results_queue), RESULTS_PER_PACKET)
                 size = batch_header + count * RESULT_RECORD_BYTES
-                needed = airtime_s(size, self.spreading_factor)
+                needed = self.radio.airtime_s(size)
                 if self.edge_budget.balance >= needed:
                     indices = [results_queue.popleft() for _ in range(count)]
                     current = Job(indices[0], "result", [size], now, needed, result_indices=indices)
@@ -216,14 +239,14 @@ class Simulation:
                 confidence = confidence_from_logits(edge["scores"])
                 image_size = int(cloud["size_bytes"])
                 packets = image_packets(image_size)
-                needed = sum(airtime_s(size, self.spreading_factor) for size in packets)
+                needed = sum(self.radio.airtime_s(size) for size in packets)
                 state = DecisionState(now, self.edge_budget.balance,
                                       available_budget(),
                                       self.receiver_budget.balance,
                                       len(queue) + len(results_queue) + int(current is not None), self.quality,
                                       image_memory, result_memory(),
                                       self.image_queue_bytes, self.result_queue_bytes,
-                                      image_airtime_s=needed, budget_capacity_s=CAPACITY_S)
+                                      image_airtime_s=needed, budget_capacity_s=self.edge_budget.capacity_s)
                 decision = self.policy.decide(edge, confidence, state)
                 if not isinstance(decision, bool):
                     raise TypeError("Decision plugin must return a bool")
@@ -233,6 +256,7 @@ class Simulation:
                     "error_message": None, "result_delivered": False,
                     "classification_start_s": index * self.interval_s,
                     "decision_time_s": now, "result_time_s": None,
+                    "decision_threshold": decision_threshold(self.policy, state),
                     "edge_budget_at_decision_s": self.edge_budget.balance,
                     "available_budget_at_decision_s": available_budget(),
                     "image_airtime_at_decision_s": needed,
@@ -263,7 +287,7 @@ class Simulation:
             elif kind == "send":
                 if current is None:
                     raise RuntimeError("Scheduled transmission has no active job")
-                packet_airtime = airtime_s(current.packets[current.packet_index], self.spreading_factor)
+                packet_airtime = self.radio.airtime_s(current.packets[current.packet_index])
                 if current.attempt == 0:
                     if current.packet_index == 0:
                         if current.kind == "image":
@@ -284,7 +308,7 @@ class Simulation:
                 if random_loss.random() < self.error_rate:
                     schedule(now + self.timings.ack_timeout_s, "timeout")
                 else:
-                    ack_airtime = airtime_s(ACK_BYTES, self.spreading_factor)
+                    ack_airtime = self.radio.airtime_s(ACK_BYTES)
                     self.receiver_budget.balance -= ack_airtime
                     receiver_airtime += ack_airtime
                     if random_loss.random() < self.error_rate:

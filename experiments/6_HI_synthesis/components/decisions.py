@@ -41,6 +41,21 @@ class ThresholdDecision:
         return confidence <= self.threshold
 
 
+def _image_fits_budget(state: DecisionState) -> bool:
+    if (state.image_airtime_s is None or not math.isfinite(state.image_airtime_s)
+            or state.image_airtime_s < 0):
+        raise ValueError("Budget-aware decisions require a finite, nonnegative image airtime")
+    if not math.isfinite(state.available_budget_s):
+        raise ValueError("Available airtime budget must be finite")
+    return state.image_airtime_s <= state.available_budget_s
+
+
+class GreedyBudgetDecision:
+    def decide(self, edge_record: dict[str, Any], confidence: float,
+               state: DecisionState) -> bool:
+        return _image_fits_budget(state)
+
+
 class LinearBudgetDecision:
     def __init__(self, threshold: float = DEFAULT_THRESHOLD_MIN, *,
                  threshold_max: float = DEFAULT_ADAPTIVE_THRESHOLD_MAX):
@@ -50,16 +65,13 @@ class LinearBudgetDecision:
         self.threshold_max = threshold_max
 
     def _budget_score(self, state: DecisionState) -> tuple[float, bool]:
-        if (state.image_airtime_s is None or not math.isfinite(state.image_airtime_s)
-                or state.image_airtime_s < 0):
-            raise ValueError("Adaptive decisions require a finite, nonnegative image airtime")
-        if not math.isfinite(state.available_budget_s):
-            raise ValueError("Available airtime budget must be finite")
+        eligible = _image_fits_budget(state)
         if not math.isfinite(state.budget_capacity_s) or state.budget_capacity_s <= 0:
             raise ValueError("Maximum airtime budget must be positive and finite")
+        assert state.image_airtime_s is not None
         score = max(0.0, min(1.0, (state.available_budget_s - state.image_airtime_s)
                             / state.budget_capacity_s))
-        return score, state.image_airtime_s <= state.available_budget_s
+        return score, eligible
 
     def _adaptation(self, score: float) -> float:
         return score
@@ -91,6 +103,15 @@ class ExponentialBudgetDecision(LinearBudgetDecision):
                 * -math.expm1(-self.curvature * score) / -math.expm1(-self.curvature))
 
 
+def decision_threshold(policy: DecisionPolicy, state: DecisionState) -> float | None:
+    """Return a built-in confidence cutoff; budget-only/custom policies have none."""
+    if isinstance(policy, ThresholdDecision):
+        return policy.threshold
+    if isinstance(policy, LinearBudgetDecision):
+        return policy.threshold_for(state)
+    return None
+
+
 def canonical_decision(decision: str) -> str:
     return f"components.{decision}" if decision.startswith("decisions:") else decision
 
@@ -102,6 +123,8 @@ def load_policy(decision: str, curvature: float = DEFAULT_CURVATURE,
     if not separator or not module_name or not class_name:
         raise ValueError("--decision must be module:class")
     policy_class = getattr(importlib.import_module(module_name), class_name)
+    if policy_class is GreedyBudgetDecision:
+        return lambda _threshold: GreedyBudgetDecision()
     if policy_class is ExponentialBudgetDecision:
         return lambda threshold: ExponentialBudgetDecision(threshold, curvature, threshold_max=threshold_max)
     if policy_class is LinearBudgetDecision:

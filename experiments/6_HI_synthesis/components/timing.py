@@ -11,19 +11,30 @@ from statistics import mean
 from .hi_constants import ACK_BYTES as ACK_BYTES
 from .hi_constants import (BANDWIDTH_HZ, CODING_RATE, DEFAULT_SPREADING_FACTOR,
                           FRAGMENT_BYTES, HEADER_BYTES, MAX_PACKET_BYTES, MAX_SPREADING_FACTOR,
-                          METADATA_BYTES, MIN_SPREADING_FACTOR, PREAMBLE_SYMBOLS)
+                          METADATA_BYTES, MIN_SPREADING_FACTOR, PREAMBLE_SYMBOLS,
+                          SUPPORTED_BANDWIDTHS_HZ)
 
 
-def airtime_s(packet_bytes: int, spreading_factor: int = DEFAULT_SPREADING_FACTOR) -> float:
+def airtime_s(packet_bytes: int, spreading_factor: int = DEFAULT_SPREADING_FACTOR, *,
+              bandwidth_hz: int = BANDWIDTH_HZ, coding_rate: int = CODING_RATE,
+              preamble_symbols: int = PREAMBLE_SYMBOLS) -> float:
     """Firmware LoRa profile airtime, including explicit header and CRC."""
-    if not 1 <= packet_bytes <= MAX_PACKET_BYTES or not MIN_SPREADING_FACTOR <= spreading_factor <= MAX_SPREADING_FACTOR:
+    if (not isinstance(packet_bytes, int) or not 1 <= packet_bytes <= MAX_PACKET_BYTES
+            or not isinstance(spreading_factor, int)
+            or not MIN_SPREADING_FACTOR <= spreading_factor <= MAX_SPREADING_FACTOR):
         raise ValueError("Invalid LoRa packet size or spreading factor")
-    low_rate = (1 << spreading_factor) * 1_000_000 >= BANDWIDTH_HZ * 16_000
+    if bandwidth_hz not in SUPPORTED_BANDWIDTHS_HZ or not isinstance(bandwidth_hz, int):
+        raise ValueError(f"LoRa bandwidth_hz must be one of {SUPPORTED_BANDWIDTHS_HZ}")
+    if not isinstance(coding_rate, int) or not 5 <= coding_rate <= 8:
+        raise ValueError("LoRa coding_rate must be a denominator from 5 to 8 (4/5 through 4/8)")
+    if not isinstance(preamble_symbols, int) or not 6 <= preamble_symbols <= 65535:
+        raise ValueError("LoRa preamble_symbols must be an integer from 6 to 65535")
+    low_rate = (1 << spreading_factor) * 1_000_000 >= bandwidth_hz * 16_000
     numerator = 8 * packet_bytes - 4 * spreading_factor + 28 + 16
     denominator = 4 * (spreading_factor - 2 * int(low_rate))
-    coded = max(0, (numerator + denominator - 1) // denominator) * CODING_RATE
-    quarter_symbols = 4 * (PREAMBLE_SYMBOLS + 8 + coded) + 17
-    divisor = 4 * BANDWIDTH_HZ
+    coded = max(0, (numerator + denominator - 1) // denominator) * coding_rate
+    quarter_symbols = 4 * (preamble_symbols + 8 + coded) + 17
+    divisor = 4 * bandwidth_hz
     microseconds = (quarter_symbols * (1 << spreading_factor) * 1_000_000 + divisor - 1) // divisor
     return microseconds / 1_000_000
 

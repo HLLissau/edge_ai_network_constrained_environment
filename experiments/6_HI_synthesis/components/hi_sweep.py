@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from .console_progress import SweepProgress
-from .decisions import load_policy
-from .hi_constants import ADAPTIVE_DECISIONS
+from .decisions import GreedyBudgetDecision, load_policy
+from .hi_constants import ADAPTIVE_DECISIONS, GREEDY_DECISION
 from .hi_io import ExperimentData, save_run
 from .simulation import Simulation
 
@@ -23,7 +23,7 @@ class Configuration:
     threshold_index: int
     quality_index: int
     decision: str
-    threshold: float
+    threshold: float | None
     quality: str
     upper_index: int
     threshold_max: float | None
@@ -48,15 +48,24 @@ def _run_worker(configuration: Configuration) -> dict[str, Any]:
 
 def _run_configuration(configuration: Configuration, args: argparse.Namespace,
                        data: ExperimentData) -> dict[str, Any]:
-    if configuration.threshold_max is None:
-        policy = load_policy(configuration.decision, args.curvature)(configuration.threshold)
+    if configuration.decision == GREEDY_DECISION:
+        policy = GreedyBudgetDecision()
     else:
-        policy = load_policy(configuration.decision, args.curvature,
-                             threshold_max=configuration.threshold_max)(configuration.threshold)
+        if configuration.threshold is None:
+            raise ValueError("Confidence-based policies require a threshold")
+        if configuration.threshold_max is None:
+            policy = load_policy(configuration.decision, args.curvature)(configuration.threshold)
+        else:
+            policy = load_policy(configuration.decision, args.curvature,
+                                 threshold_max=configuration.threshold_max)(configuration.threshold)
     sim = Simulation(data.edge, data.clouds[configuration.quality], configuration.quality,
                      policy, data.timings, args.seed, args.interval, args.error_rate,
                      args.max_retries, image_queue_bytes=args.image_queue_bytes,
-                     result_queue_bytes=args.result_queue_bytes)
+                     result_queue_bytes=args.result_queue_bytes,
+                     spreading_factor=args.spreading_factor, bandwidth_hz=args.bandwidth_hz,
+                     coding_rate=args.coding_rate, preamble_symbols=args.preamble_symbols,
+                     duty_cycle_percent=args.duty_cycle_percent, duty_window_s=args.duty_window_s,
+                     initial_budget_s=args.initial_budget_s)
     records, summary, trace = sim.run()
     adaptive = configuration.threshold_max is not None
     summary["threshold"] = configuration.threshold
@@ -75,7 +84,8 @@ def _run_configuration(configuration: Configuration, args: argparse.Namespace,
 
 
 def run_sweep(args: argparse.Namespace, thresholds: list[float], qualities: list[str],
-              decisions: list[str], data: ExperimentData, output: Path) -> list[dict[str, Any]]:
+              decisions: list[str], data: ExperimentData, output: Path, *,
+              selected_runs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     configurations = []
     skipped = 0
     for model_index, decision in enumerate(decisions, 1):
@@ -83,25 +93,38 @@ def run_sweep(args: argparse.Namespace, thresholds: list[float], qualities: list
         if len(decisions) > 1:
             directory = directory / f"decision_{model_index}"
         adaptive = decision in ADAPTIVE_DECISIONS
+        greedy = decision == GREEDY_DECISION
         uppers = list(enumerate(args.threshold_max, 1)) if adaptive else [(0, None)]
         model_count = len(configurations)
         for upper_index, upper in uppers:
-            for threshold_index, threshold in enumerate(thresholds, 1):
-                if upper is not None and threshold >= upper:
+            model_thresholds = [(0, None)] if greedy else list(enumerate(thresholds, 1))
+            for threshold_index, threshold in model_thresholds:
+                if upper is not None and threshold is not None and threshold >= upper:
                     skipped += len(qualities)
                     continue
                 parent = directory
                 if adaptive and len(args.threshold_max) > 1:
                     parent = parent / f"upper_{upper_index}"
                 for quality_index, quality in enumerate(qualities, 1):
+                    name = f"quality_{quality}" if greedy else f"threshold_{threshold_index}_quality_{quality}"
                     configurations.append(Configuration(
                         model_index, threshold_index, quality_index, decision, threshold, quality,
-                        upper_index, upper, parent / f"threshold_{threshold_index}_quality_{quality}"))
+                        upper_index, upper, parent / name))
         if len(configurations) == model_count:
             print(f"Skipping {decision}: no lower/upper pairs satisfy min < max.", flush=True)
 
     if skipped:
         print(f"Skipping {skipped} adaptive configurations where min >= max.", flush=True)
+    if selected_runs is not None:
+        selected = {(run["decision"], run["threshold"], run["summary"]["threshold_max"],
+                     run["summary"]["quality"]) for run in selected_runs}
+        configurations = [configuration for configuration in configurations
+                          if (configuration.decision, configuration.threshold,
+                              configuration.threshold_max, configuration.quality) in selected]
+        if len(configurations) != len(selected_runs) or len(selected) != len(selected_runs):
+            raise ValueError("Frozen training winners do not match unique scheduled configurations")
+    if not configurations:
+        raise ValueError("No configurations scheduled")
     for configuration in configurations:
         configuration.directory.parent.mkdir(parents=True, exist_ok=True)
 
