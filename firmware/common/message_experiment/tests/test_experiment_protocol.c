@@ -22,6 +22,66 @@ int main(void)
     packet[10] = 1;
     assert(!message_decode(packet, length + 1, &decoded));
 
+    // Type 1 is kept byte-for-byte compatible with the original label result format.
+    const uint8_t result_golden[] = {
+        'L', 'R', 2, 1, 0x12, 0x34, 0, 0, 0, 1, 9,
+        6, 'B', 'e', 'a', 'g', 'l', 'e', 0x03, 0x69,
+    };
+    assert(message_encode_result(packet, sizeof(packet), 0x1234, "Beagle", 873, &length));
+    assert(length == sizeof(result_golden) && memcmp(packet, result_golden, length) == 0);
+
+    message_result_batch_entry_t batch[MESSAGE_MAX_RESULT_BATCH_COUNT];
+    for (uint8_t i = 0; i < MESSAGE_MAX_RESULT_BATCH_COUNT; ++i) {
+        batch[i].image_id = 0x01020304u + i;
+        batch[i].class_index = (uint8_t)(i % MESSAGE_IMAGEWOOF_CLASS_COUNT);
+        batch[i].confidence_per_mille = (uint16_t)(1000 - i);
+    }
+    assert(message_encode_result_batch(packet, sizeof(packet), 0x1234, batch, 1, &length));
+    assert(length == MESSAGE_HEADER_SIZE + 8);
+    assert(packet[3] == MESSAGE_TYPE_RESULT_BATCH && packet[10] == 8 && packet[11] == 1);
+    assert(packet[12] == 1 && packet[13] == 2 && packet[14] == 3 && packet[15] == 4);
+    assert(packet[16] == 0 && packet[17] == 3 && packet[18] == 0xE8);
+    assert(message_decode(packet, length, &decoded));
+    message_result_batch_entry_t decoded_batch[MESSAGE_MAX_RESULT_BATCH_COUNT];
+    uint8_t decoded_count = 0;
+    assert(message_decode_result_batch(&decoded, decoded_batch, MESSAGE_MAX_RESULT_BATCH_COUNT, &decoded_count));
+    assert(decoded_count == 1 && decoded_batch[0].image_id == 0x01020304u);
+    assert(decoded_batch[0].class_index == 0 && decoded_batch[0].confidence_per_mille == 1000);
+    assert(!message_decode_result_batch(&decoded, decoded_batch, 0, &decoded_count));
+
+    assert(message_encode_result_batch(packet, sizeof(packet), 0x1234, batch,
+                                       MESSAGE_MAX_RESULT_BATCH_COUNT, &length));
+    assert(length == MESSAGE_HEADER_SIZE + 1 + MESSAGE_MAX_RESULT_BATCH_COUNT * 7);
+    assert(length == 250 && packet[10] == 239 && packet[11] == MESSAGE_MAX_RESULT_BATCH_COUNT);
+    assert(message_decode(packet, length, &decoded));
+    assert(message_decode_result_batch(&decoded, decoded_batch, MESSAGE_MAX_RESULT_BATCH_COUNT, &decoded_count));
+    assert(decoded_count == MESSAGE_MAX_RESULT_BATCH_COUNT);
+    assert(decoded_batch[33].image_id == batch[33].image_id);
+    assert(decoded_batch[33].class_index == batch[33].class_index);
+    assert(decoded_batch[33].confidence_per_mille == batch[33].confidence_per_mille);
+    uint8_t oversized_packet[MESSAGE_MAX_PACKET_SIZE + 1] = {0};
+    memcpy(oversized_packet, packet, MESSAGE_MAX_PACKET_SIZE);
+    oversized_packet[3] = MESSAGE_TYPE_IMAGE;
+    oversized_packet[10] = MESSAGE_MAX_PAYLOAD_SIZE + 1;
+    assert(!message_decode(oversized_packet, sizeof(oversized_packet), &decoded));
+    assert(!message_encode_result_batch(packet, sizeof(packet), 1, batch, 0, &length));
+    batch[0].class_index = MESSAGE_IMAGEWOOF_CLASS_COUNT;
+    assert(!message_encode_result_batch(packet, sizeof(packet), 1, batch, 1, &length));
+    batch[0].class_index = 0;
+    batch[0].confidence_per_mille = 1001;
+    assert(!message_encode_result_batch(packet, sizeof(packet), 1, batch, 1, &length));
+    batch[0].confidence_per_mille = 1000;
+    assert(message_encode_result_batch(packet, sizeof(packet), 1, batch, 1, &length));
+    packet[MESSAGE_HEADER_SIZE] = 0;
+    assert(!message_decode(packet, length, &decoded));
+    assert(message_encode_result_batch(packet, sizeof(packet), 1, batch, 1, &length));
+    packet[MESSAGE_HEADER_SIZE + 5] = MESSAGE_IMAGEWOOF_CLASS_COUNT;
+    assert(!message_decode(packet, length, &decoded));
+    assert(message_encode_result_batch(packet, sizeof(packet), 1, batch, 1, &length));
+    packet[MESSAGE_HEADER_SIZE + 5] = 0x03;
+    packet[MESSAGE_HEADER_SIZE + 6] = 0xE9;
+    assert(!message_decode(packet, length, &decoded));
+
     for (int status = MESSAGE_EXPERIMENT_ACCEPTED; status <= MESSAGE_EXPERIMENT_UNREACHABLE; ++status) {
         assert(message_encode_experiment_status(packet, sizeof(packet), 42,
                                                 (message_experiment_status_t)status, &length));

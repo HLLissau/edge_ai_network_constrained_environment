@@ -21,6 +21,17 @@ def build_result_bytes(message_id=1, label="cat", confidence=987,
     return header + payload
 
 
+def build_result_batch_bytes(message_id=1, entries=None, fragment_index=0, fragment_count=1,
+                             version=1, rtype=8):
+    """Build raw bytes for an LR type-8 ImageWoof inference result batch."""
+    if entries is None:
+        entries = [(0x01020304, 1, 873)]
+    payload = bytes([len(entries)]) + b"".join(struct.pack(">IBH", *entry) for entry in entries)
+    header = b"LR" + struct.pack(">BBHHHB", version, rtype, message_id,
+                                  fragment_index, fragment_count, len(payload))
+    return header + payload
+
+
 def build_image_bytes(message_id=1, body=None, width=IMAGE_WIDTH, height=IMAGE_HEIGHT,
                        pixel_format=1, reserved=0, version=1, itype=2, body_length=None):
     """Build raw bytes for an "LU" complete raw image record."""

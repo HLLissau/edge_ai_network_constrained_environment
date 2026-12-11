@@ -11,8 +11,8 @@ laptop --USB CDC1 (IMG1)--> edge lora_experiment --LoRa--> bridge_v2 --USB CDC1 
 Each upload is the 224x224 big-endian RGB565 frame defined in
 [frames.py](../../ImageWoofTraining/frames.py), the same frame used by Experiments 1–3.
 For every upload the edge first runs the **local path**: it classifies the frame with
-its on-device model and sends the result packet (label and confidence) to the bridge
-over LoRa, using stop-and-wait with an ACK. It then runs the full sweep: the RAW frame,
+its on-device model and sends the existing single-result packet (label and confidence)
+to the bridge over LoRa, using stop-and-wait with an ACK. It then runs the full sweep: the RAW frame,
 then JPEG (software `jpge`) at qualities 100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 8,
 6, 4 and 2. That is 15 LoRa image transfers per upload. Unless `--skip-cloud` is
 given, the laptop decodes each image that arrives and classifies it with the cloud
@@ -39,8 +39,21 @@ The edge firmware now uses TinyUSB, so its log moves from USB-Serial-JTAG to CDC
 If a later flash cannot find the port, hold BOOT while resetting the board. If the
 board's COM ports do not appear after flashing over the native USB port, the board did
 not leave the bootloader. Reset it with `python -m esptool --chip esp32s3 -p <port>
---after watchdog_reset chip_id` (or press RST). The existing camera START path still works. While a camera experiment is running, uploads
-are refused with BUSY and the runner retries.
+--after watchdog_reset chip_id` (or press RST). The camera START path sends compact
+type-8 inference batches. Each packet has
+the standard 11-byte LR header and a payload containing a count followed by 7-byte
+records (`image_id u32 BE`, ImageWoof `class_index u8`, `confidence_per_mille u16 BE`).
+The ten class indices follow the model order (`Shih-Tzu`, `Rhodesian Ridgeback`, `Beagle`,
+`English Foxhound`, `Border Terrier`, `Australian Terrier`, `Golden Retriever`,
+`Old English Sheepdog`, `Samoyed`, `Dingo`). A packet holds at most 34 records. The
+configurable camera capture count defaults to 1, preserving one capture per START;
+counts 1–33 send a final partial batch, and 34 sends a full batch. To opt in to full
+batches, set `LORA_CAMERA_RESULT_BATCH_CAPTURE_COUNT` to 34 in `idf.py menuconfig`
+under “LoRa experiment profile”. Storage is bounded to one 34-entry batch; the image
+sweep uses the final captured frame. The USB-upload path continues to send the original
+single type-1 result and `LOC1` report; batching does not replace the Experiment 5
+sweep protocol. While a camera experiment is running, uploads are refused with BUSY and
+the runner retries.
 
 ## Run
 
@@ -131,7 +144,8 @@ Edge and bridge clocks are not synchronised. Each duration is measured on one cl
 
 [lora_link.py](lora_link.py) documents the records:
 - IMG1, UPL1, LOC1, VAR1 and END1 on the edge upload port.
-- LU images and LR packets on the bridge, including type 1, the inference result, and type 7, the forward report.
+- LU images and LR packets on the bridge, including type 1 legacy inference results,
+  type 8 compact inference batches, and type 7 forward reports.
 
 The firmware encoders are in
 [upload_protocol.h](../../firmware/edge/apps/lora_experiment/components/lora_exp_upload/include/upload_protocol.h)

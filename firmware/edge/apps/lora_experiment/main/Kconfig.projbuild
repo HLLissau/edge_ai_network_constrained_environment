@@ -5,4 +5,13 @@ config LORA_EXPERIMENT_SF
     range 7 12
     default 7
 
+config LORA_CAMERA_RESULT_BATCH_CAPTURE_COUNT
+    int "Camera inference captures per START"
+    range 1 34
+    default 1
+    help
+        Number of fresh camera frames to classify for each START command. Results
+        are sent in full 34-record batches; a final partial batch is sent when the
+        configured capture count is below 34 or a capture/inference fails.
+
 endmenu

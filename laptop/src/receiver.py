@@ -35,6 +35,7 @@ MAGIC_IMAGE = b"LU"
 PROTOCOL_VERSION = 1
 TYPE_RESULT = 1
 TYPE_IMAGE = 2
+TYPE_RESULT_BATCH = 8
 
 # Bytes remaining in each header after the 2-byte magic
 RESULT_HEADER_REST_SIZE = 9   # version, type, msg id, frag idx, frag count, payload len
@@ -46,6 +47,22 @@ EXPECTED_PIXEL_FORMAT = 1
 EXPECTED_IMAGE_BODY_LENGTH = EXPECTED_IMAGE_WIDTH * EXPECTED_IMAGE_HEIGHT * 2
 
 MAX_CONFIDENCE = 1000
+MAX_PACKET_SIZE = 255
+MAX_PAYLOAD_LENGTH = MAX_PACKET_SIZE - 11
+RESULT_BATCH_ENTRY_SIZE = 7
+MAX_RESULT_BATCH_COUNT = (MAX_PAYLOAD_LENGTH - 1) // RESULT_BATCH_ENTRY_SIZE
+IMAGEWOOF_CLASSES = (
+    "Shih-Tzu",
+    "Rhodesian Ridgeback",
+    "Beagle",
+    "English Foxhound",
+    "Border Terrier",
+    "Australian Terrier",
+    "Golden Retriever",
+    "Old English Sheepdog",
+    "Samoyed",
+    "Dingo",
+)
 
 # At 115200 baud a full image record takes ~13.3s; keep timeout comfortably above that.
 DEFAULT_READ_TIMEOUT = 20.0
@@ -186,13 +203,45 @@ class UARTReceiver:
         if version != PROTOCOL_VERSION:
             logger.error(f"Unsupported protocol version in result record: {version}")
             return None
-        if rtype != TYPE_RESULT:
+        if rtype not in (TYPE_RESULT, TYPE_RESULT_BATCH):
             logger.error(f"Unexpected type in result record: {rtype}")
+            return None
+        if payload_len > MAX_PAYLOAD_LENGTH:
+            logger.error(f"Result payload exceeds LoRa packet limit: {payload_len}")
+            return None
+        if rtype == TYPE_RESULT_BATCH and (frag_idx != 0 or frag_count != 1):
+            logger.error("Result batch must be an unfragmented packet")
             return None
 
         payload = self._read_exact(payload_len, "result payload")
         if payload is None:
             return None
+        if rtype == TYPE_RESULT_BATCH:
+            if not payload:
+                logger.error("Result batch payload missing count byte")
+                return None
+            count = payload[0]
+            if (not 1 <= count <= MAX_RESULT_BATCH_COUNT or
+                    len(payload) != 1 + count * RESULT_BATCH_ENTRY_SIZE):
+                logger.error(f"Malformed result batch payload of {len(payload)} bytes")
+                return None
+            results = []
+            for offset in range(1, len(payload), RESULT_BATCH_ENTRY_SIZE):
+                image_id, class_index, confidence = struct.unpack_from(">IBH", payload, offset)
+                if class_index >= len(IMAGEWOOF_CLASSES):
+                    logger.error(f"Invalid ImageWoof class index: {class_index}")
+                    return None
+                if confidence > MAX_CONFIDENCE:
+                    logger.error(f"Confidence out of range: {confidence}")
+                    return None
+                results.append({
+                    "image_id": image_id,
+                    "class_index": class_index,
+                    "label": IMAGEWOOF_CLASSES[class_index],
+                    "confidence": confidence,
+                })
+            return {"record_type": "result_batch", "message_id": message_id, "results": results}
+
         if len(payload) < 1:
             logger.error("Result payload missing label length byte")
             return None
@@ -275,6 +324,21 @@ class UARTReceiver:
                 storage.store_result(record)
                 logger.info(f"Stored result message_id={record['message_id']} "
                             f"label={record['label']} confidence={record['confidence']}")
+                return True
+
+            elif record["record_type"] == "result_batch":
+                for result in record["results"]:
+                    storage.store_result({
+                        "record_type": "result",
+                        "message_id": result["image_id"],
+                        "batch_id": record["message_id"],
+                        "fragment_index": 0,
+                        "fragment_count": 1,
+                        "label": result["label"],
+                        "confidence": result["confidence"],
+                    })
+                logger.info(f"Stored inference result batch message_id={record['message_id']} "
+                            f"records={len(record['results'])}")
                 return True
 
             elif record["record_type"] == "image":

@@ -13,7 +13,8 @@ from src.receiver import (
     RESULT_HEADER_REST_SIZE,
     EXPECTED_IMAGE_BODY_LENGTH,
 )
-from tests.conftest import build_result_bytes, build_image_bytes, IMAGE_BODY_LENGTH
+from tests.conftest import (build_result_bytes, build_result_batch_bytes, build_image_bytes,
+                            IMAGE_BODY_LENGTH)
 
 
 @pytest.fixture
@@ -186,6 +187,40 @@ class TestUARTReceiver:
         result = receiver.receive_message()
         assert result is None
 
+    def test_receive_result_batch_maps_canonical_imagewoof_classes(self, receiver, mock_serial):
+        raw = build_result_batch_bytes(entries=[
+            (0x01020304, 0, 812),
+            (9, 9, 1000),
+        ])
+        _mock_record_reads(mock_serial, raw, [
+            RESULT_HEADER_REST_SIZE,
+            len(raw) - 2 - RESULT_HEADER_REST_SIZE,
+        ])
+        receiver.serial_conn = mock_serial
+
+        assert receiver.receive_message() == {
+            "record_type": "result_batch",
+            "message_id": 1,
+            "results": [
+                {"image_id": 0x01020304, "class_index": 0, "label": "Shih-Tzu", "confidence": 812},
+                {"image_id": 9, "class_index": 9, "label": "Dingo", "confidence": 1000},
+            ],
+        }
+
+    @pytest.mark.parametrize("entries", [
+        [(1, 10, 500)],
+        [(1, 0, 1001)],
+    ])
+    def test_receive_result_batch_rejects_invalid_entries(self, receiver, mock_serial, entries):
+        raw = build_result_batch_bytes(entries=entries)
+        _mock_record_reads(mock_serial, raw, [
+            RESULT_HEADER_REST_SIZE,
+            len(raw) - 2 - RESULT_HEADER_REST_SIZE,
+        ])
+        receiver.serial_conn = mock_serial
+
+        assert receiver.receive_message() is None
+
     def test_receive_image_record(self, receiver, mock_serial):
         """Test receiving a valid complete raw image record."""
         body = bytes(IMAGE_BODY_LENGTH)
@@ -233,6 +268,26 @@ class TestUARTReceiver:
 
 class TestProcessIncoming:
     """Tests for process_incoming orchestration."""
+
+    @patch('src.receiver.storage.store_result')
+    def test_process_result_batch_stores_individual_entries(self, mock_store, receiver, mock_serial):
+        raw = build_result_batch_bytes(message_id=7, entries=[
+            (0x01020304, 0, 900),
+            (5, 9, 800),
+        ])
+        _mock_record_reads(mock_serial, raw, [
+            RESULT_HEADER_REST_SIZE,
+            len(raw) - 2 - RESULT_HEADER_REST_SIZE,
+        ])
+        receiver.serial_conn = mock_serial
+
+        assert receiver.process_incoming() is True
+        assert [call.args[0] for call in mock_store.call_args_list] == [
+            {"record_type": "result", "message_id": 0x01020304, "batch_id": 7,
+             "fragment_index": 0, "fragment_count": 1, "label": "Shih-Tzu", "confidence": 900},
+            {"record_type": "result", "message_id": 5, "batch_id": 7,
+             "fragment_index": 0, "fragment_count": 1, "label": "Dingo", "confidence": 800},
+        ]
 
     @patch('src.receiver.storage.store_result')
     def test_process_result_message(self, mock_store, receiver, mock_serial):

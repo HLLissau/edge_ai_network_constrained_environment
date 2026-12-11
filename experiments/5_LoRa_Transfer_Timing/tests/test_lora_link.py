@@ -51,6 +51,30 @@ def test_decode_result_payload():
         lora_link.decode_result(bytes([7]) + b"Beagle" + b"\x03\x69")
 
 
+def test_result_batch_payload_uses_canonical_classes_and_validates_bounds():
+    single = bytes([1]) + struct.pack(">IBH", 0x01020304, 1, 1000)
+    assert lora_link.decode_result_batch(single) == (
+        lora_link.InferenceResult(0x01020304, 1, "Rhodesian Ridgeback", 1000),
+    )
+
+    entries = b"".join(struct.pack(">IBH", i, i % 10, i * 29) for i in range(34))
+    payload = bytes([34]) + entries
+    decoded = lora_link.decode_result_batch(payload)
+    assert len(decoded) == 34
+    assert decoded[0].label == "Shih-Tzu" and decoded[1].label == "Rhodesian Ridgeback"
+    assert decoded[-1] == lora_link.InferenceResult(33, 3, "English Foxhound", 957)
+    assert len(payload) == 239 and lora_link.MAX_RESULT_BATCH_COUNT == 34
+
+    for malformed in (b"", b"\x00", b"\x01" + entries[:6],
+                      bytes([35]) + entries + b"\x00" * 7):
+        with pytest.raises(ValueError):
+            lora_link.decode_result_batch(malformed)
+    with pytest.raises(ValueError):
+        lora_link.decode_result_batch(bytes([1]) + struct.pack(">IBH", 1, 10, 100))
+    with pytest.raises(ValueError):
+        lora_link.decode_result_batch(bytes([1]) + struct.pack(">IBH", 1, 0, 1001))
+
+
 def test_frame_request_header_and_size_check():
     frame = bytes(range(256)) * (lora_link.FRAME_BYTES // 256) + bytes(lora_link.FRAME_BYTES % 256)
     request = lora_link.encode_frame_request(9, frame)
@@ -70,6 +94,11 @@ def forward_packet(image_id: int, forward_us: int, forwarded: int) -> bytes:
     return lora_link.LR_HEADER.pack(b"LR", 2, 7, image_id, 0, 1, 8) + struct.pack(">II", forward_us, forwarded)
 
 
+def result_batch_packet(message_id: int, payload: bytes) -> bytes:
+    return lora_link.LR_HEADER.pack(b"LR", 2, lora_link.TYPE_RESULT_BATCH, message_id, 0, 1,
+                                    len(payload)) + payload
+
+
 def test_bridge_parser_reads_images_forward_reports_and_resyncs():
     status = lora_link.LR_HEADER.pack(b"LR", 2, 6, 3, 0, 1, 2) + b"ok"
     bad_forward = lora_link.LR_HEADER.pack(b"LR", 2, 7, 1, 0, 1, 4)  # forward report must carry 8 bytes
@@ -81,6 +110,30 @@ def test_bridge_parser_reads_images_forward_reports_and_resyncs():
         lora_link.ReceivedImage(5, 2, 80, b"\xff\xd8jpeg", {"transfer_duration_ms": 77}),
         lora_link.BridgePacket(6, 3, b"ok"),
     ]
+
+
+def test_bridge_parser_decodes_batches_without_changing_type1_results():
+    payload = bytes([2]) + struct.pack(">IBH", 0x01020304, 0, 812) + struct.pack(">IBH", 9, 9, 1000)
+    old_result = result_packet(7, "Shih-Tzu", 812)
+    records = feed_bytewise(lora_link.BridgeStreamParser(),
+                            old_result + result_batch_packet(8, payload))
+    assert records == [
+        lora_link.BridgePacket(lora_link.TYPE_RESULT, 7,
+                               bytes([8]) + b"Shih-Tzu" + struct.pack(">H", 812)),
+        lora_link.InferenceResultBatch(8, (
+            lora_link.InferenceResult(0x01020304, 0, "Shih-Tzu", 812),
+            lora_link.InferenceResult(9, 9, "Dingo", 1000),
+        )),
+    ]
+
+
+def test_bridge_parser_logs_and_drops_malformed_batch(caplog):
+    payload = bytes([1]) + struct.pack(">IBH", 17, 0, 1001)
+    records = lora_link.BridgeStreamParser().feed(result_batch_packet(21, payload))
+    assert records == []
+    assert "Dropping malformed LR type-8 result batch 21" in caplog.text
+    assert "Confidence out of range: 1001" in caplog.text
+
 
 
 def result_packet(result_id: int, label: str, per_mille: int) -> bytes:

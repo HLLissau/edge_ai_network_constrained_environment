@@ -425,6 +425,60 @@ static bool send_result(const char *label, float confidence, upload_local_report
     return true;
 }
 
+static bool send_result_batch(const message_result_batch_entry_t *entries, uint8_t entry_count)
+{
+    uint8_t packet[MESSAGE_MAX_PACKET_SIZE];
+    size_t packet_length = 0;
+    const uint16_t batch_id = ++g_message_id;
+    if (!message_encode_result_batch(packet, sizeof(packet), batch_id, entries, entry_count,
+                                     &packet_length)) {
+        ESP_LOGE(TAG, "Failed to encode inference result batch (%u records)", entry_count);
+        g_messages_failed++;
+        return false;
+    }
+
+    for (uint8_t attempt = 0; attempt < MAX_RETRY_ATTEMPTS; ++attempt) {
+        if (send_packet(packet, packet_length) && wait_for_fragment_ack(batch_id, 0, 1)) {
+            ESP_LOGI(TAG, "Inference result batch %u delivered (%u records, %u bytes)",
+                     batch_id, entry_count, (unsigned)packet_length);
+            led_blink(1, 50);
+            return true;
+        }
+        ESP_LOGW(TAG, "Retrying inference result batch %u (%u/%u)", batch_id, attempt + 1,
+                 MAX_RETRY_ATTEMPTS);
+    }
+    ESP_LOGE(TAG, "Inference result batch %u was not acknowledged", batch_id);
+    g_messages_failed++;
+    return false;
+}
+
+static bool flush_result_batch(message_result_batch_entry_t *entries, uint8_t *entry_count)
+{
+    if (entry_count == NULL || *entry_count == 0) {
+        return true;
+    }
+    const uint8_t count = *entry_count;
+    *entry_count = 0;
+    return send_result_batch(entries, count);
+}
+
+static bool append_result_batch_entry(message_result_batch_entry_t *entries, uint8_t *entry_count,
+                                      const message_result_batch_entry_t *entry)
+{
+    if (entries == NULL || entry_count == NULL || entry == NULL ||
+        *entry_count >= MESSAGE_MAX_RESULT_BATCH_COUNT) {
+        ESP_LOGE(TAG, "Inference result batch storage is full or unavailable");
+        return false;
+    }
+    entries[(*entry_count)++] = *entry;
+    if (*entry_count == MESSAGE_MAX_RESULT_BATCH_COUNT) {
+        ESP_LOGI(TAG, "Inference result batch reached %u records; transmitting full batch",
+                 MESSAGE_MAX_RESULT_BATCH_COUNT);
+        return flush_result_batch(entries, entry_count);
+    }
+    return true;
+}
+
 // Quality 0 is the RAW frame. LORA_EXP_ONLY_QUALITY (CMake cache variable) builds a firmware
 // that sends only that variant, e.g. to repeat a single failed sweep entry.
 #ifdef LORA_EXP_ONLY_QUALITY
@@ -482,26 +536,47 @@ static uint8_t send_image_sweep(uint8_t *frame, variant_done_cb_t on_variant, vo
 
 static bool run_experiment(void) {
     bool success = true;
-    if (!camera_capture_frame(g_capture_buffer)) {
-        ESP_LOGE(TAG, "Failed to capture camera frame");
-        g_messages_failed++;
-        return false;
-    }
-    experiment_frame_resize(g_capture_buffer, g_frame_buffer);
+    _Static_assert(CONFIG_LORA_CAMERA_RESULT_BATCH_CAPTURE_COUNT >= 1 &&
+                   CONFIG_LORA_CAMERA_RESULT_BATCH_CAPTURE_COUNT <= MESSAGE_MAX_RESULT_BATCH_COUNT,
+                   "camera inference capture count must fit one bounded result batch");
+    message_result_batch_entry_t result_batch[MESSAGE_MAX_RESULT_BATCH_COUNT];
+    uint8_t result_batch_count = 0;
+    bool captured_any_frame = false;
+    for (uint8_t capture_index = 0;
+         capture_index < CONFIG_LORA_CAMERA_RESULT_BATCH_CAPTURE_COUNT; ++capture_index) {
+        if (!camera_capture_frame(g_capture_buffer)) {
+            if (!captured_any_frame) {
+                ESP_LOGE(TAG, "Failed to capture camera frame");
+                g_messages_failed++;
+                return false;
+            }
+            ESP_LOGE(TAG, "Camera capture failed at inference %u/%u", capture_index + 1,
+                     CONFIG_LORA_CAMERA_RESULT_BATCH_CAPTURE_COUNT);
+            success = false;
+            break;
+        }
+        experiment_frame_resize(g_capture_buffer, g_frame_buffer);
+        captured_any_frame = true;
 
-    inference_result_t inference_result = {0};
-    bool inference_success = inference_wrapper_run(g_frame_buffer, &inference_result);
-    if (!inference_success) {
-        ESP_LOGE(TAG, "ImageWoof inference failed; continuing image measurements");
-        success = false;
+        inference_result_t inference_result = {0};
+        if (!inference_wrapper_run(g_frame_buffer, &inference_result)) {
+            ESP_LOGE(TAG, "ImageWoof inference failed at capture %u; continuing", capture_index + 1);
+            success = false;
+            continue;
+        }
+        message_result_batch_entry_t entry = {
+            .image_id = ++g_message_id,
+            .class_index = inference_result.class_index,
+            .confidence_per_mille = accuracy_to_per_mille(inference_result.accuracy),
+        };
+        if (!append_result_batch_entry(result_batch, &result_batch_count, &entry)) {
+            ESP_LOGE(TAG, "Failed to queue/transmit camera inference result");
+            success = false;
+        }
     }
-    const char *label = inference_success && inference_result.class_name != NULL ?
-                        inference_result.class_name : "InferenceError";
-    float accuracy = inference_success ? inference_result.accuracy : 0.0f;
-    upload_local_report_t result_report = {0};
-    ESP_LOGI(TAG, "Sending inference result");
-    if (!send_result(label, accuracy, &result_report)) {
-        ESP_LOGE(TAG, "Inference result was not delivered");
+    // Send the final short batch now; failures are reported in the experiment status.
+    if (!flush_result_batch(result_batch, &result_batch_count)) {
+        ESP_LOGE(TAG, "Final camera inference result batch was not delivered");
         success = false;
     }
 

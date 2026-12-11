@@ -7,6 +7,9 @@
 #define MESSAGE_MAX_PACKET_SIZE 255
 #define MESSAGE_HEADER_SIZE 11
 #define MESSAGE_MAX_PAYLOAD_SIZE (MESSAGE_MAX_PACKET_SIZE - MESSAGE_HEADER_SIZE)
+#define MESSAGE_IMAGEWOOF_CLASS_COUNT 10
+#define MESSAGE_RESULT_BATCH_ENTRY_SIZE 7
+#define MESSAGE_MAX_RESULT_BATCH_COUNT ((MESSAGE_MAX_PAYLOAD_SIZE - 1) / MESSAGE_RESULT_BATCH_ENTRY_SIZE)
 #define MESSAGE_MAX_RESULT_LABEL_LENGTH 63
 #define MESSAGE_RAW_IMAGE_WIDTH 224
 #define MESSAGE_RAW_IMAGE_HEIGHT 224
@@ -35,6 +38,7 @@ typedef enum {
     MESSAGE_TYPE_EXPERIMENT_STATUS = 6,
     // Receiver -> laptop only (USB): time spent forwarding one image record.
     MESSAGE_TYPE_FORWARD_REPORT = 7,
+    MESSAGE_TYPE_RESULT_BATCH = 8,
 } message_type_t;
 
 typedef enum {
@@ -53,6 +57,12 @@ typedef struct {
     const uint8_t *payload;
     uint8_t payload_length;
 } message_packet_t;
+
+typedef struct {
+    uint32_t image_id;
+    uint8_t class_index;
+    uint16_t confidence_per_mille;
+} message_result_batch_entry_t;
 
 typedef struct {
     uint32_t image_size;
@@ -87,6 +97,9 @@ typedef struct {
 bool message_encode_result(uint8_t *packet, size_t packet_size, uint16_t message_id,
                            const char *label, uint16_t confidence_per_mille,
                            size_t *encoded_length);
+bool message_encode_result_batch(uint8_t *packet, size_t packet_size, uint16_t message_id,
+                                 const message_result_batch_entry_t *entries, uint8_t entry_count,
+                                 size_t *encoded_length);
 bool message_encode_image_fragment(uint8_t *packet, size_t packet_size, uint16_t message_id,
                                    uint16_t fragment_index, uint16_t fragment_count,
                                    const uint8_t *image_data, size_t image_data_length,
@@ -99,6 +112,9 @@ bool message_encode_start(uint8_t *packet, size_t packet_size, uint16_t command_
 bool message_encode_experiment_status(uint8_t *packet, size_t packet_size, uint16_t command_id,
                                       message_experiment_status_t status, size_t *encoded_length);
 bool message_decode(const uint8_t *packet, size_t packet_length, message_packet_t *message);
+bool message_decode_result_batch(const message_packet_t *message,
+                                 message_result_batch_entry_t *entries, uint8_t entries_capacity,
+                                 uint8_t *entry_count);
 bool message_decode_image_metadata(const message_packet_t *message, message_image_metadata_t *metadata);
 bool message_image_fragment_is_valid(const message_packet_t *message);
 bool message_format_image_measurements(char *json, size_t capacity, uint16_t message_id,

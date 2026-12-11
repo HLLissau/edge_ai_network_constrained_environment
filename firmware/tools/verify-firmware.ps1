@@ -142,6 +142,10 @@ try {
         # message_protocol.c uses strnlen, which needs GNU extensions.
         Test-Host 'experiment_protocol' (@('-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I', (Get-FirmwarePath 'common\message_experiment\include'),
             (Get-FirmwarePath 'common\message_experiment\tests\test_experiment_protocol.c'), (Get-FirmwarePath 'common\message_experiment\message_protocol.c')))
+        Test-Host 'legacy_message_protocol' (@('-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I',
+            (Get-FirmwarePath 'common\message\include'),
+            (Get-FirmwarePath 'common\message\tests\test_legacy_protocol.c'),
+            (Get-FirmwarePath 'common\message\message_protocol.c')))
 
         $usbInferProtocol = Get-FirmwarePath 'edge\apps\usb_infer\components\usb_infer_protocol'
         Test-Host 'usb_infer_protocol' ($strict + @('-I', (Join-Path $usbInferProtocol 'include'),

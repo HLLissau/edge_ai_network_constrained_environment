@@ -40,6 +40,23 @@ Result payload:
 
 The complete result record length is `11 + payload_length`.
 
+### Compact Inference Result Batch
+
+The legacy LR v1 path also forwards type `8` packets unchanged. The packet must be
+unfragmented (`fragment_index=0`, `fragment_count=1`). Its payload is:
+
+| Offset | Size | Value |
+| --- | --- | --- |
+| 0 | 1 | Record count, range `1..34` |
+| 1 + 7N | 4 | Image ID, unsigned big-endian |
+| 5 + 7N | 1 | ImageWoof class index (`0..9`) |
+| 6 + 7N | 2 | Confidence per-mille, unsigned big-endian (`0..1000`) |
+
+Class indices follow the model output order: Shih-Tzu, Rhodesian Ridgeback, Beagle,
+English Foxhound, Border Terrier, Australian Terrier, Golden Retriever, Old English
+Sheepdog, Samoyed, Dingo. Each record is 7 bytes; the maximum payload is 239 bytes
+(250 bytes including the LR header).
+
 ### Complete Raw Image Record
 
 The receiver writes this 16-byte header followed immediately by the complete image body.

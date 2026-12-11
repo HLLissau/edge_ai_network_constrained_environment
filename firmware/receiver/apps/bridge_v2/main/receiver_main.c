@@ -192,8 +192,9 @@ static bool forward_result_packet(const uint8_t *packet, size_t packet_length, c
     g_last_activity_time = (uint32_t)(esp_timer_get_time() / 1000);
     g_last_result_id = message->message_id;
     g_has_forwarded_result = true;
-    ESP_LOGI(TAG, "Forwarded inference result %u (%u bytes)", message->message_id,
-             message->payload_length);
+    ESP_LOGI(TAG, "Forwarded inference %s %u (%u bytes)",
+             message->type == MESSAGE_TYPE_RESULT_BATCH ? "result batch" : "result",
+             message->message_id, message->payload_length);
     if (!send_fragment_ack(message)) {
         ESP_LOGW(TAG, "Failed to acknowledge result %u", message->message_id);
     }
@@ -455,7 +456,7 @@ static bool forward_packet(const uint8_t* packet, size_t packet_length) {
         return false;
     }
 
-    if (message.type == MESSAGE_TYPE_RESULT) {
+    if (message.type == MESSAGE_TYPE_RESULT || message.type == MESSAGE_TYPE_RESULT_BATCH) {
         return forward_result_packet(packet, packet_length, &message);
     }
 
