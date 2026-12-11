@@ -1,0 +1,29 @@
+{
+  "sweep": true,
+  "decisions": [
+    "components.decisions:ThresholdDecision",
+    "components.decisions:LinearBudgetDecision",
+    "components.decisions:ExponentialBudgetDecision"
+  ],
+  "threshold_max": [0.97],
+  "thresholds": [ 0.6, 0.7, 0.8, 0.9, 0.91, 0.92, 0.93,0.94, 0.941228, 0.95, 0.96],
+  "curvature": 3.0,
+  "qualities": [
+    "raw", 100, 95, 90, 80, 70, 60, 50, 40, 30, 20,
+    15
+  ],
+  "source": "..\\3_Jpge_Edge_VS_Cloud_Accuracy\\experiments\\imagewoof\\exp3-20261210-113620",
+  "timing_runs": [
+    "..\\5_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-1perclass",
+    "..\\5_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-repeat1",
+    "..\\5_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-repeat2"
+  ],
+  "interval": 5.0,
+  "error_rate": 0.02,
+  "max_retries": 3,
+  "image_queue_bytes": 1048576,
+  "result_queue_bytes": 102400,
+  "seed": 42,
+  "workers": 10,
+  "no_plots": false
+}

@@ -9,13 +9,13 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from decisions import DecisionPolicy, DecisionState
-from hi_constants import (ACK_BYTES, CAPACITY_S, DEFAULT_ERROR_RATE, DEFAULT_IMAGE_QUEUE_BYTES,
+from .decisions import DecisionPolicy, DecisionState
+from .hi_constants import (ACK_BYTES, CAPACITY_S, DEFAULT_ERROR_RATE, DEFAULT_IMAGE_QUEUE_BYTES,
                           DEFAULT_INTERVAL_S, DEFAULT_RESULT_QUEUE_BYTES,
                           DEFAULT_MAX_RETRIES, DEFAULT_SEED, DEFAULT_SPREADING_FACTOR,
                           HEADER_BYTES, PERIOD_S, REFILL_S, RESULT_BATCH_COUNT_BYTES,
                           RESULT_RECORD_BYTES, RESULTS_PER_PACKET)
-from timing import Timings, airtime_s, image_packets
+from .timing import Timings, airtime_s, image_packets
 
 
 def confidence_from_logits(scores: dict[str, float]) -> float:
@@ -214,12 +214,16 @@ class Simulation:
                     raise ValueError(f"Missing cloud prediction for {image}")
                 cloud = self.cloud_records[image]
                 confidence = confidence_from_logits(edge["scores"])
+                image_size = int(cloud["size_bytes"])
+                packets = image_packets(image_size)
+                needed = sum(airtime_s(size, self.spreading_factor) for size in packets)
                 state = DecisionState(now, self.edge_budget.balance,
                                       available_budget(),
                                       self.receiver_budget.balance,
                                       len(queue) + len(results_queue) + int(current is not None), self.quality,
                                       image_memory, result_memory(),
-                                      self.image_queue_bytes, self.result_queue_bytes)
+                                      self.image_queue_bytes, self.result_queue_bytes,
+                                      image_airtime_s=needed, budget_capacity_s=CAPACITY_S)
                 decision = self.policy.decide(edge, confidence, state)
                 if not isinstance(decision, bool):
                     raise TypeError("Decision plugin must return a bool")
@@ -231,14 +235,12 @@ class Simulation:
                     "decision_time_s": now, "result_time_s": None,
                     "edge_budget_at_decision_s": self.edge_budget.balance,
                     "available_budget_at_decision_s": available_budget(),
+                    "image_airtime_at_decision_s": needed,
                     "image_queue_bytes_at_decision": image_memory,
                     "result_queue_bytes_at_decision": result_memory(),
                 }
                 decisions_completed += 1
                 if decision:
-                    image_size = int(cloud["size_bytes"])
-                    packets = image_packets(image_size)
-                    needed = sum(airtime_s(size, self.spreading_factor) for size in packets)
                     if image_memory + image_size > self.image_queue_bytes:
                         memory_fallbacks += 1
                         output[index]["error_message"] = "Image queue memory exhausted"

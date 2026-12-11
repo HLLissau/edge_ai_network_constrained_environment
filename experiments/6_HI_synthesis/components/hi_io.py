@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from timing import Timings, load_timings
+from .timing import Timings, load_timings
 
 
 @dataclass(frozen=True)
@@ -24,6 +24,35 @@ class ExperimentData:
 def _read_json(path: Path) -> Any:
     with path.open(encoding="utf-8") as file:
         return json.load(file)
+
+
+def load_config_arguments(path: Path) -> list[str]:
+    settings = _read_json(path)
+    if not isinstance(settings, dict):
+        raise ValueError("Input configuration must be a JSON object")
+    if "threshold" in settings and "threshold_min" in settings:
+        raise ValueError("Specify only one of threshold and threshold_min")
+    arguments = []
+    for key, value in settings.items():
+        if key in ("config", "help") or "-" in key:
+            raise ValueError(f"Invalid configuration key: {key}")
+        option = "--" + key.replace("_", "-")
+        if key in ("sweep", "no_plots"):
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} must be a JSON boolean")
+            if value:
+                arguments.append(option)
+            continue
+        values = value if isinstance(value, list) else [value]
+        if not values or any(isinstance(item, bool) or not isinstance(item, (str, int, float))
+                             for item in values):
+            raise ValueError(f"{key} must contain a string or number, or a nonempty list of them")
+        tokens = [str(item) for item in values]
+        if key in ("source", "output", "timing_runs"):
+            tokens = [str((path.resolve().parent / token).resolve()) for token in tokens]
+        arguments.append(option)
+        arguments.extend(tokens)
+    return arguments
 
 
 def _index(rows: list[dict[str, Any]], name: str) -> dict[str, dict[str, Any]]:
@@ -81,6 +110,7 @@ def load_inputs(source: Path, timing_runs: list[Path], qualities: list[str],
 
 def prepare_output(output: Path, config: dict[str, Any]) -> None:
     output.mkdir(parents=True, exist_ok=False)
+    (output / "results").mkdir()
     (output / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
 
 

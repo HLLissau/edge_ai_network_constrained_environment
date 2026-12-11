@@ -1,178 +1,198 @@
 # Experiment 6: HI synthesis
 
-This experiment replays experiment 3 predictions and simulates HI decisions, LoRa
-transmissions, and elapsed time. It does not run inference or transmit images. The
-default experiment 3 edge predictions were produced by desktop TFLite emulation;
-they are not new on-device measurements.
+Replays experiment 3 edge/cloud predictions and simulates confidence-based
+offloading over LoRa, using experiment 5 timing measurements. No inference or
+radio traffic runs here; the default edge predictions are desktop TFLite results.
 
 ## Run
 
 ```powershell
 python experiments\6_HI_synthesis\run_experiment.py
-python experiments\6_HI_synthesis\run_experiment.py --sweep
-python experiments\6_HI_synthesis\run_experiment.py --sweep --count 100 `
-    --thresholds 0.718274145 0.941228 0.997499057 `
-    --qualities raw 90 50 15 --seed 42
+python experiments\6_HI_synthesis\run_experiment.py --sweep `
+    --thresholds 0.8 0.9 0.941228 0.99 --qualities raw 90 50 15
 ```
 
-Plots require `matplotlib` from [requirements.txt](requirements.txt). Use
-`--no-plots` to run without it. Results go into a new timestamped directory under
-`experiments\6_HI_synthesis\experiments`; `--output` selects another **new**
-directory. The program refuses to overwrite an existing output directory.
+Use `--count 100` for a smaller test, `--no-plots` to skip plotting, and `--help`
+for all options. Plots require [requirements.txt](requirements.txt).
+`--output` selects a new directory; existing directories are never overwritten.
 
-The default run uses all 3,929 images, a five-second classification interval,
-quality 50, SF7, error rate 0.02 per data packet and ACK, three retries after the
-first attempt, seed 42, a 1 MiB image queue and a separate 100 KiB result queue.
-`--image-queue-bytes` and `--result-queue-bytes` configure these capacities in
-bytes (1 MiB = 1,048,576 bytes; 100 KiB = 102,400 bytes).
-The fixed default threshold is 0.941228, the
-rounded 25th percentile of the full experiment 3 edge softmax confidence
-distribution. It selects approximately 25% for HI; budget and packet loss can
-make the actual offload rate lower. The default sweep uses this threshold and
-raw, 90, 80, 70, 60, 50, 40, 30, 20 and 15. Use `--help` for other options.
-Experiment defaults and fixed protocol parameters are defined in
-[hi_constants.py](hi_constants.py).
-`--count` selects the first N images after reproducible shuffling, without
-replacement. Every sweep configuration uses the same order and seed; different
-packet sequences can nevertheless consume random draws differently.
+Use `--config settings.json` to load CLI options from a JSON object; explicit
+CLI arguments override file values. Keys use underscores instead of hyphens.
+File paths are relative to the settings file; CLI paths are relative to the
+working directory. Unknown keys and invalid values are rejected.
+Console progress shows completed/total runs, active models, lower/upper thresholds and qualities
+with their counters, elapsed time and ETA based on completed-run throughput.
+The bar tracks saved simulations; plotting follows afterward. Terminals update
+in place; redirected logs use plain lines.
+`--workers` (JSON: `workers`) caps parallel configuration processes, default 3.
+Use `--workers 1` for sequential execution. Each worker receives input data once,
+saves its own results and uses the same per-configuration seed. Summary and plot
+order stay deterministic regardless of completion order. More workers use more
+memory; process startup can make small tests slower. Plotting runs in the main
+process after simulations finish. Policy plugins must be importable in workers.
 
-The default data sources are the experiment 3 run
-`exp3-20261210-113620` and the three experiment 5 SF7 runs
-`sf7-results-1perclass`, `sf7-results-repeat1` and `sf7-results-repeat2`.
-Use `--source` and `--timing-runs` to override them. Each selected image must
-have a matching cloud record and label in the selected experiment 3 quality.
-Raw sends the full RGB565 frame and uses `cloud_raw.json`; JPEG sends the
-recorded compressed size and uses the corresponding `cloud_q*.json`.
+```json
+{
+  "sweep": true,
+  "decisions": ["components.decisions:ThresholdDecision", "components.decisions:LinearBudgetDecision",
+                "components.decisions:ExponentialBudgetDecision"],
+  "thresholds": [0.9, 0.94, 0.96],
+  "threshold_max": [0.95, 0.97, 1.0],
+  "qualities": [50, 30, 15],
+  "seed": 42
+}
+```
 
-## Simulation model
+For example, `--config settings.json --count 100` runs a smaller test.
+This input format is separate from the generated output `config.json`.
 
-* Classifications start every interval; capture, resize, preprocessing and
-  inference use pooled experiment 5 local means. A new classification can run
-  while an earlier transmission is queued or in progress. Encoding starts
-  after a positive HI decision and uses pooled per-quality means; missing
-  intermediate qualities are linearly interpolated. Encoding and later
-  classifications may overlap in this synthetic model.
-* The default decision applies softmax to the edge logits and requests an
-  offload when top-1 confidence is **at or below** the threshold.
-* At decision time, an image is admitted only if the edge has enough current
-  unreserved airtime for all its data fragments and metadata. That airtime is
-  reserved immediately. Images use a FIFO queue, bounded by stored image bytes
-  including the active transmission. A buffer is held until the entire image
-  succeeds or fails, not released fragment by fragment. An image that cannot
-  fit falls back to its edge result without reserving image airtime. Failed
-  images release their memory and unused airtime reservation before queuing
-  an edge-result fallback.
-* Results use a separate bounded FIFO queue. Each compact result is seven bytes:
-  image ID (u32), class index (u8), and confidence in per-mille (u16).
-  A packet has the 11-byte LoRa header, a one-byte result count, and up to
-  34 results (250 bytes total). Full batches are sent first at the next packet
-  boundary; an in-flight packet and its ACK exchange are not interrupted.
-  The final partial batch is flushed during draining, after all classifications
-  have been made. A whole result batch shares retries, ACKs and delivery time.
-  The result memory limit includes queued and in-flight records and one
-  12-byte header/count buffer. New results that cannot fit are recorded as
-  undelivered with an explicit memory-exhaustion error.
-* Both budgets start at 972 seconds, replenish by 5.4 seconds at each 60-second
-  boundary and cap at 972 seconds. Airtime is charged to the edge for each
-  transmission and to the receiver for each ACK. Initial edge-result
-  result-batch transmissions wait for sufficient budget. Pending results reserve
-  their expected batch airtime when admitting images. **By design**, retries and receiver
-  ACKs can drive their respective budgets negative, as requested; this is a
-  simulation rule, not the normal firmware duty-cycle enforcement.
-* The packet model is currently SF7 only and uses the firmware
-  SF7/BW500/CR4/5 airtime formula, 11-byte
-  packet headers, 244-byte image fragments, an ACK per packet, and the 53-byte
-  timed metadata packet. The ACK for a lost data packet is not sent. Data or
-  ACK loss triggers the measured ACK timeout and a retry. Exhausting image
-  retries queues the edge result; exhausting result retries yields no delivered
-  result. A packet that arrives but whose ACK is lost counts as undelivered
-  unless subsequently acknowledged; duplicate receiver delivery is not modeled.
-* Mean successful fragment time is calculated before simulation by pooling
-  delivered, retry-free JPEG transfers, excluding duty waits and dividing their
-  sender elapsed time by their data fragment count. Its measured non-airtime
-  overhead is applied per successful image or metadata packet, in addition to
-  the packet's actual calculated airtime. Result batches use the pooled
-  retry-free local ACK wait as an approximation for the new batched protocol.
-  Losses, retries and ACK airtime are simulated
-  separately, not added to the measured fragment mean a second time.
-* A successfully transferred image incurs pooled cloud decode and inference
-  time for its quality, interpolated when necessary. Cloud processing can
-  overlap other events. The simulation drains the queue and finishes cloud
-  processing after the final classification.
+Defaults are defined in [hi_constants.py](components/hi_constants.py):
 
-The measured means describe the particular hardware and runs above; timings
-are approximations, not measured per-image latencies. The receiver-to-laptop
-forwarding and control traffic are not modeled.
+| Setting | Default |
+| --- | --- |
+| Classifications / interval | All 3,929 images / 5 seconds |
+| Threshold / JPEG quality | 0.941228 / 50 |
+| Packet and ACK loss / additional retries | 0.02 independently / 3 |
+| Image / result queue capacity | 1 MiB / 100 KiB |
+| Seed / radio profile | 42 / SF7, BW500, CR4/5 |
 
-The compact format matches firmware message type 8 and both laptop batch
-decoders. Class indices follow the canonical ImageWoof order, not alphabetical
-label order. The firmware camera START path retains one capture by default;
-set `LORA_CAMERA_RESULT_BATCH_CAPTURE_COUNT` to 34 in `idf.py menuconfig` to
-send a full batch (smaller counts send a final partial batch). The USB-upload
-single-result path is unchanged. Firmware currently stores one bounded result
-batch; the asynchronous byte-bounded queues and packet-boundary priority
-scheduler described here are simulation behavior, not firmware guarantees.
+`--sweep` tests each threshold-quality combination with the same shuffled image
+order and seed. Default qualities are raw, 90, 80, 70, 60, 50, 40, 30, 20 and 15.
+Override sources with `--source` (experiment 3) and `--timing-runs` (experiment 5).
 
-The queue capacities are PSRAM allocations, not total device memory.
-[Seeed specifies 8 MB PSRAM for the XIAO ESP32-S3 Sense](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/);
-the LoRa experiment firmware allocates a 3 MiB inference arena and additional
-camera/frame buffers. The chosen queue limits are plausible allocations but do
-not certify available memory on the running device. Allocator overhead,
-fragmentation, encoder workspace, model memory and capture buffers are outside
-the simulated queue limits. An image is charged its achieved compressed size
-(or raw frame size), not the temporary encoder's maximum-size buffer.
+### Budget-adaptive policies
 
-## Results
+Select `--decision components.decisions:LinearBudgetDecision` or
+`--decision components.decisions:ExponentialBudgetDecision`. Both default to the interval
+[0.941228, 1.0]; the lower bound is the fixed threshold selecting approximately
+25% of source images for offload. Set the upper bound with `--threshold-max`
+(JSON: `threshold_max`, default **1.0**). This accepts a single number or a list;
+for example `--threshold-max 0.95 0.97 1.0`. Multiple upper bounds require `--sweep`.
+Set the lower bound with
+`--threshold-min`; `--thresholds` sweeps lower bounds. Bounds must satisfy
+`0 <= lower < upper <= 1`. Adaptive sweeps run the Cartesian product of lower
+bounds, upper bounds and qualities, skipping pairs where `lower >= upper`.
+Progress and ETA count only scheduled configurations. A run with no valid
+configurations fails before creating output. Fixed-policy cutoffs are unaffected
+by `threshold_max`, and fixed runs are not duplicated for each upper bound.
 
-`config.json` records sources, parameters and derived timing means.
-`summary.csv` compares configurations. Each configuration has `results.json`,
-`summary.json` and `budget.csv`. Each result retains the complete edge record,
-the complete selected-quality cloud record **only after successful offload**,
-decision and delivery flags, confidence, timing, budget and error information.
-`offload_attempted` distinguishes budget rejection from transmission failure.
-Input loading and result-file writing are handled by [hi_io.py](hi_io.py).
+```powershell
+python experiments\6_HI_synthesis\run_experiment.py --sweep `
+    --decision components.decisions:ExponentialBudgetDecision `
+    --thresholds 0.95 0.975 0.99 --curvature 3 --qualities 50 30 15
+```
 
-`accuracy_delivered` excludes undelivered results; `accuracy_all` counts them
-as incorrect. Summaries also include edge/cloud accuracy among delivered
-results, offload and missed-offload counts, budget fallbacks, failed transfers,
-airtime, retries, peak pending transmissions and delivery latency.
-They also report peak and final queue bytes, queue capacities, memory fallbacks,
-dropped results and the number of result batches. Per-image records include
-memory occupancy at the decision and result-packet ID, member count and size.
+Both use `R = clamp((available airtime - image airtime) / maximum airtime, 0, 1)`.
+Image cost includes fragments and metadata; available airtime excludes reservations.
+Offload only if the image fits and confidence is **strictly below** the adaptive
+threshold. Linear adaptation uses `R`; exponential uses `(exp(kR)-1)/(exp(k)-1)`
+with `--curvature` (default 3). Every transmission and retry still consumes airtime.
+Plot thresholds denote the interval's lower bound. Less budget lowers the
+dynamic threshold toward this bound, making offloading less likely.
 
-By default, each threshold gets a budget-over-time plot with all qualities, an
-accuracy-by-quality plot and an error-rate-by-quality plot. The error rate is
-`missed_offloads / HI_decisions`: the fraction of requested offloads that did
-not succeed, including budget rejection, image-memory exhaustion and failed
-image transfers. Configurations with no HI decisions have an undefined rate
-and are left as gaps. The plot is saved as `threshold_N_error_rate.png`;
-the successful offload rate remains available in the summary files.
-The plotted edge
-budget trace is sampled at approximately the classification interval and at
-transfer completions; refill boundaries are included explicitly. Budget and
-decision calculations themselves use all packet events.
+### Compare algorithms
 
-The accuracy plot also shows edge and raw-cloud overall accuracy from the
-selected experiment 3 run's `metrics.csv`, over that run's full dataset. These
-reference lines do not change when `--count` selects a subset. The default
-accuracy axis is limited to 0.8–1.0, so values outside that range are clipped.
-The baseline values are recorded in `config.json`.
+```powershell
+python experiments\6_HI_synthesis\run_experiment.py --sweep `
+    --decisions components.decisions:ThresholdDecision components.decisions:LinearBudgetDecision components.decisions:ExponentialBudgetDecision `
+    --thresholds 0.95 0.975 0.99 --qualities 50 30 15
+```
 
-## Plugins
+`--decisions` replaces `--decision` and uses common settings for every algorithm.
+If thresholds are omitted, all policies use 0.941228 as their sweep parameter:
+a fixed cutoff for the original policy, a lower bound for adaptive policies.
+`decision_comparison.png` shows each algorithm's best accuracy at each threshold,
+labeled with its winning quality (first quality wins ties). Its Y-axis fits the
+plotted values with 10% padding (at least 0.001), clipped to [0, 1].
+Detailed plots go under `decision_N`; records under `results/decision_N`.
+For multiple upper bounds, adaptive records and detailed plots are additionally
+nested under `upper_M` (the upper bound's configured index). The model-level
+best-quality chart and algorithm comparison distinguish upper bounds with
+separate curves. Reports list one winning quality per valid lower/upper pair.
+Single-upper-bound runs retain their existing paths.
+The configuration and aggregate summary identify each algorithm. Single-policy
+runs keep the existing layout. Comparisons also work with one threshold.
+Older saved adaptive runs swept upper bounds; their results are unchanged
+and should not be interpreted as lower-bound sweeps.
 
-Select an importable policy using `--decision my_module:MyPolicy`. Its
-constructor receives the configured threshold; `decide(edge_record, confidence,
-state)` must return a Boolean. `state` is a `DecisionState` containing the
-current time, edge and receiver budgets, unreserved edge budget, queue length
-and selected quality, plus both queue byte occupancies and capacities. Ensure
-the module is on `PYTHONPATH`.
+## Simulation rules
 
-Choose another importable plotting module with `--plotter my_plotter`. It must
-provide `plot_results(runs, output_dir)`, where each run has `threshold`,
-`summary`, and the sampled `(time_s, edge_budget_s)` trace. `--no-plots`
-disables plotting.
+- Offload when edge top-1 softmax confidence is **at or below** the threshold.
+  Successful offloads use the selected-quality cloud prediction.
+- Images require sufficient unreserved airtime and queue memory at decision
+  time. Budget rejection, memory exhaustion or transfer failure falls back to
+  sending the edge result.
+- Image buffers remain allocated through transmission. Results use a separate
+  FIFO: seven bytes per record plus one 12-byte packet-buffer allowance.
+  Full batches of 34 take priority between image packets; the final partial
+  batch drains after classification ends. Result overflow or exhausted retries
+  produces an explicitly undelivered result.
+- Both airtime budgets start at 972 seconds and refill 5.4 seconds every
+  60 seconds, capped at 972. Initial result batches wait for budget; retries and
+  receiver ACKs may drive budgets negative **by simulation design**.
+- Capture, inference, encoding and cloud processing use pooled measured means;
+  intermediate-quality timings are interpolated. Work may overlap queued
+  transmissions. Packet loss and retries are simulated separately.
+- Timings are approximations. USB forwarding, control traffic and duplicate
+  receiver delivery are not modeled. Queue limits exclude allocator overhead,
+  capture buffers, model memory and encoder workspace; they do not certify
+  available device memory.
 
-## Tests
+The result format matches firmware type 8, using canonical ImageWoof class
+indices. Firmware stores one bounded batch, not the simulator's asynchronous
+queues. Camera START defaults to one capture; set
+`LORA_CAMERA_RESULT_BATCH_CAPTURE_COUNT=34` in `idf.py menuconfig` for a full
+batch. USB-upload single-result behavior is unchanged.
+
+## Results and plots
+
+New runs use this layout; existing saved runs are not moved:
+
+```text
+hi-YYYYMMDD-HHMMSS/
+    config.json
+    summary.csv
+    result.md
+    *.png
+    results/
+        threshold_1_quality_50/
+            results.json
+            summary.json
+            budget.csv
+```
+
+Records retain edge predictions, successful cloud predictions, decisions,
+delivery status, timings and errors. Summaries include accuracy, offloads,
+fallbacks, queue usage, airtime and latency. [hi_io.py](components/hi_io.py) handles file I/O.
+
+Every new run automatically fills [result_template.md](components/result_template.md).
+Single-policy runs write `result.md` at the run root. Multi-policy runs write
+`decision_N/result.md` alongside each model's plots and a root `result.md` comparing
+the models' best configurations. Reports include settings, accuracy winners and
+ties, airtime/latency, delivery/fallback counts, and relative links to saved data
+and available plots. They are also generated with `--no-plots`; old runs are not
+modified. Customize the shared template without changing report-generation code.
+
+- **Accuracy:** `accuracy_all` counts undelivered results as incorrect;
+  `accuracy_delivered` excludes them. Plots use a 0.8-1.0 axis and full-source
+  edge/raw-cloud accuracy references, independent of `--count`.
+- **Error rate:** `missed_offloads / HI_decisions`, including budget, memory and
+  transfer failures. No HI decisions means an undefined rate, plotted as a gap.
+- **Budget:** edge airtime over simulated time, with qualities shown together.
+- **Best quality:** only for multiple thresholds. Shows maximum `accuracy_all`
+  per threshold, labeled with its quality. Ties choose the first sweep quality.
+
+## Plugins and tests
+
+`--decision my_module:MyPolicy` replaces the policy. Its constructor takes the
+threshold; `decide(edge_record, confidence, state)` returns a Boolean. State
+exposes budgets, time, quality and queue occupancy/capacity.
+`--plotter my_plotter` supplies `plot_results(runs, output_dir)`.
+Put custom modules on `PYTHONPATH`.
+All helper modules now live in [components/](components/); the root retains the
+entry point, input JSON and documentation. Legacy built-in identifiers
+`decisions:...` and `--plotter plot_results` remain accepted as aliases; new
+output metadata uses the package-qualified identifiers.
 
 ```powershell
 python -m pytest -q experiments\6_HI_synthesis\tests

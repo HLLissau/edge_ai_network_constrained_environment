@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean
 
-from hi_constants import ACK_BYTES as ACK_BYTES
-from hi_constants import (BANDWIDTH_HZ, CODING_RATE, DEFAULT_SPREADING_FACTOR,
+from .hi_constants import ACK_BYTES as ACK_BYTES
+from .hi_constants import (BANDWIDTH_HZ, CODING_RATE, DEFAULT_SPREADING_FACTOR,
                           FRAGMENT_BYTES, HEADER_BYTES, MAX_PACKET_BYTES, MAX_SPREADING_FACTOR,
                           METADATA_BYTES, MIN_SPREADING_FACTOR, PREAMBLE_SYMBOLS)
 

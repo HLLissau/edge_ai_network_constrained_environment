@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[1]
 EXPERIMENTS = HERE.parent
 DEFAULT_EDGE_RUN = (EXPERIMENTS / "3_Jpge_Edge_VS_Cloud_Accuracy" / "experiments" /
                     "imagewoof" / "exp3-20261210-113620")
@@ -11,15 +11,21 @@ DEFAULT_TIMING_RUNS = [DEFAULT_TIMING_BASE / name for name in
                        ("sf7-results-1perclass", "sf7-results-repeat1", "sf7-results-repeat2")]
 
 DEFAULT_THRESHOLD = 0.941228
+DEFAULT_THRESHOLD_MIN = DEFAULT_THRESHOLD
+DEFAULT_ADAPTIVE_THRESHOLD_MAX = 1.0
+DEFAULT_CURVATURE = 3.0
+ADAPTIVE_DECISIONS = ("components.decisions:LinearBudgetDecision",
+                      "components.decisions:ExponentialBudgetDecision")
 DEFAULT_QUALITIES = ["raw", "90", "80", "70", "60", "50", "40", "30", "20", "15"]
 DEFAULT_QUALITY = "50"
 DEFAULT_SEED = 42
 DEFAULT_INTERVAL_S = 5.0
 DEFAULT_ERROR_RATE = 0.02
 DEFAULT_MAX_RETRIES = 3
+DEFAULT_WORKERS = 3
 DEFAULT_SPREADING_FACTOR = 7
-DEFAULT_DECISION = "decisions:ThresholdDecision"
-BUILTIN_PLOTTER = "plot_results"
+DEFAULT_DECISION = "components.decisions:ThresholdDecision"
+BUILTIN_PLOTTER = "components.plot_results"
 DEFAULT_PLOTTER = BUILTIN_PLOTTER
 DEFAULT_IMAGE_QUEUE_BYTES = 1024 * 1024
 DEFAULT_RESULT_QUEUE_BYTES = 100 * 1024
