@@ -16,6 +16,17 @@ Use `--count 100` for a smaller test, `--no-plots` to skip plotting, and `--help
 for all options. Plots require [requirements.txt](requirements.txt).
 `--output` selects a new directory; existing directories are never overwritten.
 
+For a compact comparison of all five policies, use
+[small_configurations.json](small_configurations.json):
+
+```powershell
+python experiments\6_HI_synthesis\run_experiment.py --config experiments\6_HI_synthesis\small_configurations.json
+```
+
+It tests a small settings grid, then five frozen validation winners.
+It retains the full dataset, an 80/20 split and 10 continuous validation passes,
+uses the default input sources, and starts with an empty airtime budget.
+
 Use `--config settings.json` to load grouped or flat JSON settings; explicit
 CLI arguments override file values. Option keys use underscores instead of hyphens.
 File paths are relative to the settings file; CLI paths are relative to the
@@ -62,11 +73,12 @@ The bundled `all_configurations.json` enables an 80/20, class-stratified split:
 ```json
 "Evaluation_settings": {
   "train_fraction": 0.8,
-  "split_seed": 42
+  "split_seed": 42,
+  "validation_runs": 10
 }
 ```
 
-Equivalent CLI: `--train-fraction 0.8 --split-seed 42`. Here **train means tuning
+Equivalent CLI: `--train-fraction 0.8 --split-seed 42 --validation-runs 10`. Here **train means tuning
 decision settings**, not retraining the inference models.
 
 1. Split the selected image IDs once, independently of candidate settings.
@@ -76,17 +88,26 @@ decision settings**, not retraining the inference models.
 2. Run the entire configured threshold/bound/quality sweep on training images only.
 3. Freeze one highest-training-accuracy configuration per algorithm; ties use
    configured sweep order.
-4. Evaluate **only those frozen configurations** once on disjoint validation
-   images. Validation accuracy never selects settings.
+4. Evaluate **only those frozen configurations** on disjoint validation images.
+   Replay the held-out subset for `validation_runs` passes (default **10**, positive
+   integer). Validation accuracy never selects settings.
 
 Both phases start as fresh simulations at **zero airtime budget** by default in
 held-out mode. The bundled radio settings explicitly set `initial_budget_s: 0`.
-There are no repeats, warm-up images or budget/queue carry-over between phases.
+There is no warm-up or budget/queue carry-over **between training and validation**.
 An explicit initial-budget setting can override zero for other experiments.
+Within validation, all passes form **one continuous simulation**: time, budgets,
+queues and the packet-loss random stream carry over, with no end-of-pass draining
+or resets. The first pass retains the split's replay order; subsequent passes
+are freshly shuffled using the simulation seed, identically for every algorithm.
+All held-out images occur exactly once in each pass. Accuracy is aggregated over
+all passes; these are repeated images, **not additional independent samples**.
 
 The total training count is `floor(train_fraction * selected_images)`, with
 class proportions approximated while keeping every selected class in both
 subsets. With all 3,929 images, this gives **3,143 train / 786 validation**.
+The default validation replay therefore simulates **7,860 classifications** per
+frozen algorithm. `--validation-runs 1` restores a single validation pass.
 `--count` limits the input pool *before* splitting; every selected class needs
 at least two images, and both subsets must be large enough to retain all classes.
 An infeasible split fails before creating output; increase `--count` or use all images.
@@ -94,11 +115,19 @@ An infeasible split fails before creating output; increase `--count` or use all 
 Held-out outputs:
 
 - Root `result.md` / `summary.csv`: training-winner versus validation comparison.
+- Validation PNGs are written directly beside the root summary, not under `val/`.
+  Multi-policy plot names use `decision_N_` prefixes to avoid collisions.
+- Root `budget_over_time.png`: edge airtime budgets for all frozen policies;
+  dotted lines mark validation pass boundaries. Available even in overview mode.
 - `split.json`: exact ordered image membership and class counts for both subsets.
+- `validation_replay.json`: exact image order for every continuous validation pass.
 - `selected_configurations.json`: settings frozen after the training sweep,
   including their training accuracies.
 - `train/`: full training sweep, reports, per-configuration records and plots.
-- `val/`: only frozen winners, with separate records, reports and plots.
+- `val/`: only frozen winners, with configuration, summaries, records and reports.
+  Reports link to the root validation plots. Repeated records include 1-based
+  `validation_pass` and `validation_position`; `classifications` counts all passes,
+  while `unique_images` records the size of the held-out subset.
 
 Validation configuration files retain the candidate grid for stable directory
 indices, but `selected_configurations` identifies the configurations actually
@@ -238,8 +267,65 @@ Image cost includes fragments and metadata; available airtime excludes reservati
 Offload only if the image fits and confidence is **strictly below** the adaptive
 threshold. Linear adaptation uses `R`; exponential uses `(exp(kR)-1)/(exp(k)-1)`
 with `--curvature` (default 3). Every transmission and retry still consumes airtime.
+Curvature accepts a scalar or list in JSON, for example `"curvature": [1, 3, 5]`,
+or multiple CLI values: `--curvature 1 3 5`. Multiple values require `--sweep`.
+Only the exponential policy sweeps curvature, in configured order, across every
+valid lower/upper-bound and quality combination. Other policies are not duplicated.
+Every summary records the actual curvature (`null` / empty for other policies).
+Held-out evaluation freezes the winning curvature along with the bounds and quality;
+validation does not sweep curvature again.
 Plot thresholds denote the interval's lower bound. Less budget lowers the
 dynamic threshold toward this bound, making offloading less likely.
+
+### Expected-gain quality selection
+
+Select `--decision components.expected_gain:ExpectedGainDecision` with held-out
+evaluation enabled (`--train-fraction 0.8`). Unlike fixed-quality sweeps, this
+policy chooses **edge-only or a JPEG quality separately for each image**.
+Candidate qualities come from the normal `--qualities` list in sweep mode
+(or the single `--quality` otherwise). It runs once for the candidate set, not
+once per threshold, upper bound, curvature or quality.
+
+Training images are grouped into approximately equal-count softmax-confidence
+bins (`--gain-bins`, JSON `Decision_settings.gain_bins`, default **10**).
+Identical confidences stay together, so fewer bins may be produced. Each bin
+records empirical edge correctness and cloud correctness at every candidate
+quality. No neural network is retrained. The calibration is frozen before
+validation and saved as `expected_gain_calibration.json`, with bin support and
+training image IDs for auditing.
+
+At each decision, eligible qualities must fit both the unreserved airtime budget
+and remaining image-buffer memory. The policy maximises
+`(estimated cloud accuracy - estimated edge accuracy) / nominal image airtime`.
+It keeps the edge result when no eligible quality has strictly positive gain.
+Equal scores use the configured quality order. Raw softmax is a binning feature,
+**not** an assumed probability of edge correctness; neither the current image's
+true label nor its cloud prediction is consulted during selection.
+
+```powershell
+python experiments\6_HI_synthesis\run_experiment.py --sweep `
+    --train-fraction 0.8 --validation-runs 10 `
+    --decision components.expected_gain:ExpectedGainDecision `
+    --qualities 15 20 30 40 50 60 80 100 raw --gain-bins 10
+```
+
+Add it to `--decisions` to compare against the other policies. Summaries use
+quality `adaptive` and null threshold/bound/curvature fields; records and frozen
+validation use `results/quality_adaptive` (under `decision_N` in comparisons).
+Every record stores its selected `quality` (null when no offload is selected), estimated
+accuracies and gain. Encoding, transmission and cloud lookup use that actual
+quality. `quality_usage.json` and `quality_selection.png` show successful
+offloads by quality; comparison plots show a threshold-free expected-gain
+baseline. Existing boolean policy plugins continue to work unchanged.
+
+This is a myopic expected-gain heuristic, not an optimal scheduling algorithm.
+Estimates can be noisy and it need not outperform the existing policies.
+It ranks qualities for the current image and admits any strictly positive
+estimated gain; it does not reserve airtime for more valuable future images.
+Scoring uses nominal airtime, not a learned transfer-success/deadline model.
+As with existing admission calculations, candidate costs use recorded image
+sizes. Additional CPU cost for trying multiple encoder qualities or predicting
+their sizes is not modelled; only the selected encoding time is charged.
 
 ### Greedy budget-only policy
 
@@ -274,7 +360,7 @@ If thresholds are omitted, confidence-based policies use 0.941228 as their sweep
 a fixed cutoff for the original policy, a lower bound for adaptive policies.
 `decision_comparison.png` shows one curve per confidence-based algorithm across
 thresholds. Each point selects the best accuracy across all qualities and adaptive
-upper bounds at that threshold; the winning upper bound can vary between points.
+upper bounds and curvatures at that threshold; the winning settings can vary between points.
 Greedy appears as a horizontal best-quality baseline. Labels are
 `threshold`, `linear`, `exponential` and `greedy`; custom policies use their class
 name. Ties use configured sweep order. The reports and threshold-time chart
@@ -284,10 +370,10 @@ plotted values with 10% padding (at least 0.001), clipped to [0, 1].
 Multi-algorithm training or legacy single-phase runs also save
 `accuracy_by_algorithm_threshold_boxplot.png`
 in every plot mode, including overview. Each algorithm/threshold box contains
-**all** tested qualities and upper bounds, without selecting winners. Greedy has
+**all** tested qualities, upper bounds and curvatures, without selecting winners. Greedy has
 one separate threshold-free box across qualities. Boxes show median and
 interquartile range; whiskers extend to 1.5 IQR and outliers are shown.
-Sample counts may differ (adaptive policies sweep additional upper bounds).
+Sample counts may differ (adaptive policies sweep additional upper bounds and curvatures).
 This measures sensitivity to the tested settings, **not** confidence intervals,
 repeated-seed uncertainty or held-out generalisation. Best-of-sweep comparisons
 on the evaluation set can be optimistic; establishing generalisation requires
@@ -297,8 +383,12 @@ For multiple upper bounds, adaptive records and detailed plots are additionally
 nested under `upper_M` (the upper bound's configured index). The model-level
 best-quality chart distinguishes upper bounds with separate curves; the
 algorithm comparison selects one winner per threshold for each algorithm.
-Reports list one winning quality per valid lower/upper pair.
+Reports list one winning quality per valid lower/upper/curvature combination.
 Single-upper-bound runs retain their existing paths.
+When multiple curvatures are configured, exponential records and detailed plots
+also use `curvature_K` (configured index), outside any `upper_M` directory.
+Overview curves and report representatives distinguish each upper-bound/curvature
+combination. A single curvature retains the existing paths.
 The configuration and aggregate summary identify each algorithm. Single-policy
 runs keep the existing layout. Comparisons also work with one threshold.
 Older saved adaptive runs swept upper bounds; their results are unchanged
@@ -375,9 +465,30 @@ modified. Customize the shared template without changing report-generation code.
 
 ## Plugins and tests
 
-`--decision my_module:MyPolicy` replaces the policy. Its constructor takes the
+`--decision my_module:MyPolicy` replaces a fixed-quality policy. Its constructor takes the
 threshold; `decide(edge_record, confidence, state)` returns a Boolean. State
 exposes budgets, time, quality and queue occupancy/capacity.
+Policies may instead return `DecisionResult(offload, quality, diagnostics)` from
+[decisions.py](components/decisions.py). For example:
+
+```python
+return DecisionResult(True, "30", {"selection_reason": "policy-specific"})
+# Or keep the edge result:
+return DecisionResult(False, None, {"selection_reason": "keep edge"})
+```
+
+`quality` must identify an available variant when offloading. To choose among
+qualities, read `state.quality_candidates` (quality, image bytes, nominal airtime)
+and supply `cloud_variants` in `Simulation`. The runner supplies these and the
+frozen training calibration for `ExpectedGainDecision`.
+
+The policy owns admission, quality ranking and its optional diagnostics.
+Diagnostics are copied into result records and cannot overwrite simulation
+fields. The simulator only supplies state/costs and executes the selected
+quality, enforcing airtime/memory limits, encoding, transfers and cloud lookup.
+It does not interpret expected-gain estimates; those are produced entirely by
+[expected_gain.py](components/expected_gain.py). A shared adapter preserves
+existing Boolean policies and their threshold diagnostics.
 `--plotter my_plotter` supplies `plot_results(runs, output_dir)`.
 Put custom modules on `PYTHONPATH`.
 All helper modules now live in [components/](components/); the root retains the

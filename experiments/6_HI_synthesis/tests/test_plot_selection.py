@@ -68,6 +68,41 @@ def test_all_mode_keeps_detailed_upper_bound_plots(tmp_path, capsys):
     assert "20/20 (100.0%)" in capsys.readouterr().out
 
 
+def test_validation_budget_plot_uses_each_frozen_trace_and_marks_pass_boundaries(monkeypatch, tmp_path):
+    from matplotlib.figure import Figure
+    from components.hi_constants import ADAPTIVE_DECISIONS, DEFAULT_DECISION
+    from components.plot_results import _plot_validation_budgets
+
+    captured = {}
+    savefig = Figure.savefig
+
+    def capture(figure, path, **kwargs):
+        ax = figure.axes[0]
+        captured["curves"] = [(line.get_label(), list(line.get_xdata()), list(line.get_ydata()))
+                              for line in ax.lines[:2]]
+        captured["boundaries"] = [list(line.get_xdata()) for line in ax.lines[2:]]
+        captured["xlabel"] = ax.get_xlabel()
+        captured["ylabel"] = ax.get_ylabel()
+        savefig(figure, path, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", capture)
+    groups = {
+        DEFAULT_DECISION: [{"trace": [(0, 0), (60, 5.4), (120, 4)]}],
+        ADAPTIVE_DECISIONS[1]: [{"trace": [(0, 0), (60, 5.4), (120, 3)]}],
+    }
+    _plot_validation_budgets(groups, tmp_path, {
+        "unique_image_count": 12, "classification_interval_s": 5, "validation_runs": 3,
+    })
+    assert captured["curves"] == [
+        ("threshold", [0, 1, 2], [0, 5.4, 4]),
+        ("exponential", [0, 1, 2], [0, 5.4, 3]),
+    ]
+    assert captured["boundaries"] == [[1, 1], [2, 2]]
+    assert captured["xlabel"] == "Simulated time (minutes)"
+    assert captured["ylabel"] == "Edge airtime budget (s)"
+    assert (tmp_path / "budget_over_time.png").stat().st_size > 0
+
+
 def test_comparison_selects_best_quality_and_upper_per_threshold_with_short_names(monkeypatch, tmp_path):
     from matplotlib.figure import Figure
     from components.hi_constants import ADAPTIVE_DECISIONS, DEFAULT_DECISION, GREEDY_DECISION

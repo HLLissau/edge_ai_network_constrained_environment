@@ -9,7 +9,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from .decisions import DecisionPolicy, DecisionState, decision_threshold
+from .decisions import (DecisionPolicy, DecisionState, QualityCandidate,
+                        confidence_from_logits, resolve_decision)
 from .hi_constants import (ACK_BYTES, BANDWIDTH_HZ, CAPACITY_S, CODING_RATE,
                           DEFAULT_DUTY_CYCLE_PERCENT, DEFAULT_DUTY_WINDOW_S,
                           DEFAULT_ERROR_RATE, DEFAULT_IMAGE_QUEUE_BYTES,
@@ -19,16 +20,6 @@ from .hi_constants import (ACK_BYTES, BANDWIDTH_HZ, CAPACITY_S, CODING_RATE,
                           RESULT_RECORD_BYTES, RESULTS_PER_PACKET)
 from .radio import RadioSettings
 from .timing import Timings, image_packets
-
-
-def confidence_from_logits(scores: dict[str, float]) -> float:
-    if not scores:
-        raise ValueError("An edge prediction has no scores")
-    values = list(scores.values())
-    if not all(math.isfinite(value) for value in values):
-        raise ValueError("An edge prediction has non-finite scores")
-    maximum = max(values)
-    return 1.0 / sum(math.exp(value - maximum) for value in values)
 
 
 @dataclass
@@ -84,6 +75,7 @@ class Simulation:
     duty_cycle_percent: float = DEFAULT_DUTY_CYCLE_PERCENT
     duty_window_s: float = DEFAULT_DUTY_WINDOW_S
     initial_budget_s: float | None = None
+    cloud_variants: dict[str, dict[str, dict[str, Any]]] | None = None
     radio: RadioSettings = field(init=False, repr=False)
     edge_budget: Budget = field(init=False)
     receiver_budget: Budget = field(init=False)
@@ -132,6 +124,24 @@ class Simulation:
         last_trace_bucket = 0
         last_event_time = 0.0
         output: list[dict[str, Any]] = []
+        variants = (self.cloud_variants if self.cloud_variants is not None
+                    else {self.quality: self.cloud_records})
+        candidate_cache: dict[tuple[str, str], tuple[list[int], QualityCandidate]] = {}
+
+        def image_options(image: str) -> dict[str, tuple[list[int], QualityCandidate]]:
+            options = {}
+            for quality, clouds in variants.items():
+                key = (quality, image)
+                if key not in candidate_cache:
+                    if image not in clouds:
+                        raise ValueError(f"Missing cloud prediction for {image} at quality {quality}")
+                    size = int(clouds[image]["size_bytes"])
+                    packets = image_packets(size)
+                    candidate_cache[key] = (packets, QualityCandidate(
+                        quality, size, sum(self.radio.airtime_s(packet_size)
+                                           for packet_size in packets)))
+                options[quality] = candidate_cache[key]
+            return options
 
         def schedule(time_s: float, kind: str, payload: Any = None) -> None:
             nonlocal sequence
@@ -233,45 +243,55 @@ class Simulation:
                 index = payload
                 edge = self.edge_records[index]
                 image = edge["image"]
-                if image not in self.cloud_records:
-                    raise ValueError(f"Missing cloud prediction for {image}")
-                cloud = self.cloud_records[image]
                 confidence = confidence_from_logits(edge["scores"])
-                image_size = int(cloud["size_bytes"])
-                packets = image_packets(image_size)
-                needed = sum(self.radio.airtime_s(size) for size in packets)
+                options = image_options(image)
+                image_size = 0
+                packets: list[int] = []
+                needed = (options[self.quality][1].airtime_s
+                          if self.cloud_variants is None else None)
+                candidates = (tuple(candidate for _, candidate in options.values())
+                              if self.cloud_variants is not None else ())
                 state = DecisionState(now, self.edge_budget.balance,
                                       available_budget(),
                                       self.receiver_budget.balance,
                                       len(queue) + len(results_queue) + int(current is not None), self.quality,
                                       image_memory, result_memory(),
                                       self.image_queue_bytes, self.result_queue_bytes,
-                                      image_airtime_s=needed, budget_capacity_s=self.edge_budget.capacity_s)
-                decision = self.policy.decide(edge, confidence, state)
-                if not isinstance(decision, bool):
-                    raise TypeError("Decision plugin must return a bool")
+                                      image_airtime_s=needed, budget_capacity_s=self.edge_budget.capacity_s,
+                                      quality_candidates=candidates)
+                choice = resolve_decision(self.policy, edge, confidence, state)
+                selected_quality = choice.quality
+                if selected_quality is not None:
+                    if selected_quality not in options:
+                        raise ValueError(f"Decision selected unavailable quality: {selected_quality}")
+                    packets, candidate = options[selected_quality]
+                    image_size, needed = candidate.image_bytes, candidate.airtime_s
                 output[index] = {
-                    "edge": edge, "edge_confidence": confidence,
-                    "HI_decision": decision, "offload_attempted": False, "offloaded": False,
+                    "edge": edge, "edge_confidence": confidence, "quality": selected_quality,
+                    "HI_decision": choice.offload, "offload_attempted": False, "offloaded": False,
                     "error_message": None, "result_delivered": False,
                     "classification_start_s": index * self.interval_s,
                     "decision_time_s": now, "result_time_s": None,
-                    "decision_threshold": decision_threshold(self.policy, state),
                     "edge_budget_at_decision_s": self.edge_budget.balance,
                     "available_budget_at_decision_s": available_budget(),
                     "image_airtime_at_decision_s": needed,
                     "image_queue_bytes_at_decision": image_memory,
                     "result_queue_bytes_at_decision": result_memory(),
                 }
+                conflicts = output[index].keys() & choice.diagnostics.keys()
+                if conflicts:
+                    raise ValueError(f"Policy diagnostics conflict with simulation fields: {sorted(conflicts)}")
+                output[index].update(choice.diagnostics)
                 decisions_completed += 1
-                if decision:
+                if choice.offload:
+                    assert needed is not None and selected_quality is not None
                     if image_memory + image_size > self.image_queue_bytes:
                         memory_fallbacks += 1
                         output[index]["error_message"] = "Image queue memory exhausted"
                         enqueue_result(index, now)
                     elif available_budget() >= needed:
                         output[index]["offload_attempted"] = True
-                        enqueue_image(Job(index, "image", packets, now + self.timings.encode(self.quality),
+                        enqueue_image(Job(index, "image", packets, now + self.timings.encode(selected_quality),
                                           needed, image_bytes=image_size))
                     else:
                         budget_fallbacks += 1
@@ -361,8 +381,9 @@ class Simulation:
                         image_memory -= job.image_bytes
                         output[job.index]["offloaded"] = True
                         output[job.index]["image_transfer_end_s"] = now
-                        output[job.index]["cloud"] = self.cloud_records[self.edge_records[job.index]["image"]]
-                        schedule(now + self.timings.cloud(self.quality), "cloud_done", job.index)
+                        quality = output[job.index]["quality"]
+                        output[job.index]["cloud"] = variants[quality][self.edge_records[job.index]["image"]]
+                        schedule(now + self.timings.cloud(quality), "cloud_done", job.index)
                     else:
                         result_records -= len(job.result_indices)
                         for index in job.result_indices:

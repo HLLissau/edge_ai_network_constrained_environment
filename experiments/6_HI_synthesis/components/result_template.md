@@ -32,7 +32,9 @@ $artifacts
 - Built-in adaptive intervals use the configured lower and upper bounds;
   fixed thresholds are single cutoffs. Greedy offloading uses budget only,
   without a confidence threshold.
-- Missed offloads are conditional on policy requests. Adaptive and greedy policies already
+- Expected-gain quality selection uses frozen training-only estimates of edge/cloud
+  correctness by confidence bin, not the current image's true label or cloud prediction.
+- Missed offloads are conditional on policy requests. Adaptive, greedy and expected-gain policies already
   reject images that cannot fit the airtime budget, so this rate alone cannot
   rank algorithms fairly.
 - Timing and queue behavior are synthetic approximations, not hardware results.

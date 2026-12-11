@@ -12,15 +12,16 @@ from typing import Any
 from .decisions import canonical_decision
 from .hi_constants import (ADAPTIVE_DECISIONS, BANDWIDTH_HZ, BUILTIN_PLOTTER, CODING_RATE,
                           DEFAULT_ADAPTIVE_THRESHOLD_MAX, DEFAULT_CURVATURE,
-                          DEFAULT_DECISION, DEFAULT_EDGE_RUN, DEFAULT_ERROR_RATE,
+                          DEFAULT_DECISION, DEFAULT_EDGE_RUN, DEFAULT_ERROR_RATE, DEFAULT_GAIN_BINS,
                           DEFAULT_DUTY_CYCLE_PERCENT, DEFAULT_DUTY_WINDOW_S,
                           DEFAULT_IMAGE_QUEUE_BYTES, DEFAULT_INTERVAL_S, DEFAULT_MAX_RETRIES, DEFAULT_PLOTTER,
                           DEFAULT_RESULT_QUEUE_BYTES,
                           DEFAULT_QUALITIES, DEFAULT_QUALITY, DEFAULT_SEED, DEFAULT_THRESHOLD,
-                          DEFAULT_THRESHOLD_MIN, DEFAULT_WORKERS,
+                          DEFAULT_THRESHOLD_MIN, DEFAULT_VALIDATION_RUNS, DEFAULT_WORKERS,
                           DEFAULT_SPREADING_FACTOR,
                           DEFAULT_TIMING_RUNS, HEADER_BYTES, MAX_JPEG_QUALITY, MIN_JPEG_QUALITY,
-                          PERIOD_S, PREAMBLE_SYMBOLS, RESULT_BATCH_COUNT_BYTES, RESULT_RECORD_BYTES)
+                          PERIOD_S, PREAMBLE_SYMBOLS, RESULT_BATCH_COUNT_BYTES, RESULT_RECORD_BYTES,
+                          EXPECTED_GAIN_DECISION)
 from .hi_io import ExperimentData, load_config_arguments
 from .radio import RadioSettings
 
@@ -64,6 +65,9 @@ def parser() -> argparse.ArgumentParser:
                              "omitting this retains single-phase replay")
     result.add_argument("--split-seed", type=int,
                         help=f"Independent, fixed stratified split seed (default: {DEFAULT_SEED})")
+    result.add_argument("--validation-runs", type=int,
+                        help="Continuous passes over held-out images, reshuffled between passes "
+                             f"(default: {DEFAULT_VALIDATION_RUNS})")
     result.add_argument("--interval", type=float, default=DEFAULT_INTERVAL_S)
     result.add_argument("--error-rate", type=float, default=DEFAULT_ERROR_RATE)
     result.add_argument("--max-retries", type=int, default=DEFAULT_MAX_RETRIES)
@@ -91,8 +95,10 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--threshold-max", type=float, nargs="+",
                         default=[DEFAULT_ADAPTIVE_THRESHOLD_MAX],
                         help="Adaptive upper bound(s); only lower < upper pairs run (default: 1.0)")
-    result.add_argument("--curvature", type=float, default=DEFAULT_CURVATURE,
-                        help="Positive exponential adaptation parameter k (default: 3)")
+    result.add_argument("--curvature", type=float, nargs="+", default=[DEFAULT_CURVATURE],
+                        help="Positive exponential adaptation parameter(s) k (default: 3)")
+    result.add_argument("--gain-bins", type=int, default=DEFAULT_GAIN_BINS,
+                        help="Training confidence quantile bins for ExpectedGainDecision (default: 10)")
     result.add_argument("--quality", type=_quality, default=DEFAULT_QUALITY)
     result.add_argument("--sweep", action="store_true")
     result.add_argument("--thresholds", nargs="+", type=float,
@@ -102,7 +108,8 @@ def parser() -> argparse.ArgumentParser:
     decision_group = result.add_mutually_exclusive_group()
     decision_group.add_argument("--decision",
                         help="Importable module:class; ThresholdDecision, LinearBudgetDecision, "
-                             "ExponentialBudgetDecision or GreedyBudgetDecision")
+                             "ExponentialBudgetDecision, GreedyBudgetDecision, or "
+                             "components.expected_gain:ExpectedGainDecision")
     decision_group.add_argument("--decisions", nargs="+",
                                help="Compare multiple module:class policies on the same settings")
     result.add_argument("--plotter", default=DEFAULT_PLOTTER,
@@ -134,6 +141,8 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     if args.plotter == "plot_results":
         args.plotter = BUILTIN_PLOTTER
     if args.train_fraction is not None:
+        if args.validation_runs is None:
+            args.validation_runs = DEFAULT_VALIDATION_RUNS
         if args.split_seed is None:
             args.split_seed = DEFAULT_SEED
         if args.initial_budget_s is None:
@@ -150,6 +159,11 @@ def validate_arguments(args: argparse.Namespace) -> tuple[list[float], list[str]
         raise ValueError("--train-fraction must be finite and strictly between 0 and 1")
     if args.train_fraction is None and args.split_seed is not None:
         raise ValueError("--split-seed requires --train-fraction")
+    if args.validation_runs is not None:
+        if args.validation_runs < 1:
+            raise ValueError("--validation-runs must be a positive integer")
+        if args.train_fraction is None:
+            raise ValueError("--validation-runs requires --train-fraction")
     if not math.isfinite(args.interval) or args.interval <= 0:
         raise ValueError("--interval must be a positive finite number")
     if not 0 <= args.error_rate <= 1 or args.max_retries < 0:
@@ -165,7 +179,13 @@ def validate_arguments(args: argparse.Namespace) -> tuple[list[float], list[str]
         raise ValueError("--qualities and --thresholds require --sweep")
     if not args.sweep and len(args.threshold_max) > 1:
         raise ValueError("Multiple --threshold-max values require --sweep")
+    if not args.sweep and len(args.curvature) > 1:
+        raise ValueError("Multiple --curvature values require --sweep")
     decisions = args.decisions or [args.decision]
+    if args.gain_bins < 1:
+        raise ValueError("--gain-bins must be a positive integer")
+    if EXPECTED_GAIN_DECISION in decisions and args.train_fraction is None:
+        raise ValueError("ExpectedGainDecision requires --train-fraction for training-only calibration")
     if len(set(decisions)) != len(decisions):
         raise ValueError("Duplicate decision algorithms are not supported")
     threshold = args.threshold
@@ -181,11 +201,12 @@ def validate_arguments(args: argparse.Namespace) -> tuple[list[float], list[str]
             and not any(lower < upper for lower in thresholds for upper in args.threshold_max)):
         raise ValueError("No valid adaptive configurations: at least one lower bound must be "
                          "strictly less than --threshold-max (min < max)")
-    if not math.isfinite(args.curvature) or args.curvature <= 0:
-        raise ValueError("--curvature must be positive and finite")
+    if any(not math.isfinite(value) or value <= 0 for value in args.curvature):
+        raise ValueError("--curvature values must be positive and finite")
     if (len(set(thresholds)) != len(thresholds) or len(set(qualities)) != len(qualities)
-            or len(set(args.threshold_max)) != len(args.threshold_max)):
-        raise ValueError("Duplicate thresholds, upper bounds or qualities are not supported")
+            or len(set(args.threshold_max)) != len(args.threshold_max)
+            or len(set(args.curvature)) != len(args.curvature)):
+        raise ValueError("Duplicate thresholds, upper bounds, curvatures or qualities are not supported")
     return thresholds, qualities
 
 
@@ -214,11 +235,14 @@ def build_config(args: argparse.Namespace, thresholds: list[float], qualities: l
     if args.train_fraction is not None:
         config["train_fraction"] = args.train_fraction
         config["split_seed"] = args.split_seed
+        config["validation_runs"] = args.validation_runs
+    if EXPECTED_GAIN_DECISION in decisions:
+        config["expected_gain"] = {"bins": args.gain_bins, "candidate_qualities": qualities}
     if any(decision in ADAPTIVE_DECISIONS for decision in decisions):
         config["adaptive_threshold_max"] = (args.threshold_max[0] if len(args.threshold_max) == 1
                                           else args.threshold_max)
         if ADAPTIVE_DECISIONS[1] in decisions:
-            config["curvature"] = args.curvature
+            config["curvature"] = args.curvature[0] if len(args.curvature) == 1 else args.curvature
     return config
 
 

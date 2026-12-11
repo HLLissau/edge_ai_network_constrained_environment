@@ -1,0 +1,33 @@
+{
+  "Simulation_settings": {
+    "interval": 2.0,
+    "seed": 42,
+    "workers": 3
+  },
+  "Evaluation_settings": {
+    "train_fraction": 0.8,
+    "split_seed": 42,
+    "validation_runs": 10
+  },
+  "Decision_settings": {
+    "sweep": true,
+    "decisions": [
+      "components.decisions:ThresholdDecision",
+      "components.decisions:LinearBudgetDecision",
+      "components.decisions:ExponentialBudgetDecision",
+      "components.decisions:GreedyBudgetDecision",
+      "components.expected_gain:ExpectedGainDecision"
+    ],
+    "thresholds": [0.8, 0.94],
+    "threshold_max": [0.97],
+    "curvature": [1.0, 3.0],
+    "qualities": [15,20,30, 40,50,60]
+  },
+  "Radio_settings": {
+    "duty_window_s": 3600,
+    "initial_budget_s": 0
+  },
+  "Output_settings": {
+    "plot_mode": "overview"
+  }
+}

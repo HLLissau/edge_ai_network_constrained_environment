@@ -17,6 +17,7 @@ def test_parallel_and_sequential_runs_save_identical_results_in_configuration_or
         "decisions:ExponentialBudgetDecision", "decisions:GreedyBudgetDecision",
         "--thresholds", "0.6", "0.9",
         "--threshold-max", "0.6", "0.8", "0.97",
+        "--curvature", "1", "3",
         "--qualities", "raw", "50", "--interval", "0.01", "--error-rate", "0.2",
         "--max-retries", "1",
     ]
@@ -25,7 +26,7 @@ def test_parallel_and_sequential_runs_save_identical_results_in_configuration_or
     for workers, output in [(1, sequential), (2, parallel)]:
         result = subprocess.run(command + ["--workers", str(workers), "--output", str(output)],
                                 check=True, capture_output=True, text=True, timeout=60)
-        assert "18/18 (100.0%)" in result.stdout
+        assert "24/24 (100.0%)" in result.stdout
         assert f"with {workers} worker(s)" in result.stdout
     expected_files = {path.relative_to(sequential) for path in sequential.rglob("*") if path.is_file()}
     actual_files = {path.relative_to(parallel) for path in parallel.rglob("*") if path.is_file()}

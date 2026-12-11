@@ -17,9 +17,12 @@ DEFAULT_CURVATURE = 3.0
 ADAPTIVE_DECISIONS = ("components.decisions:LinearBudgetDecision",
                       "components.decisions:ExponentialBudgetDecision")
 GREEDY_DECISION = "components.decisions:GreedyBudgetDecision"
+EXPECTED_GAIN_DECISION = "components.expected_gain:ExpectedGainDecision"
+DEFAULT_GAIN_BINS = 10
 DEFAULT_QUALITIES = ["raw", "90", "80", "70", "60", "50", "40", "30", "20", "15"]
 DEFAULT_QUALITY = "50"
 DEFAULT_SEED = 42
+DEFAULT_VALIDATION_RUNS = 10
 DEFAULT_INTERVAL_S = 5.0
 DEFAULT_ERROR_RATE = 0.02
 DEFAULT_MAX_RETRIES = 3

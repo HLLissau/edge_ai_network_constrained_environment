@@ -11,6 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from components.plot_results import plot_results
+from components.decisions import DecisionState, ExponentialBudgetDecision
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "run_experiment.py"
@@ -71,6 +72,7 @@ def test_json_sweep_schedules_exact_valid_pairs_and_keeps_fixed_runs_unique(tmp_
     settings.write_text(json.dumps({
         "sweep": True, "decisions": [FIXED, LINEAR, EXPONENTIAL],
         "thresholds": [0.9, 0.6, 1.0], "threshold_max": [0.97, 0.5, 0.8],
+        "curvature": [4, 1],
         "qualities": [50, 15], "count": 2, "workers": 2, "no_plots": True,
     }))
     output = tmp_path / "results"
@@ -81,36 +83,60 @@ def test_json_sweep_schedules_exact_valid_pairs_and_keeps_fixed_runs_unique(tmp_
         rows = list(csv.DictReader(file))
     actual = [
         (row["decision"], float(row["threshold"]),
-         float(row["threshold_max"]) if row["threshold_max"] else None, row["quality"])
+         float(row["threshold_max"]) if row["threshold_max"] else None,
+         float(row["curvature"]) if row["curvature"] else None, row["quality"])
         for row in rows
     ]
     expected = [
-        (decision, lower, upper, quality)
+        (decision, lower, upper, curvature, quality)
         for decision in [FIXED, LINEAR, EXPONENTIAL]
+        for curvature in ([4, 1] if decision == EXPONENTIAL else [None])
         for upper in ([None] if decision == FIXED else [0.97, 0.5, 0.8])
         for lower in [0.9, 0.6, 1.0]
         if upper is None or lower < upper
         for quality in ["50", "15"]
     ]
     assert actual == expected
-    assert len(actual) == len(set(actual)) == 18
-    assert "18/18 (100.0%)" in result.stdout
-    assert "Skipping 24 adaptive configurations where min >= max" in result.stdout
+    assert len(actual) == len(set(actual)) == 24
+    assert "24/24 (100.0%)" in result.stdout
+    assert "Skipping 36 adaptive configurations where min >= max" in result.stdout
     assert "Upper 3/3: 0.8" in result.stdout
+    assert "Curvature 2/2: 1" in result.stdout
     config = json.loads((output / "config.json").read_text())
     assert config["adaptive_threshold_max"] == [0.97, 0.5, 0.8]
+    assert config["curvature"] == [4, 1]
     for index, decision in enumerate([FIXED, LINEAR, EXPONENTIAL], 1):
         model = output / "results" / f"decision_{index}"
         if decision == FIXED:
             assert not list(model.glob("upper_*"))
             assert len(list(model.glob("threshold_*"))) == 6
         else:
-            assert {path.name for path in model.glob("upper_*")} == {"upper_1", "upper_3"}
-            assert len(list(model.rglob("summary.json"))) == 6
+            parents = ([model / "curvature_1", model / "curvature_2"]
+                       if decision == EXPONENTIAL else [model])
+            for parent in parents:
+                assert {path.name for path in parent.glob("upper_*")} == {"upper_1", "upper_3"}
+                assert len(list(parent.rglob("summary.json"))) == 6
+            for path in model.rglob("results.json"):
+                summary = json.loads(path.with_name("summary.json").read_text())
+                for record in json.loads(path.read_text()):
+                    if decision != EXPONENTIAL:
+                        continue
+                    state = DecisionState(
+                        time_s=record["decision_time_s"],
+                        edge_budget_s=record["edge_budget_at_decision_s"],
+                        available_budget_s=record["available_budget_at_decision_s"],
+                        receiver_budget_s=0, queue_length=0, quality=summary["quality"],
+                        image_airtime_s=record["image_airtime_at_decision_s"],
+                        budget_capacity_s=config["budget_capacity_s"])
+                    policy = ExponentialBudgetDecision(
+                        summary["threshold"], summary["curvature"], threshold_max=summary["threshold_max"])
+                    assert record["decision_threshold"] == policy.threshold_for(state)
             report = (output / f"decision_{index}" / "result.md").read_text()
-            assert report.count(f"| `{decision}` |") == 3
+            assert report.count(f"| `{decision}` |") == (6 if decision == EXPONENTIAL else 3)
             assert "[0.6, 0.8]" in report
             assert "[0.9, 0.97]" in report
+            if decision == EXPONENTIAL:
+                assert ", k=4" in report and ", k=1" in report
     assert_report_links(output)
 
 
@@ -139,6 +165,12 @@ def test_models_without_valid_pairs_do_not_shift_output_indices_or_break_compari
     (["--threshold-max", "0.95", "0.97"], "require --sweep"),
     (["--sweep", "--thresholds", "0.6", "--threshold-max", "0.97", "nan"], "finite numbers"),
     (["--sweep", "--thresholds", "0.6", "--threshold-max", "0.97", "0.97"], "Duplicate"),
+    (["--curvature", "1", "3"], "require --sweep"),
+    (["--sweep", "--curvature", "1", "nan"], "positive and finite"),
+    (["--sweep", "--curvature", "1", "inf"], "positive and finite"),
+    (["--sweep", "--curvature", "1", "0"], "positive and finite"),
+    (["--sweep", "--curvature", "1", "-2"], "positive and finite"),
+    (["--sweep", "--curvature", "1", "1"], "Duplicate"),
 ])
 def test_invalid_or_empty_upper_sweeps_fail_before_creating_output(tmp_path, options, message):
     output = tmp_path / "invalid"
@@ -197,4 +229,43 @@ def test_multi_upper_plots_keep_distinct_curves_and_nested_paths(monkeypatch, tm
         ("threshold", [0.6], [0.92]), ("linear", [0.6, 0.9], [0.94, 0.96]),
     ]
     count = len(list(comparison.rglob("*.png")))
+    assert f"{count}/{count} (100.0%)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("uppers", [[0.97], [0.8, 0.97]])
+def test_curvature_plots_keep_distinct_curves_paths_and_exact_progress(
+        monkeypatch, tmp_path, capsys, uppers):
+    from matplotlib.figure import Figure
+
+    captured = []
+    savefig = Figure.savefig
+
+    def capture(figure, path, **kwargs):
+        if path == tmp_path / "best_quality_by_threshold.png":
+            captured.extend((line.get_label(), list(line.get_ydata()))
+                            for line in figure.axes[0].lines)
+        savefig(figure, path, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", capture)
+    runs = [{
+        "decision": EXPONENTIAL, "threshold": 0.6, "trace": [(0, 972)],
+        "upper_count": len(uppers), "upper_index": upper_index,
+        "curvature_count": 2, "curvature_index": curvature_index,
+        "baseline_accuracies": {"edge_raw": 0.88, "cloud_raw": 0.97},
+        "summary": {"quality": "50", "accuracy_all": 0.9 + curvature / 100,
+                    "HI_decisions": 1, "missed_offloads": 0,
+                    "threshold_max": upper, "curvature": curvature},
+    } for curvature_index, curvature in enumerate([4, 1], 1)
+      for upper_index, upper in enumerate(uppers, 1)]
+    plot_results(runs, tmp_path, plot_mode="all")
+    assert captured == [(f"Upper {upper:g}, k={curvature:g}", [0.9 + curvature / 100])
+                        for curvature in [4, 1] for upper in uppers]
+    for curvature_index in [1, 2]:
+        for upper_index in range(1, len(uppers) + 1):
+            parent = tmp_path / f"curvature_{curvature_index}"
+            if len(uppers) > 1:
+                parent /= f"upper_{upper_index}"
+            assert (parent / "threshold_1_accuracy.png").exists()
+    count = len(list(tmp_path.rglob("*.png")))
+    assert count == len(runs) * 3 + 1
     assert f"{count}/{count} (100.0%)" in capsys.readouterr().out

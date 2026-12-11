@@ -70,6 +70,29 @@ def split_manifest(train: ExperimentData, val: ExperimentData, fraction: float,
     }
 
 
+def validation_replay(data: ExperimentData, runs: int,
+                      seed: int) -> tuple[ExperimentData, dict[str, Any]]:
+    if runs < 1 or not data.edge:
+        raise ValueError("Validation replay requires a positive run count and nonempty images")
+    rng = random.Random(seed)
+    edge = []
+    orders = []
+    for index in range(runs):
+        order = list(data.edge)
+        if index:
+            rng.shuffle(order)
+        edge.extend(order)
+        orders.append([row["image"] for row in order])
+    manifest = {
+        "validation_runs": runs, "images_per_pass": len(data.edge),
+        "classifications": len(edge), "continuous": True, "shuffle_seed": seed,
+        "ordering": "split order for the first pass; seeded reshuffle for each subsequent pass",
+        "passes": orders,
+    }
+    return ExperimentData(edge, data.clouds, data.timings, data.baselines, len(data.edge),
+                          data.gain_calibration), manifest
+
+
 def select_training_winners(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for run in runs:
@@ -80,6 +103,7 @@ def select_training_winners(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def frozen_settings(winners: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"decision": run["decision"], "threshold": run["threshold"],
              "threshold_max": run["summary"]["threshold_max"],
+             "curvature": run["summary"].get("curvature"),
              "quality": run["summary"]["quality"],
              "training_accuracy": run["summary"]["accuracy_all"]}
             for run in winners]

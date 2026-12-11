@@ -4,11 +4,35 @@ from __future__ import annotations
 
 import math
 import importlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
 from .hi_constants import (CAPACITY_S, DEFAULT_ADAPTIVE_THRESHOLD_MAX,
                           DEFAULT_CURVATURE, DEFAULT_THRESHOLD_MIN)
+
+
+def confidence_from_logits(scores: dict[str, float]) -> float:
+    if not scores:
+        raise ValueError("An edge prediction has no scores")
+    values = list(scores.values())
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("An edge prediction has non-finite scores")
+    maximum = max(values)
+    return 1.0 / sum(math.exp(value - maximum) for value in values)
+
+
+@dataclass(frozen=True)
+class QualityCandidate:
+    quality: str
+    image_bytes: int
+    airtime_s: float
+
+
+@dataclass(frozen=True)
+class DecisionResult:
+    offload: bool
+    quality: str | None
+    diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -25,11 +49,12 @@ class DecisionState:
     result_queue_capacity_bytes: int = 0
     image_airtime_s: float | None = None
     budget_capacity_s: float = CAPACITY_S
+    quality_candidates: tuple[QualityCandidate, ...] = ()
 
 
 class DecisionPolicy(Protocol):
     def decide(self, edge_record: dict[str, Any], confidence: float,
-               state: DecisionState) -> bool: ...
+               state: DecisionState) -> bool | DecisionResult: ...
 
 
 class ThresholdDecision:
@@ -110,6 +135,21 @@ def decision_threshold(policy: DecisionPolicy, state: DecisionState) -> float | 
     if isinstance(policy, LinearBudgetDecision):
         return policy.threshold_for(state)
     return None
+
+
+def resolve_decision(policy: DecisionPolicy, edge_record: dict[str, Any],
+                     confidence: float, state: DecisionState) -> DecisionResult:
+    """Adapt legacy boolean policies to the generic offload/quality result."""
+    choice = policy.decide(edge_record, confidence, state)
+    if isinstance(choice, bool):
+        return DecisionResult(choice, state.quality,
+                              {"decision_threshold": decision_threshold(policy, state)})
+    if not isinstance(choice, DecisionResult):
+        raise TypeError("Decision plugin must return a bool or DecisionResult")
+    if choice.offload and choice.quality is None:
+        raise ValueError("An offload decision must select a quality")
+    return DecisionResult(choice.offload, choice.quality,
+                          {"decision_threshold": None, **choice.diagnostics})
 
 
 def canonical_decision(decision: str) -> str:

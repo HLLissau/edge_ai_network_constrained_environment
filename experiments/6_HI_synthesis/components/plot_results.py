@@ -9,15 +9,15 @@ from typing import TYPE_CHECKING, Any
 
 from .console_progress import PlotProgress
 from .hi_constants import (ACCURACY_Y_LIMITS, ADAPTIVE_DECISIONS, DEFAULT_DECISION,
-                           ERROR_RATE_Y_LIMITS, GREEDY_DECISION)
-from .reporting import best_runs_by_threshold, configuration_path, runs_by_upper_bound
+                           ERROR_RATE_Y_LIMITS, EXPECTED_GAIN_DECISION, GREEDY_DECISION)
+from .reporting import best_runs_by_threshold, configuration_path, runs_by_adaptive_settings
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
 
 def plot_results(runs: list[dict[str, Any]], output_dir: Path, *, plot_mode: str = "auto",
-                 config: dict[str, Any] | None = None) -> None:
+                 config: dict[str, Any] | None = None, records_dir: Path | None = None) -> None:
     if plot_mode not in ("auto", "overview", "all"):
         raise ValueError("plot_mode must be auto, overview or all")
     import matplotlib
@@ -28,19 +28,30 @@ def plot_results(runs: list[dict[str, Any]], output_dir: Path, *, plot_mode: str
         by_decision[run.get("decision", "HI")].append(run)
     multiple = runs[0].get("decision_count", len(by_decision)) > 1
     phase = config.get("phase") if config is not None else None
+    validation = phase == "val"
+    if validation and any(len(group) != 1 for group in by_decision.values()):
+        raise ValueError("Validation plots require one frozen configuration per algorithm")
     overview = plot_mode == "overview" or (plot_mode == "auto" and len(runs) > 1)
     total = (len(by_decision) if overview else
+             sum(1 if group[0]["decision"] == EXPECTED_GAIN_DECISION else 3
+                 for group in by_decision.values()) if validation else
              sum(_model_plot_count(group) for group in by_decision.values())) + int(multiple)
     total += int(multiple and phase != "val")
     total += int(config is not None)
+    total += int(validation)
     progress = PlotProgress(total, output_dir)
     for number, group in enumerate(by_decision.values(), 1):
         directory = output_dir
-        if multiple:
+        if multiple and not validation:
             directory = output_dir / f"decision_{group[0].get('model_index', number)}"
             directory.mkdir()
-        if overview:
-            _plot_model_overview(group, directory, progress)
+        prefix = f"decision_{group[0].get('model_index', number)}_" if multiple and validation else ""
+        if group[0].get("decision") == EXPECTED_GAIN_DECISION:
+            _plot_quality_selection(group, directory, progress, filename_prefix=prefix)
+        elif overview:
+            _plot_model_overview(group, directory, progress, filename_prefix=prefix)
+        elif validation:
+            _plot_decision_results(group, directory, progress, filename_prefix=prefix)
         else:
             _plot_model_results(group, directory, progress)
     if multiple:
@@ -48,19 +59,25 @@ def plot_results(runs: list[dict[str, Any]], output_dir: Path, *, plot_mode: str
         if phase != "val":
             _plot_accuracy_distribution(by_decision, output_dir, progress)
     if config is not None:
-        _plot_thresholds_over_time(by_decision, output_dir, config, progress)
+        _plot_thresholds_over_time(by_decision, output_dir, config, progress,
+                                   records_dir=records_dir)
+        if validation:
+            _plot_validation_budgets(by_decision, output_dir, config, progress)
 
 
 def _model_plot_groups(runs: list[dict[str, Any]]) -> tuple[bool, list[list[dict[str, Any]]]]:
-    by_upper = runs_by_upper_bound(runs)
+    by_settings = runs_by_adaptive_settings(runs)
     adaptive = runs[0]["summary"].get("threshold_max") is not None
-    upper_sweep = adaptive and runs[0].get("upper_count", len(by_upper)) > 1
-    return upper_sweep, list(by_upper.values()) if upper_sweep else [runs]
+    parameter_sweep = adaptive and (
+        runs[0].get("upper_count", len(by_settings)) > 1 or runs[0].get("curvature_count", 1) > 1)
+    return parameter_sweep, list(by_settings.values()) if parameter_sweep else [runs]
 
 
 def _model_plot_count(runs: list[dict[str, Any]]) -> int:
-    upper_sweep, groups = _model_plot_groups(runs)
-    total = int(upper_sweep)
+    if runs[0].get("decision") == EXPECTED_GAIN_DECISION:
+        return 1
+    parameter_sweep, groups = _model_plot_groups(runs)
+    total = int(parameter_sweep)
     for group in groups:
         thresholds = len({run["threshold"] for run in group})
         total += 3 * thresholds + int(thresholds > 1)
@@ -80,28 +97,34 @@ def _save_plot(figure: Figure, path: Path, progress: PlotProgress | None) -> Non
 
 
 def _plot_model_overview(runs: list[dict[str, Any]], output_dir: Path,
-                         progress: PlotProgress | None = None) -> None:
+                         progress: PlotProgress | None = None, *,
+                         filename_prefix: str = "") -> None:
     by_threshold: dict[float | None, list[dict[str, Any]]] = defaultdict(list)
     for run in runs:
         by_threshold[run["threshold"]].append(run)
-    _plot_best_quality(by_threshold, output_dir, progress)
+    _plot_best_quality(by_threshold, output_dir, progress, filename_prefix=filename_prefix)
 
 
 def _plot_model_results(runs: list[dict[str, Any]], output_dir: Path,
                         progress: PlotProgress | None = None) -> None:
-    upper_sweep, groups = _model_plot_groups(runs)
-    if not upper_sweep:
+    parameter_sweep, groups = _model_plot_groups(runs)
+    if not parameter_sweep:
         _plot_decision_results(runs, output_dir, progress)
         return
     for number, group in enumerate(groups, 1):
-        directory = output_dir / f"upper_{group[0].get('upper_index', number)}"
-        directory.mkdir()
+        directory = output_dir
+        if group[0].get("curvature_count", 1) > 1:
+            directory = directory / f"curvature_{group[0]['curvature_index']}"
+        if group[0].get("upper_count", len(groups)) > 1:
+            directory = directory / f"upper_{group[0].get('upper_index', number)}"
+        directory.mkdir(parents=True, exist_ok=True)
         _plot_decision_results(group, directory, progress)
     _plot_model_overview(runs, output_dir, progress)
 
 
 def _plot_decision_results(runs: list[dict[str, Any]], output_dir: Path,
-                           progress: PlotProgress | None = None) -> None:
+                           progress: PlotProgress | None = None, *,
+                           filename_prefix: str = "") -> None:
     import matplotlib.pyplot as plt
 
     by_threshold: dict[float | None, list[dict[str, Any]]] = defaultdict(list)
@@ -111,7 +134,7 @@ def _plot_decision_results(runs: list[dict[str, Any]], output_dir: Path,
         threshold_label = ("lower bound" if group[0]["summary"].get("threshold_max") is not None
                            else "threshold")
         description = "greedy budget-only offloading" if threshold is None else f"{threshold_label} {threshold:g}"
-        prefix = "greedy" if threshold is None else f"threshold_{number}"
+        prefix = filename_prefix + ("greedy" if threshold is None else f"threshold_{number}")
         path = output_dir / f"{prefix}_budget.png"
         if progress is not None:
             progress.start_plot(path)
@@ -156,16 +179,18 @@ def _plot_decision_results(runs: list[dict[str, Any]], output_dir: Path,
             _save_plot(fig, path, progress)
 
     if len(by_threshold) > 1:
-        _plot_best_quality(by_threshold, output_dir, progress)
+        _plot_best_quality(by_threshold, output_dir, progress, filename_prefix=filename_prefix)
 
 
 def _plot_best_quality(by_threshold: dict[float | None, list[dict[str, Any]]], output_dir: Path,
-                       progress: PlotProgress | None = None) -> None:
+                       progress: PlotProgress | None = None, *,
+                       filename_prefix: str = "") -> None:
     import matplotlib.pyplot as plt
 
     all_runs = [run for group in by_threshold.values() for run in group]
     greedy = all_runs[0].get("decision") == GREEDY_DECISION
-    path = output_dir / ("accuracy_by_quality.png" if greedy else "best_quality_by_threshold.png")
+    path = output_dir / (filename_prefix + ("accuracy_by_quality.png" if greedy
+                                          else "best_quality_by_threshold.png"))
     if progress is not None:
         progress.start_plot(path)
     fig, ax = plt.subplots()
@@ -176,27 +201,32 @@ def _plot_best_quality(by_threshold: dict[float | None, list[dict[str, Any]]], o
                title="Greedy offloading: accuracy by quality", ylim=ACCURACY_Y_LIMITS)
         _save_plot(fig, path, progress)
         return
-    by_upper = runs_by_upper_bound(all_runs)
-    for upper, group in by_upper.items():
+    by_settings = runs_by_adaptive_settings(all_runs)
+    for (upper, curvature), group in by_settings.items():
         upper_thresholds: dict[float | None, list[dict[str, Any]]] = defaultdict(list)
         for run in group:
             upper_thresholds[run["threshold"]].append(run)
         best_runs = best_runs_by_threshold(upper_thresholds)
         thresholds = [run["threshold"] for run in best_runs]
         accuracies = [run["summary"]["accuracy_all"] for run in best_runs]
-        ax.plot(thresholds, accuracies, marker="o", label=f"Upper {upper:g}" if upper is not None else None)
+        label = f"Upper {upper:g}" if upper is not None else None
+        if curvature is not None:
+            label = f"{label}, k={curvature:g}"
+        ax.plot(thresholds, accuracies, marker="o", label=label)
         for threshold, accuracy, run in zip(thresholds, accuracies, best_runs):
             quality = run["summary"]["quality"]
             label = "raw" if quality == "raw" else f"Q{quality}"
             ax.annotate(label, (threshold, accuracy), xytext=(0, 8),
                         textcoords="offset points", ha="center")
-    upper = next(iter(by_upper))
-    if len(by_upper) > 1:
+    upper, curvature = next(iter(by_settings))
+    if len(by_settings) > 1:
         xlabel = "Adaptive lower bound"
-        ax.legend(title="Upper bound")
+        ax.legend(title="Adaptive settings")
     else:
         xlabel = (f"Adaptive lower bound (upper bound = {upper:g})"
                   if upper is not None else "HI threshold")
+        if curvature is not None:
+            xlabel += f", k={curvature:g}"
     ax.set(xlabel=xlabel, ylabel="Best accuracy (all classifications)",
            title="Best quality at each threshold", ylim=ACCURACY_Y_LIMITS)
     _save_plot(fig, path, progress)
@@ -208,8 +238,30 @@ def _decision_label(decision: str) -> str:
         ADAPTIVE_DECISIONS[0]: "linear",
         ADAPTIVE_DECISIONS[1]: "exponential",
         GREEDY_DECISION: "greedy",
+        EXPECTED_GAIN_DECISION: "expected gain",
     }
     return short_names.get(decision, decision.rsplit(":", 1)[-1])
+
+
+def _plot_quality_selection(runs: list[dict[str, Any]], output_dir: Path,
+                            progress: PlotProgress | None = None, *,
+                            filename_prefix: str = "") -> None:
+    import matplotlib.pyplot as plt
+
+    run, = runs
+    usage = run["quality_usage"]
+    counts = usage["offloaded_by_quality"]
+    path = output_dir / f"{filename_prefix}quality_selection.png"
+    if progress is not None:
+        progress.start_plot(path)
+    fig, ax = plt.subplots()
+    bars = ax.bar(list(counts), list(counts.values()))
+    ax.bar_label(bars)
+    ax.set(title="Expected gain: offloaded images by selected quality",
+           xlabel="JPEG quality (raw is uncompressed)", ylabel="Successfully offloaded images")
+    fig.supxlabel(f"Overall accuracy: {run['summary']['accuracy_all']:.3%}; "
+                  f"edge-only outcomes: {usage['edge_only']}.", fontsize=9)
+    _save_plot(fig, path, progress)
 
 
 def _accuracy_limits(accuracies: list[float]) -> tuple[float, float]:
@@ -230,7 +282,7 @@ def _plot_algorithm_comparison(by_decision: dict[str, list[dict[str, Any]]],
     accuracies = []
     for decision, runs in by_decision.items():
         label = _decision_label(decision)
-        if decision == GREEDY_DECISION:
+        if all(run["threshold"] is None for run in runs):
             accuracy = max(run["summary"]["accuracy_all"] for run in runs)
             ax.axhline(accuracy, linestyle="--", label=label)
             accuracies.append(accuracy)
@@ -259,19 +311,20 @@ def _plot_accuracy_distribution(by_decision: dict[str, list[dict[str, Any]]], ou
     path = output_dir / "accuracy_by_algorithm_threshold_boxplot.png"
     if progress is not None:
         progress.start_plot(path)
-    thresholds = sorted({run["threshold"] for decision, runs in by_decision.items()
-                         if decision != GREEDY_DECISION for run in runs})
+    threshold_free = [decision for decision, runs in by_decision.items()
+                      if all(run["threshold"] is None for run in runs)]
+    thresholds = sorted({run["threshold"] for runs in by_decision.values()
+                         for run in runs if run["threshold"] is not None})
     labels = [f"{threshold:g}" for threshold in thresholds]
-    if GREEDY_DECISION in by_decision:
-        labels.append("greedy\n(no threshold)")
-    confidence_decisions = [decision for decision in by_decision if decision != GREEDY_DECISION]
+    labels.extend(f"{_decision_label(decision)}\n(no threshold)" for decision in threshold_free)
+    confidence_decisions = [decision for decision in by_decision if decision not in threshold_free]
     width = 0.8 / max(len(confidence_decisions), 1)
     fig, ax = plt.subplots(figsize=(max(10, len(labels) * 0.8), 6.5))
     accuracies = []
     for number, (decision, runs) in enumerate(by_decision.items()):
-        if decision == GREEDY_DECISION:
+        if decision in threshold_free:
             samples = [[run["summary"]["accuracy_all"] for run in runs]]
-            positions = [float(len(thresholds))]
+            positions = [float(len(thresholds) + threshold_free.index(decision))]
         else:
             grouped: dict[float, list[float]] = defaultdict(list)
             for run in runs:
@@ -296,15 +349,41 @@ def _plot_accuracy_distribution(by_decision: dict[str, list[dict[str, Any]]], ou
     ax.grid(axis="y", alpha=0.25)
     ax.legend(title="Algorithm", loc="upper left", bbox_to_anchor=(1.01, 1))
     fig.supxlabel(
-        "Each sample is one tested quality/upper-bound configuration; sample counts may differ.\n"
+        "Each sample is one tested quality/upper-bound/curvature configuration; sample counts may differ.\n"
         "Boxes: median and IQR. Whiskers: 1.5 IQR; outliers shown.\n"
         "Spread reflects sensitivity to settings, not repeated-seed uncertainty or held-out generalisation.",
         fontsize=9)
     _save_plot(fig, path, progress)
 
 
+def _plot_validation_budgets(by_decision: dict[str, list[dict[str, Any]]], output_dir: Path,
+                             config: dict[str, Any], progress: PlotProgress | None = None) -> None:
+    import matplotlib.pyplot as plt
+
+    path = output_dir / "budget_over_time.png"
+    if progress is not None:
+        progress.start_plot(path)
+    fig, ax = plt.subplots(figsize=(13, 6.5))
+    for decision, group in by_decision.items():
+        run, = group
+        times, budgets = zip(*run["trace"])
+        ax.step([time / 60 for time in times], budgets, where="post",
+                label=_decision_label(decision))
+    pass_minutes = config["unique_image_count"] * config["classification_interval_s"] / 60
+    for index in range(1, config["validation_runs"]):
+        ax.axvline(index * pass_minutes, color="grey", linestyle=":", alpha=0.3)
+    ax.set(title="Held-out validation: edge airtime budget over time",
+           xlabel="Simulated time (minutes)", ylabel="Edge airtime budget (s)", xlim=(0, None))
+    ax.legend(title="Frozen policy")
+    ax.grid(alpha=0.25)
+    fig.supxlabel("Budgets and queues continue across passes; dotted lines mark pass boundaries.",
+                  fontsize=9)
+    _save_plot(fig, path, progress)
+
+
 def _plot_thresholds_over_time(by_decision: dict[str, list[dict[str, Any]]], output_dir: Path,
-                               config: dict[str, Any], progress: PlotProgress | None = None) -> None:
+                               config: dict[str, Any], progress: PlotProgress | None = None, *,
+                               records_dir: Path | None = None) -> None:
     import matplotlib.pyplot as plt
 
     path = output_dir / "thresholds_over_time_best_runs.png"
@@ -316,7 +395,8 @@ def _plot_thresholds_over_time(by_decision: dict[str, list[dict[str, Any]]], out
     notes = []
     for decision, runs in by_decision.items():
         best = max(runs, key=lambda run: run["summary"]["accuracy_all"])
-        records_path = configuration_path(best, config, output_dir) / "results.json"
+        records_path = configuration_path(
+            best, config, output_dir if records_dir is None else records_dir) / "results.json"
         records = json.loads(records_path.read_text(encoding="utf-8"))
         times = [record["decision_time_s"] / 60 for record in records]
         thresholds = [record["decision_threshold"] for record in records]
@@ -324,6 +404,8 @@ def _plot_thresholds_over_time(by_decision: dict[str, list[dict[str, Any]]], out
         name = decision.rsplit(":", 1)[-1]
         if all(value is None for value in thresholds):
             notes.append(f"{name}: budget-only (no confidence threshold)." if decision == GREEDY_DECISION
+                         else f"{name}: training-calibrated quality selection (no single cutoff)."
+                         if decision == EXPECTED_GAIN_DECISION
                          else f"{name}: custom policy; confidence threshold unavailable.")
             continue
         if any(value is None or not 0 <= value <= 1 for value in thresholds):
@@ -331,6 +413,8 @@ def _plot_thresholds_over_time(by_decision: dict[str, list[dict[str, Any]]], out
         summary = best["summary"]
         upper = summary["threshold_max"]
         bounds = f"T={best['threshold']:g}" if upper is None else f"[{best['threshold']:g}, {upper:g}]"
+        if summary.get("curvature") is not None:
+            bounds += f", k={summary['curvature']:g}"
         curves.append((times, thresholds, "--" if upper is None else "-",
                        f"{name}: {bounds}, Q{summary['quality']} | accuracy {summary['accuracy_all']:.3%}"))
         values.extend(thresholds)

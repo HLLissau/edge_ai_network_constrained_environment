@@ -8,16 +8,19 @@ import math
 import random
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .timing import Timings, load_timings
+
+if TYPE_CHECKING:
+    from .expected_gain import GainCalibration
 
 
 CONFIGURATION_SECTIONS = {
     "Simulation_settings": {"count", "seed", "interval", "workers"},
-    "Evaluation_settings": {"train_fraction", "split_seed"},
+    "Evaluation_settings": {"train_fraction", "split_seed", "validation_runs"},
     "Decision_settings": {"sweep", "decision", "decisions", "threshold", "threshold_min",
-                          "thresholds", "threshold_max", "curvature", "quality", "qualities"},
+                          "thresholds", "threshold_max", "curvature", "quality", "qualities", "gain_bins"},
     "Board_configurations": {"image_queue_bytes", "result_queue_bytes"},
     "Radio_settings": {"error_rate", "max_retries", "spreading_factor", "bandwidth_hz",
                        "coding_rate", "preamble_symbols", "duty_cycle_percent",
@@ -33,6 +36,8 @@ class ExperimentData:
     clouds: dict[str, dict[str, dict[str, Any]]]
     timings: Timings
     baselines: dict[str, float] | None
+    validation_pass_size: int | None = None
+    gain_calibration: GainCalibration | None = None
 
 
 def _read_json(path: Path) -> Any:

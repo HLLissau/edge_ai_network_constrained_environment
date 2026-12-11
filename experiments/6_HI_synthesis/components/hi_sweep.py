@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import multiprocessing
+from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from dataclasses import dataclass
 from itertools import islice
@@ -12,7 +14,8 @@ from typing import Any
 
 from .console_progress import SweepProgress
 from .decisions import GreedyBudgetDecision, load_policy
-from .hi_constants import ADAPTIVE_DECISIONS, GREEDY_DECISION
+from .expected_gain import ExpectedGainDecision
+from .hi_constants import ADAPTIVE_DECISIONS, EXPECTED_GAIN_DECISION, GREEDY_DECISION
 from .hi_io import ExperimentData, save_run
 from .simulation import Simulation
 
@@ -27,6 +30,8 @@ class Configuration:
     quality: str
     upper_index: int
     threshold_max: float | None
+    curvature_index: int
+    curvature: float | None
     directory: Path
 
 
@@ -48,38 +53,64 @@ def _run_worker(configuration: Configuration) -> dict[str, Any]:
 
 def _run_configuration(configuration: Configuration, args: argparse.Namespace,
                        data: ExperimentData) -> dict[str, Any]:
-    if configuration.decision == GREEDY_DECISION:
+    variants = None
+    if configuration.decision == EXPECTED_GAIN_DECISION:
+        if data.gain_calibration is None:
+            raise ValueError("ExpectedGainDecision has no frozen training calibration")
+        policy = ExpectedGainDecision(data.gain_calibration)
+        variants = {quality: data.clouds[quality] for quality in data.gain_calibration.cloud_accuracy}
+        cloud = next(iter(variants.values()))
+    elif configuration.decision == GREEDY_DECISION:
         policy = GreedyBudgetDecision()
     else:
         if configuration.threshold is None:
             raise ValueError("Confidence-based policies require a threshold")
         if configuration.threshold_max is None:
-            policy = load_policy(configuration.decision, args.curvature)(configuration.threshold)
+            policy = load_policy(configuration.decision)(configuration.threshold)
         else:
-            policy = load_policy(configuration.decision, args.curvature,
+            policy = load_policy(configuration.decision, configuration.curvature or args.curvature[0],
                                  threshold_max=configuration.threshold_max)(configuration.threshold)
-    sim = Simulation(data.edge, data.clouds[configuration.quality], configuration.quality,
+    if variants is None:
+        cloud = data.clouds[configuration.quality]
+    sim = Simulation(data.edge, cloud, configuration.quality,
                      policy, data.timings, args.seed, args.interval, args.error_rate,
                      args.max_retries, image_queue_bytes=args.image_queue_bytes,
                      result_queue_bytes=args.result_queue_bytes,
                      spreading_factor=args.spreading_factor, bandwidth_hz=args.bandwidth_hz,
                      coding_rate=args.coding_rate, preamble_symbols=args.preamble_symbols,
                      duty_cycle_percent=args.duty_cycle_percent, duty_window_s=args.duty_window_s,
-                     initial_budget_s=args.initial_budget_s)
+                     initial_budget_s=args.initial_budget_s, cloud_variants=variants)
     records, summary, trace = sim.run()
+    pass_size = data.validation_pass_size
+    if pass_size is not None:
+        for index, record in enumerate(records):
+            record["validation_pass"] = index // pass_size + 1
+            record["validation_position"] = index % pass_size + 1
+    summary["unique_images"] = pass_size if pass_size is not None else len(data.edge)
+    summary["validation_runs"] = len(data.edge) // pass_size if pass_size is not None else None
     adaptive = configuration.threshold_max is not None
     summary["threshold"] = configuration.threshold
     summary["decision"] = configuration.decision
     summary["threshold_min"] = configuration.threshold if adaptive else None
     summary["threshold_max"] = configuration.threshold_max
+    summary["curvature"] = configuration.curvature
     save_run(configuration.directory, records, summary, trace)
     run = {"decision": configuration.decision, "threshold": configuration.threshold,
            "summary": summary, "trace": trace,
            "model_index": configuration.model_index,
            "decision_count": len(args.decisions or [args.decision]),
-           "upper_index": configuration.upper_index, "upper_count": len(args.threshold_max)}
+           "upper_index": configuration.upper_index, "upper_count": len(args.threshold_max),
+           "curvature_index": configuration.curvature_index,
+           "curvature_count": len(args.curvature) if configuration.curvature is not None else 1}
     if data.baselines is not None:
         run["baseline_accuracies"] = data.baselines
+    if variants is not None:
+        counts = Counter(record["quality"] for record in records if record["offloaded"])
+        usage = {"offloaded_by_quality": {quality: counts[quality] for quality in variants},
+                 "edge_only": len(records) - sum(counts.values())}
+        (configuration.directory / "quality_usage.json").write_text(
+            json.dumps(usage, indent=2), encoding="utf-8")
+        run["quality_usage"] = usage
     return run
 
 
@@ -92,24 +123,34 @@ def run_sweep(args: argparse.Namespace, thresholds: list[float], qualities: list
         directory = output / "results"
         if len(decisions) > 1:
             directory = directory / f"decision_{model_index}"
+        if decision == EXPECTED_GAIN_DECISION:
+            configurations.append(Configuration(
+                model_index, 0, 0, decision, None, "adaptive", 0, None, 0, None,
+                directory / "quality_adaptive"))
+            continue
         adaptive = decision in ADAPTIVE_DECISIONS
         greedy = decision == GREEDY_DECISION
         uppers = list(enumerate(args.threshold_max, 1)) if adaptive else [(0, None)]
+        curvatures = (list(enumerate(args.curvature, 1))
+                      if decision == ADAPTIVE_DECISIONS[1] else [(0, None)])
         model_count = len(configurations)
-        for upper_index, upper in uppers:
-            model_thresholds = [(0, None)] if greedy else list(enumerate(thresholds, 1))
-            for threshold_index, threshold in model_thresholds:
-                if upper is not None and threshold is not None and threshold >= upper:
-                    skipped += len(qualities)
-                    continue
-                parent = directory
-                if adaptive and len(args.threshold_max) > 1:
-                    parent = parent / f"upper_{upper_index}"
-                for quality_index, quality in enumerate(qualities, 1):
-                    name = f"quality_{quality}" if greedy else f"threshold_{threshold_index}_quality_{quality}"
-                    configurations.append(Configuration(
-                        model_index, threshold_index, quality_index, decision, threshold, quality,
-                        upper_index, upper, parent / name))
+        for curvature_index, curvature in curvatures:
+            for upper_index, upper in uppers:
+                model_thresholds = [(0, None)] if greedy else list(enumerate(thresholds, 1))
+                for threshold_index, threshold in model_thresholds:
+                    if upper is not None and threshold is not None and threshold >= upper:
+                        skipped += len(qualities)
+                        continue
+                    parent = directory
+                    if curvature is not None and len(args.curvature) > 1:
+                        parent = parent / f"curvature_{curvature_index}"
+                    if adaptive and len(args.threshold_max) > 1:
+                        parent = parent / f"upper_{upper_index}"
+                    for quality_index, quality in enumerate(qualities, 1):
+                        name = f"quality_{quality}" if greedy else f"threshold_{threshold_index}_quality_{quality}"
+                        configurations.append(Configuration(
+                            model_index, threshold_index, quality_index, decision, threshold, quality,
+                            upper_index, upper, curvature_index, curvature, parent / name))
         if len(configurations) == model_count:
             print(f"Skipping {decision}: no lower/upper pairs satisfy min < max.", flush=True)
 
@@ -117,10 +158,11 @@ def run_sweep(args: argparse.Namespace, thresholds: list[float], qualities: list
         print(f"Skipping {skipped} adaptive configurations where min >= max.", flush=True)
     if selected_runs is not None:
         selected = {(run["decision"], run["threshold"], run["summary"]["threshold_max"],
-                     run["summary"]["quality"]) for run in selected_runs}
+                     run["summary"].get("curvature"), run["summary"]["quality"]) for run in selected_runs}
         configurations = [configuration for configuration in configurations
                           if (configuration.decision, configuration.threshold,
-                              configuration.threshold_max, configuration.quality) in selected]
+                              configuration.threshold_max, configuration.curvature,
+                              configuration.quality) in selected]
         if len(configurations) != len(selected_runs) or len(selected) != len(selected_runs):
             raise ValueError("Frozen training winners do not match unique scheduled configurations")
     if not configurations:
@@ -131,16 +173,18 @@ def run_sweep(args: argparse.Namespace, thresholds: list[float], qualities: list
     workers = min(args.workers, len(configurations))
     print(f"Running {len(configurations)} configurations with {workers} worker(s).", flush=True)
     progress = SweepProgress(decisions, thresholds, qualities,
-                             upper_bounds=args.threshold_max, total=len(configurations))
+                             upper_bounds=args.threshold_max, curvatures=args.curvature,
+                             total=len(configurations))
     if workers == 1:
         runs = []
         for configuration in configurations:
             progress.start_run(configuration.model_index, configuration.threshold_index,
-                               configuration.quality_index, configuration.upper_index)
+                               configuration.quality_index, configuration.upper_index,
+                               configuration.curvature_index)
             run = _run_configuration(configuration, args, data)
             progress.finish_run(run["summary"], configuration.model_index,
                                 configuration.threshold_index, configuration.quality_index,
-                                configuration.upper_index)
+                                configuration.upper_index, configuration.curvature_index)
             runs.append(run)
         return runs
 
@@ -153,7 +197,8 @@ def run_sweep(args: argparse.Namespace, thresholds: list[float], qualities: list
         def submit(index: int, configuration: Configuration) -> None:
             pending[executor.submit(_run_worker, configuration)] = index
             progress.start_run(configuration.model_index, configuration.threshold_index,
-                               configuration.quality_index, configuration.upper_index)
+                               configuration.quality_index, configuration.upper_index,
+                               configuration.curvature_index)
 
         for index, configuration in islice(remaining, workers):
             submit(index, configuration)
@@ -166,7 +211,7 @@ def run_sweep(args: argparse.Namespace, thresholds: list[float], qualities: list
                 configuration = configurations[index]
                 progress.finish_run(run["summary"], configuration.model_index,
                                     configuration.threshold_index, configuration.quality_index,
-                                    configuration.upper_index)
+                                    configuration.upper_index, configuration.curvature_index)
             for index, configuration in islice(remaining, len(completed)):
                 submit(index, configuration)
     return [runs_by_index[index] for index in range(len(configurations))]

@@ -78,6 +78,7 @@ def test_grouped_paths_remain_relative_to_settings_file(tmp_path):
     ({"seed": 7, "Simulation_settings": {"seed": 42}}, "Duplicate configuration option"),
     ({"threshold": 0.7, "Decision_settings": {"threshold_min": 0.6}}, "Specify only one"),
     ({"Output_settings": {"no_plots": 1}}, "must be a JSON boolean"),
+    ({"Decision_settings": {"curvature": []}}, "nonempty list"),
 ])
 def test_grouped_config_rejects_malformed_misplaced_and_duplicate_settings(tmp_path, settings, message):
     path = tmp_path / "settings.json"

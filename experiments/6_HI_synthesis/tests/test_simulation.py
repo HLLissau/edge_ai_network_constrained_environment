@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from components.decisions import (DecisionState, ExponentialBudgetDecision, GreedyBudgetDecision,
+from components.decisions import (DecisionResult, DecisionState, ExponentialBudgetDecision, GreedyBudgetDecision,
                                  LinearBudgetDecision, ThresholdDecision)
 from components.hi_constants import DEFAULT_EDGE_RUN, DEFAULT_THRESHOLD
 from components.hi_io import baseline_accuracies, load_config_arguments
@@ -36,6 +36,50 @@ def records(count=1, size=1):
     cloud = {str(i): {"image": str(i), "true_label": "dog",
                       "prediction": "dog", "size_bytes": size} for i in range(count)}
     return edge, cloud
+
+
+def test_custom_quality_policy_needs_no_expected_gain_calibration(timings):
+    class CustomQualityPolicy:
+        def decide(self, edge_record, confidence, state):
+            quality = {"0": "15", "1": "50", "2": None}[edge_record["image"]]
+            assert {candidate.quality for candidate in state.quality_candidates} == {"15", "50"}
+            return DecisionResult(quality is not None, quality, {"selection_reason": quality or "edge"})
+
+    edge, cloud = records(count=3, size=300)
+    clouds = {
+        "15": {image: {**row, "prediction": "cat", "size_bytes": 1} for image, row in cloud.items()},
+        "50": cloud,
+    }
+    timings = replace(timings, encode_s={15: 0.1, 50: 0.1},
+                      cloud_decode_s={"15": 0.1, "50": 0.1},
+                      cloud_inference_s={"15": 0.1, "50": 0.1})
+    rows, summary, _ = Simulation(
+        edge, cloud, "adaptive", CustomQualityPolicy(), timings,
+        interval_s=0.01, error_rate=0, cloud_variants=clouds).run()
+    assert [row["quality"] for row in rows] == ["15", "50", None]
+    assert [row["HI_decision"] for row in rows] == [True, True, False]
+    assert [row["selection_reason"] for row in rows] == ["15", "50", "edge"]
+    assert rows[0]["cloud"] == clouds["15"]["0"]
+    assert rows[1]["cloud"] == clouds["50"]["1"]
+    assert "cloud" not in rows[2]
+    assert summary["offloaded"] == 2
+    assert summary["correct"] == 1
+    assert not any(key.startswith("estimated_") for row in rows for key in row)
+
+
+@pytest.mark.parametrize("choice,message", [
+    (DecisionResult(True, "unavailable"), "unavailable quality"),
+    (DecisionResult(True, None), "must select a quality"),
+    (DecisionResult(False, None, {"offloaded": True}), "diagnostics conflict"),
+])
+def test_invalid_policy_results_are_rejected(timings, choice, message):
+    class InvalidPolicy:
+        def decide(self, edge_record, confidence, state):
+            return choice
+
+    edge, cloud = records()
+    with pytest.raises(ValueError, match=message):
+        Simulation(edge, cloud, "50", InvalidPolicy(), timings).run()
 
 
 def test_error_plot_uses_requested_offloads_and_leaves_no_decisions_undefined(monkeypatch, tmp_path, capsys):

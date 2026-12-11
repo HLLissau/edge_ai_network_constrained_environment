@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, TextIO
 
-from .hi_constants import GREEDY_DECISION
+from .hi_constants import EXPECTED_GAIN_DECISION, GREEDY_DECISION
 
 
 def _duration(seconds: float) -> str:
@@ -76,47 +76,57 @@ class PlotProgress:
 
 class SweepProgress:
     def __init__(self, decisions: list[str], thresholds: list[float], qualities: list[str], *,
-                 upper_bounds: list[float] | None = None, total: int | None = None):
+                 upper_bounds: list[float] | None = None, total: int | None = None,
+                 curvatures: list[float] | None = None):
         self.decisions = decisions
         self.thresholds = thresholds
         self.qualities = qualities
         self.upper_bounds = upper_bounds if upper_bounds is not None else []
+        self.curvatures = curvatures if curvatures is not None else []
         self.total = total if total is not None else len(decisions) * len(thresholds) * len(qualities)
         self.completed = 0
         self.started = time.perf_counter()
         self.stream = sys.stdout
         self.interactive = self.stream.isatty()
         self.rendered_lines = 0
-        self.active: set[tuple[int, int, int, int]] = set()
+        self.active: set[tuple[int, int, int, int, int]] = set()
 
-    def start_run(self, model: int, threshold: int, quality: int, upper: int = 0) -> None:
+    def start_run(self, model: int, threshold: int, quality: int, upper: int = 0,
+                  curvature: int = 0) -> None:
         self.model = model
         self.threshold = threshold
         self.quality = quality
         self.upper = upper
-        self.active.add((model, threshold, quality, upper))
+        self.curvature = curvature
+        self.active.add((model, threshold, quality, upper, curvature))
         self._render("Running")
 
     def finish_run(self, summary: dict[str, Any], model: int, threshold: int,
-                   quality: int, upper: int = 0) -> None:
-        self.active.remove((model, threshold, quality, upper))
+                   quality: int, upper: int = 0, curvature: int = 0) -> None:
+        self.active.remove((model, threshold, quality, upper, curvature))
         self.model, self.threshold, self.quality = model, threshold, quality
         self.upper = upper
+        self.curvature = curvature
         self.completed += 1
         self._render(f"Saved | Accuracy {summary['accuracy_all']:.2%} | "
                      f"Offloaded {summary['offloaded']} | Missed {summary['missed_offloads']}")
 
     def _render(self, status: str) -> None:
-        threshold_label = ("Threshold: N/A (greedy)"
-                           if self.decisions[self.model - 1] == GREEDY_DECISION else
+        decision = self.decisions[self.model - 1]
+        threshold_label = ("Threshold: N/A (expected gain)" if decision == EXPECTED_GAIN_DECISION else
+                           "Threshold: N/A (greedy)" if decision == GREEDY_DECISION else
                            f"Threshold {self.threshold}/{len(self.thresholds)}: "
                            f"{self.thresholds[self.threshold - 1]:g}")
+        quality_label = ("Quality: adaptive" if decision == EXPECTED_GAIN_DECISION else
+                         f"Quality {self.quality}/{len(self.qualities)}: "
+                         f"{self.qualities[self.quality - 1]}")
+        curvature_label = (f" | Curvature {self.curvature}/{len(self.curvatures)}: "
+                           f"{self.curvatures[self.curvature - 1]:g}" if self.curvature else "")
         lines = [
             f"{_progress_summary(self.completed, self.total, self.started)} | Active {len(self.active)}",
             f"Model {self.model}/{len(self.decisions)}: {self.decisions[self.model - 1]}",
-            f"{threshold_label} | "
-            f"Quality {self.quality}/{len(self.qualities)}: {self.qualities[self.quality - 1]}"
-            f"{self._upper_label(self.upper)} | {status}",
+            f"{threshold_label} | {quality_label}"
+            f"{self._upper_label(self.upper)}{curvature_label} | {status}",
         ]
         self.rendered_lines = _write_lines(self.stream, self.interactive, lines, self.rendered_lines)
 

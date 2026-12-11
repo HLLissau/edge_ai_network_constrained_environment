@@ -79,7 +79,7 @@ def test_progress_tracks_out_of_order_completions_and_active_configurations(monk
     assert "Model 2/2: linear" in overview
     assert "Model 1/2: fixed" not in overview
     progress.finish_run({"accuracy_all": 0.9, "offloaded": 1, "missed_offloads": 0}, 2, 1, 2)
-    assert progress.active == {(1, 1, 1, 0)}
+    assert progress.active == {(1, 1, 1, 0, 0)}
     last_update = output.getvalue().splitlines()[-1]
     assert "1/4 (25.0%)" in last_update
     assert "Active 1" in last_update
@@ -118,7 +118,7 @@ def test_progress_distinguishes_simultaneous_upper_bounds_and_uses_filtered_tota
     assert "Upper 2/2: 0.97" in output.getvalue()
     summary = {"accuracy_all": 0.9, "offloaded": 1, "missed_offloads": 0}
     progress.finish_run(summary, 1, 1, 1, 2)
-    assert progress.active == {(1, 1, 1, 1)}
+    assert progress.active == {(1, 1, 1, 1, 0)}
     progress.finish_run(summary, 1, 1, 1, 1)
     assert "2/2 (100.0%)" in output.getvalue()
 
