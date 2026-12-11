@@ -6,6 +6,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from hi_constants import ACCURACY_Y_LIMITS, OFFLOAD_RATE_Y_LIMITS
+
 
 def plot_results(runs: list[dict[str, Any]], output_dir: Path) -> None:
     import matplotlib
@@ -44,7 +46,7 @@ def plot_results(runs: list[dict[str, Any]], output_dir: Path) -> None:
                 ax.legend()
             ax.set(xlabel="JPEG quality (raw is uncompressed)", ylabel=ylabel,
                    title=f"{ylabel}, threshold {threshold:g}",
-                   ylim=(0.8, 1.0) if metric == "accuracy_all" else (0, 1))
+                   ylim=ACCURACY_Y_LIMITS if metric == "accuracy_all" else OFFLOAD_RATE_Y_LIMITS)
             fig.tight_layout()
             fig.savefig(output_dir / f"threshold_{number}_{filename}.png", dpi=150)
             plt.close(fig)

@@ -10,11 +10,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from decisions import DecisionPolicy, DecisionState
-from timing import ACK_BYTES, Timings, airtime_s, image_packets
-
-CAPACITY_S = 972.0
-REFILL_S = 5.4
-PERIOD_S = 60.0
+from hi_constants import (ACK_BYTES, CAPACITY_S, DEFAULT_ERROR_RATE, DEFAULT_INTERVAL_S,
+                          DEFAULT_MAX_RETRIES, DEFAULT_SEED, DEFAULT_SPREADING_FACTOR,
+                          HEADER_BYTES, MAX_RESULT_LABEL_BYTES, PERIOD_S, REFILL_S,
+                          RESULT_PAYLOAD_OVERHEAD_BYTES)
+from timing import Timings, airtime_s, image_packets
 
 
 def confidence_from_logits(scores: dict[str, float]) -> float:
@@ -63,11 +63,11 @@ class Simulation:
     quality: str
     policy: DecisionPolicy
     timings: Timings
-    seed: int = 42
-    interval_s: float = 5.0
-    error_rate: float = 0.02
-    max_retries: int = 3
-    spreading_factor: int = 7
+    seed: int = DEFAULT_SEED
+    interval_s: float = DEFAULT_INTERVAL_S
+    error_rate: float = DEFAULT_ERROR_RATE
+    max_retries: int = DEFAULT_MAX_RETRIES
+    spreading_factor: int = DEFAULT_SPREADING_FACTOR
     edge_budget: Budget = field(default_factory=Budget, init=False)
     receiver_budget: Budget = field(default_factory=Budget, init=False)
 
@@ -104,9 +104,9 @@ class Simulation:
         def make_result(index: int, now: float) -> Job:
             label = str(output[index]["edge"]["prediction"])
             label_bytes = len(label.encode("utf-8"))
-            if not 1 <= label_bytes <= 63:
+            if not 1 <= label_bytes <= MAX_RESULT_LABEL_BYTES:
                 raise ValueError(f"Result label has invalid encoded length: {label!r}")
-            packet = 11 + 3 + label_bytes
+            packet = HEADER_BYTES + RESULT_PAYLOAD_OVERHEAD_BYTES + label_bytes
             return Job(index, "result", [packet], now,
                        airtime_s(packet, self.spreading_factor))
 

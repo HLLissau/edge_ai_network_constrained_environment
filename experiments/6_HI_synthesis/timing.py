@@ -8,23 +8,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean
 
-HEADER_BYTES = 11
-FRAGMENT_BYTES = 244
-ACK_BYTES = 11
-METADATA_BYTES = 53
+from hi_constants import ACK_BYTES as ACK_BYTES
+from hi_constants import (BANDWIDTH_HZ, CODING_RATE, DEFAULT_SPREADING_FACTOR,
+                          FRAGMENT_BYTES, HEADER_BYTES, MAX_PACKET_BYTES, MAX_SPREADING_FACTOR,
+                          METADATA_BYTES, MIN_SPREADING_FACTOR, PREAMBLE_SYMBOLS)
 
 
-def airtime_s(packet_bytes: int, spreading_factor: int = 7) -> float:
+def airtime_s(packet_bytes: int, spreading_factor: int = DEFAULT_SPREADING_FACTOR) -> float:
     """Firmware LoRa profile airtime, including explicit header and CRC."""
-    if not 1 <= packet_bytes <= 255 or not 7 <= spreading_factor <= 12:
+    if not 1 <= packet_bytes <= MAX_PACKET_BYTES or not MIN_SPREADING_FACTOR <= spreading_factor <= MAX_SPREADING_FACTOR:
         raise ValueError("Invalid LoRa packet size or spreading factor")
-    bandwidth = 500_000
-    low_rate = (1 << spreading_factor) * 1_000_000 >= bandwidth * 16_000
+    low_rate = (1 << spreading_factor) * 1_000_000 >= BANDWIDTH_HZ * 16_000
     numerator = 8 * packet_bytes - 4 * spreading_factor + 28 + 16
     denominator = 4 * (spreading_factor - 2 * int(low_rate))
-    coded = max(0, (numerator + denominator - 1) // denominator) * 5
-    quarter_symbols = 4 * (8 + 8 + coded) + 17
-    divisor = 4 * bandwidth
+    coded = max(0, (numerator + denominator - 1) // denominator) * CODING_RATE
+    quarter_symbols = 4 * (PREAMBLE_SYMBOLS + 8 + coded) + 17
+    divisor = 4 * BANDWIDTH_HZ
     microseconds = (quarter_symbols * (1 << spreading_factor) * 1_000_000 + divisor - 1) // divisor
     return microseconds / 1_000_000
 

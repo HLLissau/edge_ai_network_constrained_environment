@@ -27,6 +27,8 @@ rounded 25th percentile of the full experiment 3 edge softmax confidence
 distribution. It selects approximately 25% for HI; budget and packet loss can
 make the actual offload rate lower. The default sweep uses this threshold and
 raw, 90, 80, 70, 60, 50, 40, 30, 20 and 15. Use `--help` for other options.
+Experiment defaults and fixed protocol parameters are defined in
+[hi_constants.py](hi_constants.py).
 `--count` selects the first N images after reproducible shuffling, without
 replacement. Every sweep configuration uses the same order and seed; different
 packet sequences can nevertheless consume random draws differently.
