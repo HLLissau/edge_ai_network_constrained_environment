@@ -1,0 +1,67 @@
+% Compile with pdflatex, or copy the tikzpicture into the thesis.
+\documentclass[border=2mm]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\begin{document}
+\begin{tikzpicture}[x=1mm,y=1mm,font=\sffamily\small,line cap=round,line join=round,
+ title/.style={font=\sffamily\bfseries\large},wire/.style={draw=slate,line width=.85pt},
+ radio/.style={draw=blueink,line width=1.25pt,dash pattern=on 4pt off 2pt},
+ tip/.style={-{Stealth[length=2.6mm,width=2mm]}}]
+\definecolor{ink}{HTML}{183348}
+\definecolor{blueink}{HTML}{006CA6}
+\definecolor{slate}{HTML}{536B7B}
+\definecolor{board}{HTML}{236875}
+\definecolor{metal}{HTML}{CBD9E0}
+\definecolor{gold}{HTML}{F4C676}
+\color{ink}
+% Modules, pins and antennas (schematic, not pin-accurate)
+\foreach \x/\dir in {21/1,139/-1}{
+\begin{scope}[shift={(\x,59)},xscale=\dir]
+\fill[board,rounded corners=1mm] (-15,-7) rectangle (4,7);
+\fill[metal] (-16,-3) rectangle (-13,3);
+\foreach \i in {-12,-10,...,2} \foreach \j in {-5.9,5.9}
+ \fill[gold] (\i,\j) circle (.52);
+\foreach \j in {-3,-1,1,3} \draw[slate,line width=.65pt] (4,\j)--(7,\j);
+\fill[ink,rounded corners=.5mm] (7,-6) rectangle (17,6);
+\fill[metal] (8.5,-4) rectangle (15.5,4);
+\foreach \j in {-5,-3,...,5} \fill[gold] (16.5,\j) circle(.36);
+\draw[ink,line width=1.4pt] (14,6)--(14,14);
+\draw[ink,line width=3pt] (14,9)--(14,15);
+\fill[gold] (12.9,5) rectangle (15.1,7);
+\foreach \i in {3,5,7} \draw[blueink,line width=.8pt] (14,14) ++(-38:\i) arc(-38:38:\i);
+\end{scope}}
+% Camera and receiver microcontroller
+\fill[ink,rounded corners=.8mm] (11,54) rectangle (22,64);
+\foreach \r/\c in {4.4/metal,3.8/ink,2.7/blueink,1.9/ink} \fill[\c] (16.5,59) circle(\r);
+\fill[white] (15.6,60) circle(.65);
+\fill[metal,rounded corners=.4mm] (138,54.5) rectangle (148,63.5);
+\foreach \i in {139,141,143,145,147} \draw[slate] (\i,62.5)--(\i,61);
+\fill[ink] (149,56) rectangle (151,62);
+\foreach \x/\name/\model in {21/Edge device/XIAO ESP32-S3 Sense,139/Receiver/ESP32-S3}{
+\node[title] at (\x,83) {\name};
+\node at (\x,78.5) {\model};
+\node at ({80+(\x-80)*47/59},48) {RFM96W};}
+% Wireless path
+\node[title,blueink] at (80,73) {LoRa};
+\node[blueink] at (80,68) {433.92 MHz};
+\node at (80,62) {Classification result or image fragments};
+\draw[radio,tip] (39,59)--(121,59);
+\draw[radio,tip] (121,54)--(39,54);
+\node at (80,50) {Acknowledgements};
+% Laptop
+\fill[ink,rounded corners=1.4mm] (57,2) rectangle (103,30);
+\fill[blueink!7,rounded corners=.4mm] (58.5,4) rectangle (101.5,28);
+\fill[metal] (80,29) circle(.4);
+\draw[slate,fill=metal] (54,2)--(106,2)--(104,0)--(56,0)--cycle;
+\fill[slate] (75,2) rectangle (85,1);
+\node[font=\sffamily\bfseries\normalsize] at (80,23) {Laptop (cloud proxy)};
+\draw[metal] (62,19.5)--(98,19.5);
+\node at (80,15) {Remote classification};
+\node at (80,10) {Data collection};
+% Direct cable is for experimental control, not image offloading
+\draw[wire,{Stealth[length=2.6mm]}-{Stealth[length=2.6mm]},rounded corners=2mm] (12,51.5)--(12,16)--(57,16);
+\draw[wire,tip,rounded corners=2mm] (148,51.5)--(148,16)--(103,16);
+\node[align=center,text=slate] at (34,30) {\textbf{USB control}\\[2pt]Image upload\\Logs and timings};
+\node[align=center,text=slate] at (126,30) {\textbf{USB forwarding}\\[2pt]Classification result\\or reassembled image};
+\end{tikzpicture}
+\end{document}
