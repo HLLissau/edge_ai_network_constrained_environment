@@ -12,10 +12,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from components.decisions import (DecisionState, QualityCandidate, confidence_from_logits)
-from components.expected_gain import ExpectedGainDecision, GainCalibration
+from components.decisions import (DecisionState, ExponentialBudgetDecision, LinearBudgetDecision,
+                                 QualityCandidate, confidence_from_logits)
+from components.expected_gain import (ExpectedGainDecision, ExponentialWithGainDecision,
+                                     GainCalibration, LinearWithGainDecision)
 from components.hi_constants import (ADAPTIVE_DECISIONS, DEFAULT_DECISION, EXPECTED_GAIN_DECISION,
-                                     GREEDY_DECISION)
+                                     GAIN_ADAPTIVE_DECISIONS, GREEDY_DECISION)
 from components.simulation import Simulation
 from components.timing import Timings, airtime_s, image_packets
 
@@ -99,6 +101,45 @@ def test_nonpositive_gain_is_not_offloaded_and_equal_scores_use_configured_quali
     assert ExpectedGainDecision(calibration).decide(ForbiddenRecord(), 0.5, state).quality is None
     with pytest.raises(ValueError, match="finite"):
         ExpectedGainDecision(calibration).decide(ForbiddenRecord(), float("nan"), state)
+
+
+@pytest.mark.parametrize("policy_class,gate_class", [
+    (LinearWithGainDecision, LinearBudgetDecision),
+    (ExponentialWithGainDecision, ExponentialBudgetDecision),
+])
+def test_gain_gate_uses_candidate_cost_and_becomes_more_selective_as_budget_falls(
+        policy_class, gate_class):
+    calibration = GainCalibration((), (100,), (0.4,), {"15": (0.5,), "50": (0.9,)})
+    _, state = policy_and_state()
+    state = replace(state, budget_capacity_s=10)
+    policy = policy_class(calibration, 0.6, threshold_max=1)
+    gate = gate_class(0.6, threshold_max=1)
+    plain = ExpectedGainDecision(calibration)
+    assert plain.decide(ForbiddenRecord(), 0.85, state).quality == "50"
+    choice = policy.decide(ForbiddenRecord(), 0.85, state)
+    assert choice.quality == "15"
+    assert policy.decide(ForbiddenRecord(), 0.65, state).quality == "50"
+    for candidate in state.quality_candidates:
+        cutoff = gate.threshold_for(replace(state, image_airtime_s=candidate.airtime_s))
+        assert choice.diagnostics["quality_thresholds"][candidate.quality] == cutoff
+    assert choice.diagnostics["decision_threshold"] == choice.diagnostics["quality_thresholds"]["15"]
+    scarce = replace(state, available_budget_s=5)
+    assert plain.decide(ForbiddenRecord(), 0.85, scarce).offload
+    rejected = policy.decide(ForbiddenRecord(), 0.85, scarce)
+    assert not rejected.offload
+    assert rejected.quality is None
+    assert rejected.diagnostics["estimated_accuracy_gain"] == 0
+    assert rejected.diagnostics["decision_threshold"] == max(
+        rejected.diagnostics["quality_thresholds"].values())
+    single = replace(state, quality_candidates=state.quality_candidates[:1])
+    cutoff = gate.threshold_for(replace(single, image_airtime_s=1))
+    assert policy.decide(ForbiddenRecord(), cutoff - 0.0001, single).offload
+    assert policy.decide(ForbiddenRecord(), cutoff, single).offload
+    assert not policy.decide(ForbiddenRecord(), cutoff + 0.0001, single).offload
+    assert not policy.decide(ForbiddenRecord(), 0.5, replace(state, available_budget_s=0.99)).offload
+    assert not policy.decide(ForbiddenRecord(), 0.5, replace(state, image_queue_bytes=1000)).offload
+    assert not policy_class(replace(calibration, edge_accuracy=(1,)), 0.6).decide(
+        ForbiddenRecord(), 0.5, state).offload
 
 
 def test_simulation_uses_selected_quality_for_size_encoding_cloud_prediction_and_latency():
@@ -204,14 +245,90 @@ def test_mixed_cli_fits_training_only_runs_adaptive_quality_once_and_freezes_val
             assert (report.parent / unquote(target)).exists(), (report, target)
 
 
+@pytest.mark.parametrize("plot_mode", ["overview", "all"])
+def test_budget_gain_cli_sweeps_gates_not_qualities_and_freezes_training_winners(tmp_path, plot_mode):
+    output = tmp_path / "budget-gain"
+    result = subprocess.run([
+        sys.executable, str(SCRIPT), "--train-fraction", "0.8", "--validation-runs", "2",
+        "--count", "100", "--sweep", "--decisions", *GAIN_ADAPTIVE_DECISIONS,
+        "--thresholds", "0.6", "0.9", "--threshold-max", "0.8", "0.97", "--curvature", "1", "3",
+        "--qualities", "15", "50", "100", "--gain-bins", "4", "--workers", "2",
+        "--plot-mode", plot_mode, "--output", str(output),
+    ], check=True, capture_output=True, text=True, timeout=90)
+    training = read_summary(output / "train" / "summary.csv")
+    validation = read_summary(output / "val" / "summary.csv")
+    assert len(training) == 9
+    assert len(validation) == 2
+    assert [sum(row["decision"] == decision for row in training)
+            for decision in GAIN_ADAPTIVE_DECISIONS] == [3, 6]
+    for row in [*training, *validation]:
+        assert row["quality"] == "adaptive"
+        assert float(row["threshold"]) < float(row["threshold_max"])
+        assert bool(row["curvature"]) == (row["decision"] == GAIN_ADAPTIVE_DECISIONS[1])
+    for row in validation:
+        winner = max((candidate for candidate in training if candidate["decision"] == row["decision"]),
+                     key=lambda candidate: float(candidate["accuracy_all"]))
+        for key in ["threshold", "threshold_max", "curvature", "quality"]:
+            assert row[key] == winner[key]
+    split = json.loads((output / "split.json").read_text())
+    fitted = json.loads((output / "expected_gain_calibration.json").read_text())
+    assert set(fitted["training_images"]) == set(split["train"]["images"])
+    assert set(fitted["training_images"]).isdisjoint(split["val"]["images"])
+    config = json.loads((output / "val" / "config.json").read_text())
+    source = Path(config["source"]) / "results"
+    clouds = {quality: {row["image"]: row for row in json.loads(
+        (source / f"cloud_q{quality}.json").read_text())} for quality in config["qualities"]}
+    calibration = GainCalibration(
+        tuple(fitted["boundaries"]), tuple(fitted["sample_counts"]), tuple(fitted["edge_accuracy"]),
+        {quality: tuple(accuracies) for quality, accuracies in fitted["cloud_accuracy"].items()})
+    for phase in ["train", "val"]:
+        for path in (output / phase / "results").rglob("summary.json"):
+            summary = json.loads(path.read_text())
+            settings = {"threshold": summary["threshold"], "threshold_max": summary["threshold_max"]}
+            if summary["decision"] == GAIN_ADAPTIVE_DECISIONS[0]:
+                policy = LinearWithGainDecision(calibration, **settings)
+            else:
+                policy = ExponentialWithGainDecision(calibration, curvature=summary["curvature"], **settings)
+            records = json.loads((path.parent / "results.json").read_text())
+            assert len(records) == (80 if phase == "train" else 40)
+            for row in records:
+                candidates = tuple(QualityCandidate(
+                    quality, int(clouds[quality][row["edge"]["image"]]["size_bytes"]),
+                    sum(airtime_s(size) for size in image_packets(
+                        int(clouds[quality][row["edge"]["image"]]["size_bytes"]))))
+                    for quality in config["qualities"])
+                state = DecisionState(
+                    time_s=row["decision_time_s"], edge_budget_s=row["edge_budget_at_decision_s"],
+                    available_budget_s=row["available_budget_at_decision_s"], receiver_budget_s=0,
+                    queue_length=0, quality="adaptive",
+                    image_queue_bytes=row["image_queue_bytes_at_decision"],
+                    image_queue_capacity_bytes=config["image_queue_bytes"],
+                    budget_capacity_s=config["budget_capacity_s"], quality_candidates=candidates)
+                choice = policy.decide(ForbiddenRecord(), row["edge_confidence"], state)
+                assert (row["HI_decision"], row["quality"]) == (choice.offload, choice.quality)
+                for key, value in choice.diagnostics.items():
+                    assert row[key] == value
+            assert (path.parent / "quality_usage.json").exists()
+    for index in [1, 2]:
+        assert (output / f"decision_{index}_quality_selection.png").exists()
+        assert (output / "train" / f"decision_{index}" / "quality_selection.png").exists()
+    for phase in [output, output / "train"]:
+        count = len(list(phase.rglob("*.png"))) if phase.name == "train" else len(list(phase.glob("*.png")))
+        assert f"{count}/{count} (100.0%)" in result.stdout
+    for report in output.rglob("result.md"):
+        for target in re.findall(r"\[[^\]]+\]\(([^)]+)\)", report.read_text()):
+            assert (report.parent / unquote(target)).exists(), (report, target)
+
+
+@pytest.mark.parametrize("decision", [EXPECTED_GAIN_DECISION, *GAIN_ADAPTIVE_DECISIONS])
 @pytest.mark.parametrize("options,message", [
     ([], "requires --train-fraction"),
     (["--train-fraction", "0.8", "--gain-bins", "0"], "positive integer"),
 ])
-def test_expected_gain_rejects_missing_training_split_and_invalid_bins(tmp_path, options, message):
+def test_expected_gain_rejects_missing_training_split_and_invalid_bins(tmp_path, decision, options, message):
     output = tmp_path / "invalid"
     result = subprocess.run([
-        sys.executable, str(SCRIPT), "--decision", EXPECTED_GAIN_DECISION,
+        sys.executable, str(SCRIPT), "--decision", decision,
         "--output", str(output), *options,
     ], capture_output=True, text=True, timeout=30)
     assert result.returncode != 0

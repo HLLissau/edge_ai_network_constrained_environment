@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from .decisions import DecisionResult, DecisionState, confidence_from_logits
+from .decisions import (DecisionResult, DecisionState, ExponentialBudgetDecision,
+                        LinearBudgetDecision, confidence_from_logits)
+from .hi_constants import DEFAULT_ADAPTIVE_THRESHOLD_MAX, DEFAULT_CURVATURE, DEFAULT_THRESHOLD_MIN
 
 
 @dataclass(frozen=True)
@@ -49,6 +51,7 @@ class GainCalibration:
 class ExpectedGainDecision:
     def __init__(self, calibration: GainCalibration):
         self.calibration = calibration
+        self.confidence_gate: LinearBudgetDecision | None = None
 
     def decide(self, edge_record: dict[str, Any], confidence: float,
                state: DecisionState) -> DecisionResult:
@@ -62,14 +65,21 @@ class ExpectedGainDecision:
         best_cloud_accuracy = None
         best_gain = 0.0
         best_score = 0.0
+        thresholds: dict[str, float] = {}
         for candidate in state.quality_candidates:
             if (not math.isfinite(candidate.airtime_s) or candidate.airtime_s <= 0
                     or candidate.image_bytes < 0):
                 raise ValueError("Quality candidates require positive finite airtime and nonnegative bytes")
             cloud_accuracy = self.calibration.cloud_accuracy[candidate.quality][index]
             gain = cloud_accuracy - edge_accuracy
+            threshold = None
+            if self.confidence_gate is not None:
+                threshold = self.confidence_gate.threshold_for(
+                    replace(state, image_airtime_s=candidate.airtime_s))
+                thresholds[candidate.quality] = threshold
             if (candidate.airtime_s > state.available_budget_s
-                    or state.image_queue_bytes + candidate.image_bytes > state.image_queue_capacity_bytes):
+                    or state.image_queue_bytes + candidate.image_bytes > state.image_queue_capacity_bytes
+                    or (threshold is not None and confidence > threshold)):
                 continue
             score = gain / candidate.airtime_s
             if score > best_score:
@@ -77,9 +87,30 @@ class ExpectedGainDecision:
                 best_quality = candidate.quality
                 best_cloud_accuracy = cloud_accuracy
                 best_gain = gain
-        return DecisionResult(best_quality is not None, best_quality, {
+        diagnostics: dict[str, Any] = {
             "estimated_edge_accuracy": edge_accuracy,
             "estimated_cloud_accuracy": best_cloud_accuracy,
             "estimated_accuracy_gain": best_gain,
             "estimated_gain_per_airtime_s": best_score,
-        })
+        }
+        if thresholds:
+            diagnostics["quality_thresholds"] = thresholds
+            diagnostics["decision_threshold"] = (thresholds[best_quality] if best_quality is not None
+                                                  else max(thresholds.values()))
+        return DecisionResult(best_quality is not None, best_quality, diagnostics)
+
+
+class LinearWithGainDecision(ExpectedGainDecision):
+    def __init__(self, calibration: GainCalibration, threshold: float = DEFAULT_THRESHOLD_MIN, *,
+                 threshold_max: float = DEFAULT_ADAPTIVE_THRESHOLD_MAX):
+        super().__init__(calibration)
+        self.confidence_gate = LinearBudgetDecision(threshold, threshold_max=threshold_max)
+
+
+class ExponentialWithGainDecision(ExpectedGainDecision):
+    def __init__(self, calibration: GainCalibration, threshold: float = DEFAULT_THRESHOLD_MIN,
+                 curvature: float = DEFAULT_CURVATURE, *,
+                 threshold_max: float = DEFAULT_ADAPTIVE_THRESHOLD_MAX):
+        super().__init__(calibration)
+        self.confidence_gate = ExponentialBudgetDecision(
+            threshold, curvature, threshold_max=threshold_max)

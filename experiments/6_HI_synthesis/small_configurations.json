@@ -16,7 +16,9 @@
       "components.decisions:LinearBudgetDecision",
       "components.decisions:ExponentialBudgetDecision",
       "components.decisions:GreedyBudgetDecision",
-      "components.expected_gain:ExpectedGainDecision"
+      "components.expected_gain:ExpectedGainDecision",
+      "components.expected_gain:LinearWithGainDecision",
+      "components.expected_gain:ExponentialWithGainDecision"
     ],
     "thresholds": [0.8, 0.94],
     "threshold_max": [0.97],

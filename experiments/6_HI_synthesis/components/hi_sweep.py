@@ -14,8 +14,9 @@ from typing import Any
 
 from .console_progress import SweepProgress
 from .decisions import GreedyBudgetDecision, load_policy
-from .expected_gain import ExpectedGainDecision
-from .hi_constants import ADAPTIVE_DECISIONS, EXPECTED_GAIN_DECISION, GREEDY_DECISION
+from .expected_gain import ExpectedGainDecision, ExponentialWithGainDecision, LinearWithGainDecision
+from .hi_constants import (BUDGET_ADAPTIVE_DECISIONS, EXPECTED_GAIN_DECISION, EXPONENTIAL_DECISIONS,
+                          GAIN_ADAPTIVE_DECISIONS, GAIN_DECISIONS, GREEDY_DECISION)
 from .hi_io import ExperimentData, save_run
 from .simulation import Simulation
 
@@ -54,10 +55,23 @@ def _run_worker(configuration: Configuration) -> dict[str, Any]:
 def _run_configuration(configuration: Configuration, args: argparse.Namespace,
                        data: ExperimentData) -> dict[str, Any]:
     variants = None
-    if configuration.decision == EXPECTED_GAIN_DECISION:
+    if configuration.decision in GAIN_DECISIONS:
         if data.gain_calibration is None:
             raise ValueError("ExpectedGainDecision has no frozen training calibration")
         policy = ExpectedGainDecision(data.gain_calibration)
+        if configuration.decision in GAIN_ADAPTIVE_DECISIONS:
+            if configuration.threshold is None or configuration.threshold_max is None:
+                raise ValueError("Budget-gated gain policies require threshold bounds")
+            if configuration.decision == GAIN_ADAPTIVE_DECISIONS[0]:
+                policy = LinearWithGainDecision(
+                    data.gain_calibration, configuration.threshold,
+                    threshold_max=configuration.threshold_max)
+            else:
+                if configuration.curvature is None:
+                    raise ValueError("Exponential gain policy requires a curvature")
+                policy = ExponentialWithGainDecision(
+                    data.gain_calibration, configuration.threshold, configuration.curvature,
+                    threshold_max=configuration.threshold_max)
         variants = {quality: data.clouds[quality] for quality in data.gain_calibration.cloud_accuracy}
         cloud = next(iter(variants.values()))
     elif configuration.decision == GREEDY_DECISION:
@@ -128,25 +142,27 @@ def run_sweep(args: argparse.Namespace, thresholds: list[float], qualities: list
                 model_index, 0, 0, decision, None, "adaptive", 0, None, 0, None,
                 directory / "quality_adaptive"))
             continue
-        adaptive = decision in ADAPTIVE_DECISIONS
+        adaptive = decision in BUDGET_ADAPTIVE_DECISIONS
+        adaptive_quality = decision in GAIN_ADAPTIVE_DECISIONS
+        model_qualities = [(0, "adaptive")] if adaptive_quality else list(enumerate(qualities, 1))
         greedy = decision == GREEDY_DECISION
         uppers = list(enumerate(args.threshold_max, 1)) if adaptive else [(0, None)]
         curvatures = (list(enumerate(args.curvature, 1))
-                      if decision == ADAPTIVE_DECISIONS[1] else [(0, None)])
+                      if decision in EXPONENTIAL_DECISIONS else [(0, None)])
         model_count = len(configurations)
         for curvature_index, curvature in curvatures:
             for upper_index, upper in uppers:
                 model_thresholds = [(0, None)] if greedy else list(enumerate(thresholds, 1))
                 for threshold_index, threshold in model_thresholds:
                     if upper is not None and threshold is not None and threshold >= upper:
-                        skipped += len(qualities)
+                        skipped += len(model_qualities)
                         continue
                     parent = directory
                     if curvature is not None and len(args.curvature) > 1:
                         parent = parent / f"curvature_{curvature_index}"
                     if adaptive and len(args.threshold_max) > 1:
                         parent = parent / f"upper_{upper_index}"
-                    for quality_index, quality in enumerate(qualities, 1):
+                    for quality_index, quality in model_qualities:
                         name = f"quality_{quality}" if greedy else f"threshold_{threshold_index}_quality_{quality}"
                         configurations.append(Configuration(
                             model_index, threshold_index, quality_index, decision, threshold, quality,

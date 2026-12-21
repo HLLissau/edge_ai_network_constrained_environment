@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .decisions import canonical_decision
-from .hi_constants import (ADAPTIVE_DECISIONS, BANDWIDTH_HZ, BUILTIN_PLOTTER, CODING_RATE,
+from .hi_constants import (BUDGET_ADAPTIVE_DECISIONS, BANDWIDTH_HZ, BUILTIN_PLOTTER, CODING_RATE,
                           DEFAULT_ADAPTIVE_THRESHOLD_MAX, DEFAULT_CURVATURE,
                           DEFAULT_DECISION, DEFAULT_EDGE_RUN, DEFAULT_ERROR_RATE, DEFAULT_GAIN_BINS,
                           DEFAULT_DUTY_CYCLE_PERCENT, DEFAULT_DUTY_WINDOW_S,
@@ -21,7 +21,7 @@ from .hi_constants import (ADAPTIVE_DECISIONS, BANDWIDTH_HZ, BUILTIN_PLOTTER, CO
                           DEFAULT_SPREADING_FACTOR,
                           DEFAULT_TIMING_RUNS, HEADER_BYTES, MAX_JPEG_QUALITY, MIN_JPEG_QUALITY,
                           PERIOD_S, PREAMBLE_SYMBOLS, RESULT_BATCH_COUNT_BYTES, RESULT_RECORD_BYTES,
-                          EXPECTED_GAIN_DECISION)
+                          EXPONENTIAL_DECISIONS, GAIN_DECISIONS)
 from .hi_io import ExperimentData, load_config_arguments
 from .radio import RadioSettings
 
@@ -109,7 +109,8 @@ def parser() -> argparse.ArgumentParser:
     decision_group.add_argument("--decision",
                         help="Importable module:class; ThresholdDecision, LinearBudgetDecision, "
                              "ExponentialBudgetDecision, GreedyBudgetDecision, or "
-                             "components.expected_gain:ExpectedGainDecision")
+                             "components.expected_gain:{ExpectedGainDecision, "
+                             "LinearWithGainDecision, ExponentialWithGainDecision}")
     decision_group.add_argument("--decisions", nargs="+",
                                help="Compare multiple module:class policies on the same settings")
     result.add_argument("--plotter", default=DEFAULT_PLOTTER,
@@ -184,8 +185,8 @@ def validate_arguments(args: argparse.Namespace) -> tuple[list[float], list[str]
     decisions = args.decisions or [args.decision]
     if args.gain_bins < 1:
         raise ValueError("--gain-bins must be a positive integer")
-    if EXPECTED_GAIN_DECISION in decisions and args.train_fraction is None:
-        raise ValueError("ExpectedGainDecision requires --train-fraction for training-only calibration")
+    if any(decision in GAIN_DECISIONS for decision in decisions) and args.train_fraction is None:
+        raise ValueError("Each expected-gain policy requires --train-fraction for training-only calibration")
     if len(set(decisions)) != len(decisions):
         raise ValueError("Duplicate decision algorithms are not supported")
     threshold = args.threshold
@@ -197,7 +198,7 @@ def validate_arguments(args: argparse.Namespace) -> tuple[list[float], list[str]
         raise ValueError("Thresholds must be between 0 and 1")
     if any(not 0 < upper <= 1 for upper in args.threshold_max):
         raise ValueError("--threshold-max values must be finite numbers greater than 0 and at most 1")
-    if (all(decision in ADAPTIVE_DECISIONS for decision in decisions)
+    if (all(decision in BUDGET_ADAPTIVE_DECISIONS for decision in decisions)
             and not any(lower < upper for lower in thresholds for upper in args.threshold_max)):
         raise ValueError("No valid adaptive configurations: at least one lower bound must be "
                          "strictly less than --threshold-max (min < max)")
@@ -236,12 +237,12 @@ def build_config(args: argparse.Namespace, thresholds: list[float], qualities: l
         config["train_fraction"] = args.train_fraction
         config["split_seed"] = args.split_seed
         config["validation_runs"] = args.validation_runs
-    if EXPECTED_GAIN_DECISION in decisions:
+    if any(decision in GAIN_DECISIONS for decision in decisions):
         config["expected_gain"] = {"bins": args.gain_bins, "candidate_qualities": qualities}
-    if any(decision in ADAPTIVE_DECISIONS for decision in decisions):
+    if any(decision in BUDGET_ADAPTIVE_DECISIONS for decision in decisions):
         config["adaptive_threshold_max"] = (args.threshold_max[0] if len(args.threshold_max) == 1
                                           else args.threshold_max)
-        if ADAPTIVE_DECISIONS[1] in decisions:
+        if any(decision in EXPONENTIAL_DECISIONS for decision in decisions):
             config["curvature"] = args.curvature[0] if len(args.curvature) == 1 else args.curvature
     return config
 

@@ -111,7 +111,7 @@ class LinearBudgetDecision:
     def decide(self, edge_record: dict[str, Any], confidence: float,
                state: DecisionState) -> bool:
         score, eligible = self._budget_score(state)
-        return eligible and confidence < self._threshold(score)
+        return eligible and confidence <= self._threshold(score)
 
 
 class ExponentialBudgetDecision(LinearBudgetDecision):

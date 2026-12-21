@@ -9,7 +9,8 @@ from string import Template
 from typing import Any
 from urllib.parse import quote
 
-from .hi_constants import ADAPTIVE_DECISIONS, EXPECTED_GAIN_DECISION, GREEDY_DECISION
+from .hi_constants import (EXPECTED_GAIN_DECISION, EXPONENTIAL_DECISIONS, GAIN_ADAPTIVE_DECISIONS,
+                          GAIN_DECISIONS, GREEDY_DECISION)
 
 
 def best_runs_by_threshold(by_threshold: dict[float | None, list[dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -55,7 +56,7 @@ def configuration_path(run: dict[str, Any], config: dict[str, Any], output: Path
     if run["decision"] in (GREEDY_DECISION, EXPECTED_GAIN_DECISION):
         return directory / f"quality_{run['summary']['quality']}"
     curvatures = config.get("curvature")
-    if isinstance(curvatures, list) and run["decision"] == ADAPTIVE_DECISIONS[1]:
+    if isinstance(curvatures, list) and run["decision"] in EXPONENTIAL_DECISIONS:
         directory = directory / f"curvature_{curvatures.index(run['summary']['curvature']) + 1}"
     uppers = config.get("adaptive_threshold_max")
     if isinstance(uppers, list) and run["summary"]["threshold_max"] is not None:
@@ -89,12 +90,17 @@ def _settings(config: dict[str, Any], runs: list[dict[str, Any]]) -> str:
         lines.append(f"- Adaptive upper bound: {', '.join(f'{value:g}' for value in upper_bounds)}.")
     if any(run["decision"] == GREEDY_DECISION for run in runs):
         lines.append("- Greedy offloading ignores confidence and threshold bounds; one run per quality.")
-    if any(run["decision"] == EXPECTED_GAIN_DECISION for run in runs):
+    if any(run["decision"] in GAIN_DECISIONS for run in runs):
         lines.append(f"- Expected gain uses up to {config['expected_gain']['bins']} training-only "
                      "confidence quantile bins; each image selects its own affordable quality "
                      "by positive expected correctness gain per nominal airtime second. "
                      "Quality `adaptive` denotes this selection, not a JPEG quality number.")
-    if "curvature" in config and any(run["decision"] == ADAPTIVE_DECISIONS[1] for run in runs):
+    if any(run["decision"] in GAIN_ADAPTIVE_DECISIONS for run in runs):
+        lines.append("- Budget-gated gain policies first apply the linear/exponential confidence "
+                     "cutoff separately to each candidate quality, then rank eligible positive gains. "
+                     "Recorded thresholds refer to the selected quality, or the maximum candidate "
+                     "cutoff for edge-only decisions; all candidate cutoffs are saved in each record.")
+    if "curvature" in config and any(run["decision"] in EXPONENTIAL_DECISIONS for run in runs):
         curvatures = config["curvature"]
         values = curvatures if isinstance(curvatures, list) else [curvatures]
         lines.append(f"- Exponential curvature: {', '.join(f'{value:g}' for value in values)}.")

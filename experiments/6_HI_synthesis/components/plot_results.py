@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 from .console_progress import PlotProgress
 from .hi_constants import (ACCURACY_Y_LIMITS, ADAPTIVE_DECISIONS, DEFAULT_DECISION,
-                           ERROR_RATE_Y_LIMITS, EXPECTED_GAIN_DECISION, GREEDY_DECISION)
+                           ERROR_RATE_Y_LIMITS, EXPECTED_GAIN_DECISION, GAIN_ADAPTIVE_DECISIONS,
+                           GREEDY_DECISION)
 from .reporting import best_runs_by_threshold, configuration_path, runs_by_adaptive_settings
 
 if TYPE_CHECKING:
@@ -39,6 +40,7 @@ def plot_results(runs: list[dict[str, Any]], output_dir: Path, *, plot_mode: str
     total += int(multiple and phase != "val")
     total += int(config is not None)
     total += int(validation)
+    total += sum(decision in GAIN_ADAPTIVE_DECISIONS for decision in by_decision)
     progress = PlotProgress(total, output_dir)
     for number, group in enumerate(by_decision.values(), 1):
         directory = output_dir
@@ -54,6 +56,9 @@ def plot_results(runs: list[dict[str, Any]], output_dir: Path, *, plot_mode: str
             _plot_decision_results(group, directory, progress, filename_prefix=prefix)
         else:
             _plot_model_results(group, directory, progress)
+        if group[0].get("decision") in GAIN_ADAPTIVE_DECISIONS:
+            best = max(group, key=lambda run: run["summary"]["accuracy_all"])
+            _plot_quality_selection([best], directory, progress, filename_prefix=prefix)
     if multiple:
         _plot_algorithm_comparison(by_decision, output_dir, progress, phase=phase)
         if phase != "val":
@@ -215,7 +220,7 @@ def _plot_best_quality(by_threshold: dict[float | None, list[dict[str, Any]]], o
         ax.plot(thresholds, accuracies, marker="o", label=label)
         for threshold, accuracy, run in zip(thresholds, accuracies, best_runs):
             quality = run["summary"]["quality"]
-            label = "raw" if quality == "raw" else f"Q{quality}"
+            label = quality if quality in ("raw", "adaptive") else f"Q{quality}"
             ax.annotate(label, (threshold, accuracy), xytext=(0, 8),
                         textcoords="offset points", ha="center")
     upper, curvature = next(iter(by_settings))
@@ -239,6 +244,8 @@ def _decision_label(decision: str) -> str:
         ADAPTIVE_DECISIONS[1]: "exponential",
         GREEDY_DECISION: "greedy",
         EXPECTED_GAIN_DECISION: "expected gain",
+        GAIN_ADAPTIVE_DECISIONS[0]: "linearWithGain",
+        GAIN_ADAPTIVE_DECISIONS[1]: "exponentialWithGain",
     }
     return short_names.get(decision, decision.rsplit(":", 1)[-1])
 
@@ -257,7 +264,7 @@ def _plot_quality_selection(runs: list[dict[str, Any]], output_dir: Path,
     fig, ax = plt.subplots()
     bars = ax.bar(list(counts), list(counts.values()))
     ax.bar_label(bars)
-    ax.set(title="Expected gain: offloaded images by selected quality",
+    ax.set(title=f"{_decision_label(run['decision'])}: offloaded images by selected quality",
            xlabel="JPEG quality (raw is uncompressed)", ylabel="Successfully offloaded images")
     fig.supxlabel(f"Overall accuracy: {run['summary']['accuracy_all']:.3%}; "
                   f"edge-only outcomes: {usage['edge_only']}.", fontsize=9)
@@ -411,6 +418,9 @@ def _plot_thresholds_over_time(by_decision: dict[str, list[dict[str, Any]]], out
         if any(value is None or not 0 <= value <= 1 for value in thresholds):
             raise ValueError(f"Invalid confidence threshold in {records_path}")
         summary = best["summary"]
+        if decision in GAIN_ADAPTIVE_DECISIONS:
+            notes.append(f"{name}: selected-quality cutoff; edge-only decisions show the "
+                         "maximum candidate cutoff.")
         upper = summary["threshold_max"]
         bounds = f"T={best['threshold']:g}" if upper is None else f"[{best['threshold']:g}, {upper:g}]"
         if summary.get("curvature") is not None:

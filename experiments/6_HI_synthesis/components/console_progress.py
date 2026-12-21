@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, TextIO
 
-from .hi_constants import EXPECTED_GAIN_DECISION, GREEDY_DECISION
+from .hi_constants import EXPECTED_GAIN_DECISION, GAIN_DECISIONS, GREEDY_DECISION
 
 
 def _duration(seconds: float) -> str:
@@ -117,7 +117,7 @@ class SweepProgress:
                            "Threshold: N/A (greedy)" if decision == GREEDY_DECISION else
                            f"Threshold {self.threshold}/{len(self.thresholds)}: "
                            f"{self.thresholds[self.threshold - 1]:g}")
-        quality_label = ("Quality: adaptive" if decision == EXPECTED_GAIN_DECISION else
+        quality_label = ("Quality: adaptive" if decision in GAIN_DECISIONS else
                          f"Quality {self.quality}/{len(self.qualities)}: "
                          f"{self.qualities[self.quality - 1]}")
         curvature_label = (f" | Curvature {self.curvature}/{len(self.curvatures)}: "

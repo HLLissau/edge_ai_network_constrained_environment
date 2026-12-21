@@ -356,7 +356,7 @@ def test_greedy_offloads_high_confidence_and_does_not_spend_reserved_budget_twic
 
 @pytest.mark.parametrize("policy_class", [LinearBudgetDecision, ExponentialBudgetDecision])
 @pytest.mark.parametrize("upper", [0.97, 1.0])
-def test_adaptive_thresholds_follow_remaining_budget_and_strict_confidence(policy_class, upper):
+def test_adaptive_thresholds_follow_remaining_budget_and_inclusive_confidence(policy_class, upper):
     policy = policy_class(0.60, threshold_max=upper)
     state = DecisionState(0, 1000, 600, 1000, 0, "50",
                           image_airtime_s=100, budget_capacity_s=1000)
@@ -365,13 +365,16 @@ def test_adaptive_thresholds_follow_remaining_budget_and_strict_confidence(polic
     assert policy.threshold_for(state) == pytest.approx(expected)
     threshold = policy.threshold_for(state)
     assert policy.decide({}, threshold - 0.0001, state)
-    assert not policy.decide({}, threshold, state)
+    assert policy.decide({}, threshold, state)
+    assert not policy.decide({}, threshold + 0.0001, state)
     assert policy.threshold_for(replace(state, available_budget_s=100)) == pytest.approx(0.60)
     assert policy.threshold_for(replace(state, available_budget_s=2000)) == pytest.approx(upper)
     assert not policy.decide({}, 0, replace(state, available_budget_s=99))
     assert not policy.decide({}, 0, replace(state, available_budget_s=-1))
     assert policy.decide({}, 0.59, replace(state, available_budget_s=100))
-    assert not policy_class(0).decide({}, 0, replace(state, available_budget_s=100))
+    assert policy.decide({}, 0.60, replace(state, available_budget_s=100))
+    assert policy_class(0).decide({}, 0, replace(state, available_budget_s=100))
+    assert policy.decide({}, upper, replace(state, available_budget_s=2000))
 
 
 def test_exponential_adaptation_is_stable_for_small_and_large_curvature():

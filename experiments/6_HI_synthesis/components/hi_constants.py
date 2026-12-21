@@ -18,6 +18,11 @@ ADAPTIVE_DECISIONS = ("components.decisions:LinearBudgetDecision",
                       "components.decisions:ExponentialBudgetDecision")
 GREEDY_DECISION = "components.decisions:GreedyBudgetDecision"
 EXPECTED_GAIN_DECISION = "components.expected_gain:ExpectedGainDecision"
+GAIN_ADAPTIVE_DECISIONS = ("components.expected_gain:LinearWithGainDecision",
+                           "components.expected_gain:ExponentialWithGainDecision")
+GAIN_DECISIONS = (EXPECTED_GAIN_DECISION, *GAIN_ADAPTIVE_DECISIONS)
+BUDGET_ADAPTIVE_DECISIONS = (*ADAPTIVE_DECISIONS, *GAIN_ADAPTIVE_DECISIONS)
+EXPONENTIAL_DECISIONS = (ADAPTIVE_DECISIONS[1], GAIN_ADAPTIVE_DECISIONS[1])
 DEFAULT_GAIN_BINS = 10
 DEFAULT_QUALITIES = ["raw", "90", "80", "70", "60", "50", "40", "30", "20", "15"]
 DEFAULT_QUALITY = "50"

@@ -16,14 +16,14 @@ Use `--count 100` for a smaller test, `--no-plots` to skip plotting, and `--help
 for all options. Plots require [requirements.txt](requirements.txt).
 `--output` selects a new directory; existing directories are never overwritten.
 
-For a compact comparison of all five policies, use
+For a compact comparison of all seven policies, use
 [small_configurations.json](small_configurations.json):
 
 ```powershell
 python experiments\6_HI_synthesis\run_experiment.py --config experiments\6_HI_synthesis\small_configurations.json
 ```
 
-It tests a small settings grid, then five frozen validation winners.
+It tests a small settings grid, then seven frozen validation winners.
 It retains the full dataset, an 80/20 split and 10 continuous validation passes,
 uses the default input sources, and starts with an empty airtime budget.
 
@@ -264,7 +264,7 @@ python experiments\6_HI_synthesis\run_experiment.py --sweep `
 
 Both use `R = clamp((available airtime - image airtime) / maximum airtime, 0, 1)`.
 Image cost includes fragments and metadata; available airtime excludes reservations.
-Offload only if the image fits and confidence is **strictly below** the adaptive
+Offload only if the image fits and confidence is **at or below** the adaptive
 threshold. Linear adaptation uses `R`; exponential uses `(exp(kR)-1)/(exp(k)-1)`
 with `--curvature` (default 3). Every transmission and retry still consumes airtime.
 Curvature accepts a scalar or list in JSON, for example `"curvature": [1, 3, 5]`,
@@ -326,6 +326,40 @@ Scoring uses nominal airtime, not a learned transfer-success/deadline model.
 As with existing admission calculations, candidate costs use recorded image
 sizes. Additional CPU cost for trying multiple encoder qualities or predicting
 their sizes is not modelled; only the selected encoding time is charged.
+
+### Budget-gated gain policies
+
+`components.expected_gain:LinearWithGainDecision` (`linearWithGain`) and
+`components.expected_gain:ExponentialWithGainDecision` (`exponentialWithGain`)
+combine the existing budget-dependent confidence cutoffs with expected-gain
+quality selection. Plain `ExpectedGainDecision` remains unchanged.
+
+For each candidate quality, compute the existing linear/exponential cutoff using
+`R = clamp((available airtime - candidate image airtime) / capacity, 0, 1)`.
+The image confidence must be **at or below** that cutoff. Among qualities
+passing this gate and the airtime/memory checks, choose the largest strictly
+positive estimated gain per nominal airtime second. Otherwise send the edge result.
+Thus scarce budget lowers the confidence cutoff toward the configured lower bound;
+it does not introduce a learned gain threshold or guarantee improved accuracy.
+
+These policies share the same training-only calibration and freeze it for
+validation. They sweep lower/upper bounds, plus curvature for exponential,
+**once per candidate quality set**, not once per individual quality. Summaries
+use quality `adaptive` and retain the actual bounds/curvature. All decision
+logic stays in [expected_gain.py](components/expected_gain.py); the simulator
+only executes the selected quality through its generic policy interface.
+
+```powershell
+python experiments\6_HI_synthesis\run_experiment.py `
+    --config experiments\6_HI_synthesis\small_configurations.json `
+    --decisions components.expected_gain:LinearWithGainDecision components.expected_gain:ExponentialWithGainDecision
+```
+
+Records include `quality_thresholds` for every candidate. `decision_threshold`
+is the chosen quality's cutoff when offloading, or the maximum candidate cutoff
+for an edge-only outcome (an envelope, not a sufficient offload condition).
+Threshold-time plots use this convention. Each model also gets a quality-selection
+histogram for its best training configuration or frozen validation configuration.
 
 ### Greedy budget-only policy
 
@@ -397,7 +431,7 @@ and should not be interpreted as lower-bound sweeps.
 ## Simulation rules
 
 - Offload when edge top-1 softmax confidence is **at or below** the threshold.
-  This is the fixed policy; adaptive policies use their dynamic cutoff and
+  Both fixed and adaptive policies include equality; adaptive policies use their dynamic cutoff and
   greedy uses budget only. Successful offloads use the selected-quality cloud prediction.
 - Images require sufficient unreserved airtime and queue memory at decision
   time. Budget rejection, memory exhaustion or transfer failure falls back to
@@ -480,7 +514,7 @@ return DecisionResult(False, None, {"selection_reason": "keep edge"})
 `quality` must identify an available variant when offloading. To choose among
 qualities, read `state.quality_candidates` (quality, image bytes, nominal airtime)
 and supply `cloud_variants` in `Simulation`. The runner supplies these and the
-frozen training calibration for `ExpectedGainDecision`.
+frozen training calibration for the expected-gain policies.
 
 The policy owns admission, quality ranking and its optional diagnostics.
 Diagnostics are copied into result records and cannot overwrite simulation

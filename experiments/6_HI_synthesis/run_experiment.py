@@ -16,7 +16,7 @@ from components.decisions import load_policy
 from components.evaluation import (frozen_settings, select_training_winners, split_manifest,
                                    stratified_split, validation_replay)
 from components.expected_gain import GainCalibration
-from components.hi_constants import BUILTIN_PLOTTER, EXPECTED_GAIN_DECISION, HERE
+from components.hi_constants import BUILTIN_PLOTTER, GAIN_DECISIONS, HERE
 from components.hi_io import ExperimentData, load_inputs, prepare_output, save_summary
 from components.hi_sweep import run_sweep
 from components.reporting import write_evaluation_report, write_reports
@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> None:
         prepare_output(output, config, create_results=False)
         manifest = split_manifest(train, val, args.train_fraction, args.split_seed)
         (output / "split.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        if EXPECTED_GAIN_DECISION in decisions:
+        if any(decision in GAIN_DECISIONS for decision in decisions):
             calibration = GainCalibration.fit(train.edge, train.clouds, qualities, args.gain_bins)
             train = replace(train, gain_calibration=calibration)
             val = replace(val, gain_calibration=calibration)
