@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
-import io
 import json
 import re
 import sys
@@ -29,12 +28,11 @@ for path in (ROOT / "ImageWoofTraining", ROOT / "experiments/legacy_Jpeg_Compres
         sys.path.insert(0, str(path))
 
 from frames import unpack_rgb565_be  # noqa: E402
-from edge_frames import FRAME_SIZE, make_frame, receiver_rgb  # noqa: E402
+from edge_frames import FRAME_SIZE, make_frame  # noqa: E402
 from experiment_settings import (DEFAULT_SETTINGS, add_output_arguments, class_names,
                                  discover_samples as discover_configured_samples, effective_settings,
                                  prepare_output, setting_path)  # noqa: E402
 import edge_device  # noqa: E402
-from image_metrics import add_fidelity  # noqa: E402
 from experiment_metrics import FRAGMENT_PAYLOAD, summarize, wilson_interval  # noqa: E402
 
 OUTPUT_BASE = HERE / "experiments"
@@ -48,14 +46,6 @@ BREEDS = class_names(DEFAULTS)
 
 def discover_samples(directory: Path, settings: dict | None = None) -> list[tuple[Path, str]]:
     return discover_configured_samples(directory, settings or effective_settings(DEFAULT_SETTINGS))
-
-
-def decode_jpeg(data: bytes) -> np.ndarray:
-    with Image.open(io.BytesIO(data)) as image:
-        array = np.asarray(image.convert("RGB"), dtype=np.uint8)
-    if array.shape != (FRAME_SIZE, FRAME_SIZE, 3):
-        raise ValueError(f"Unexpected decoded JPEG shape {array.shape}")
-    return array
 
 
 class EdgeModel:
@@ -457,10 +447,8 @@ def main() -> None:
         edge_metadata.append(run.metadata)
 
     print("Reading Experiment 2 RAW-frame predictions...", flush=True)
-    references = [receiver_rgb(frame) for frame in frames]
     cloud_raw = records_for(samples, raw_predictions, raw_sizes, names)
     variants = [("cloud_raw", "cloud", None, cloud_raw)]
-    fidelity = {}
 
     for quality in qualities:
         print(f"Reading Experiment 2 JPEG quality {quality}...", flush=True)
@@ -474,9 +462,7 @@ def main() -> None:
                 destination = args.output / "jpeg" / f"quality_{quality}" / path.parent.name / (path.stem + ".jpg")
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_bytes(data)
-        decoded = [decode_jpeg(data) for data in encoded]
         records = records_for(samples, predictions, [len(d) for d in encoded], names)
-        fidelity[f"cloud_q{quality}"] = add_fidelity(records, references, decoded)
         variants.append((f"cloud_q{quality}", "cloud", quality, records))
 
     for name, model, quality, records in variants:
@@ -484,7 +470,6 @@ def main() -> None:
         metric = summarize(name, model, quality, records)
         if quality is not None:
             metric["MeanBpp"] = metric["MeanBytes"] * 8 / (FRAME_SIZE * FRAME_SIZE)
-            metric.update(fidelity[name])
         metrics.append(metric)
         print(f"  {name}: accuracy {metric['Accuracy']:.4f}, mean bytes {metric['MeanBytes']:.0f}", flush=True)
 
@@ -508,7 +493,6 @@ def main() -> None:
             "raw_expansion": "value * 255 // max (laptop/src/processor.py)",
             "jpeg_encoder": metadata["jpeg_encoder"],
             "jpeg_decoder": metadata["jpeg_decoder"],
-            "fidelity_decoder": f"Pillow {Image.__version__}",
             "jpge_source_digest": metadata["jpge_source_digest"],
         },
         "fragment_payload_bytes": FRAGMENT_PAYLOAD,

@@ -20,7 +20,8 @@ sys.path.insert(0, str(ROOT / "experiments/compare_experiments"))
 sys.path.insert(0, str(ROOT / "laptop"))
 import plot_results  # noqa: E402
 import run_experiment  # noqa: E402
-from image_metrics import psnr, ssim  # noqa: E402
+from edge_frames import make_frame, receiver_rgb  # noqa: E402
+from image_metrics import decode_jpeg, psnr, ssim  # noqa: E402
 from frames import model_frame, pack_rgb565_be, rgb565_round_trip, unpack_rgb565_be  # noqa: E402
 
 
@@ -101,7 +102,7 @@ def test_receiver_conversion_matches_laptop_receiver():
 
     frame = np.random.default_rng(1).integers(0, 65536, 224 * 224).astype(">u2").tobytes()
     expected = np.frombuffer(_rgb565_to_rgb_bytes(frame), dtype=np.uint8).reshape(224, 224, 3)
-    np.testing.assert_array_equal(run_experiment.receiver_rgb(frame), expected)
+    np.testing.assert_array_equal(receiver_rgb(frame), expected)
 
 
 def test_statistics():
@@ -245,7 +246,8 @@ def test_end_to_end(tmp_path):
                  "--edge-model", f"custom-cnn={run_experiment.DEFAULT_MODEL}",
                  "--edge-config", f"custom-cnn={run_experiment.DEFAULT_CONFIG}",
                  "--edge-model", f"mobile-test={run_experiment.DEFAULT_MODEL}"]
-    with patch.object(sys, "argv", arguments):
+    with patch.object(sys, "argv", arguments), \
+         patch("image_metrics.add_fidelity", side_effect=AssertionError("Fidelity must run separately")):
         run_experiment.main()
     metrics = pd.read_csv(output / "metrics.csv")
     assert metrics["Variant"].tolist() == [
@@ -260,6 +262,16 @@ def test_end_to_end(tmp_path):
     assert metrics.loc[3, "MeanBpp"] == pytest.approx(metrics.loc[3, "MeanBytes"] * 8 / (224 * 224))
     assert metrics.loc[4, "MeanBpp"] == pytest.approx(metrics.loc[4, "MeanBytes"] * 8 / (224 * 224))
     assert metrics.loc[:2, "MeanBpp"].isna().all()
+    assert "MeanPSNR" not in metrics and "MeanSSIM" not in metrics
+    records_before = json.loads((output / "results" / "cloud_q10.json").read_text())
+    assert all("psnr" not in record and "ssim" not in record for record in records_before)
+    edge_before = (output / "results" / "edge_custom-cnn_raw.json").read_bytes()
+    fidelity_command = [sys.executable, str(EXPERIMENT / "image_metrics.py"), "--source", str(output)]
+    subprocess.run(fidelity_command, check=True, capture_output=True, text=True)
+    metrics_after = pd.read_csv(output / "metrics.csv")
+    pd.testing.assert_frame_equal(metrics_after[metrics.columns], metrics)
+    assert (output / "results" / "edge_custom-cnn_raw.json").read_bytes() == edge_before
+    metrics = metrics_after
     assert metrics.loc[:2, ["MeanPSNR", "MeanSSIM"]].isna().all().all()
     assert metrics.loc[3, "MeanPSNR"] > metrics.loc[4, "MeanPSNR"] > 0
     assert 1 > metrics.loc[3, "MeanSSIM"] > metrics.loc[4, "MeanSSIM"] > 0
@@ -267,16 +279,31 @@ def test_end_to_end(tmp_path):
     assert len(records) == 20 and len(records[0]["scores"]) == 10
     jpeg = next((output / "jpeg" / "quality_10").rglob("*.jpg"))
     record = next(r for r in records if Path(r["image"]).stem == jpeg.stem)
-    reference = run_experiment.receiver_rgb(run_experiment.make_frame(Path(record["image"])))
-    assert record["psnr"] == pytest.approx(psnr(reference, run_experiment.decode_jpeg(jpeg.read_bytes())))
-    assert record["ssim"] == pytest.approx(ssim(reference, run_experiment.decode_jpeg(jpeg.read_bytes())))
+    reference = receiver_rgb(make_frame(Path(record["image"])))
+    assert record["psnr"] == pytest.approx(psnr(reference, decode_jpeg(jpeg.read_bytes())))
+    assert record["ssim"] == pytest.approx(ssim(reference, decode_jpeg(jpeg.read_bytes())))
+    assert [{key: value for key, value in row.items() if key not in ("psnr", "ssim")}
+            for row in records] == records_before
     assert len(list((output / "jpeg").rglob("*.jpg"))) == 40
     experiment1_records = json.loads((source / "results" / "quality_10.json").read_text())
     source_record = next(r for r in experiment1_records if Path(r["image"]).stem == jpeg.stem)
     assert record["prediction"] == source_record["prediction"]
     assert record["scores"] == {p["label"]: p["probability"] for p in source_record["top_predictions"]}
     old_jpeg = Path(source_record["image"])
-    assert jpeg.read_bytes() == (source / "compressed" / "quality_10" / old_jpeg.parent.name / old_jpeg.name).read_bytes()
+    source_jpeg = source / "compressed" / "quality_10" / old_jpeg.parent.name / old_jpeg.name
+    assert jpeg.read_bytes() == source_jpeg.read_bytes()
+    subprocess.run(fidelity_command, check=True, capture_output=True, text=True)
+    pd.testing.assert_frame_equal(pd.read_csv(output / "metrics.csv"), metrics)
+    source_jpeg.write_bytes(source_jpeg.read_bytes() + b"changed")
+    rejected = subprocess.run(fidelity_command, capture_output=True, text=True)
+    assert rejected.returncode != 0 and "JPEG differs" in rejected.stderr
+    source_jpeg.write_bytes(jpeg.read_bytes())
+    original_image = Path(record["image"])
+    original_bytes = original_image.read_bytes()
+    Image.new("RGB", (240, 320), "red").save(original_image)
+    rejected = subprocess.run(fidelity_command, capture_output=True, text=True)
+    assert rejected.returncode != 0 and "Frame differs" in rejected.stderr
+    original_image.write_bytes(original_bytes)
     metadata = json.loads((output / "metadata.json").read_text())
     assert metadata["experiment2"] == metadata["experiment1"] == str(source.resolve())
     assert metadata["frame"]["raw_bytes"] == 100352
@@ -345,10 +372,11 @@ def test_custom_two_class_models_end_to_end(tmp_path):
     }), encoding="utf-8")
     settings_path = tmp_path / "settings.json"
     settings_path.write_text(json.dumps({
-        "schema_version": 2, "profile": "two_classes", "dataset": str(dataset),
+        "schema_version": 3, "profile": "two_classes", "dataset": str(dataset),
         "classes": [{"folder": "cats", "name": "cat"}, {"folder": "dogs", "name": "dog"}],
         "edge": {"model": str(edge_path), "config": str(edge_config)},
         "cloud": {"type": "keras", "model": str(cloud_path), "preprocessing": "unit_range", "output": "logits"},
+        "experiments": {"jpeg_accuracy": {"qualities": [10]}},
     }), encoding="utf-8")
     output = tmp_path / "output"
     source = tmp_path / "experiment1"

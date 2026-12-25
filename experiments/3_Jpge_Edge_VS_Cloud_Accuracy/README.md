@@ -121,11 +121,6 @@ by default; see the [output profile instructions](../../README.md#experiment-set
   sizes and fragment counts. For each `cloud_q<quality>` JPEG row, `MeanBpp`
   is the mean encoded size in bits divided by 224 x 224 pixels; it is not
   rounded. Raw and edge rows leave `MeanBpp` empty.
-- JPEG rows also have `MeanPSNR` and `MeanSSIM`: the decoded JPEG compared with
-  the receiver's RGB frame (`value * 255 // max` expansion of the RGB565 frame).
-  Mean PSNR averages finite per-image values. SSIM uses an 11 x 11 Gaussian
-  window (sigma 1.5) averaged over RGB ([image_metrics.py](image_metrics.py)).
-  Per-image `psnr` and `ssim` are saved in `results/cloud_q<quality>.json`.
 - `results/` has per-image predictions for each model and JPEG quality.
 - `metadata.json` records the source Experiment 2 run, dataset, model hashes,
   frame details, encoder source digest and decoder version.
@@ -136,6 +131,30 @@ For paired comparisons and plots against JPEG AI, use
 [`compare_experiments`](../compare_experiments/README.md). The experiment
 itself does not calculate cross-variant comparisons or generate plots.
 
+## Optional PSNR/SSIM post-processing
+
+The main run saves inference, accuracy and size results without calculating
+PSNR/SSIM. Once it completes, run [image_metrics.py](image_metrics.py) separately:
+
+```powershell
+python experiments\3_Jpge_Edge_VS_Cloud_Accuracy\image_metrics.py `
+  --source experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\imagewoof\YOUR_RUN
+```
+
+This needs the original dataset and the source Experiment 2 run recorded in
+`metadata.json`, but no board or inference. It verifies frame, prediction and
+JPEG hashes and processes all qualities saved in the Experiment 3 run.
+
+It adds per-image `psnr` and `ssim` to `results/cloud_q<quality>.json`, and
+`MeanPSNR`/`MeanSSIM` to JPEG rows in `metrics.csv`. Predictions, accuracy,
+sizes and edge results are unchanged. Existing fidelity values are recalculated
+when the script is rerun; earlier completed runs retain their saved values.
+
+The reference is the receiver's RGB frame (`value * 255 // max` expansion of
+RGB565). Mean PSNR averages finite per-image values. SSIM uses an 11 x 11
+Gaussian window (sigma 1.5), averaged over RGB. This optional CPU-heavy step is
+not required by Experiment 4.
+
 ## Limitations
 
 - ResNet-50 was trained on ImageNet, and most ImageWoof holdout images come
@@ -144,7 +163,7 @@ itself does not calculate cross-variant comparisons or generate plots.
   cross-check.
 - Dataset frames use Pillow's resize path; camera frames use the firmware's
   bilinear resizer. Desktop TFLite can also differ from TFLite Micro on the device.
-- The JPEGs are decoded with Pillow. This is an accuracy comparison, not a
+- Optional image-quality calculations decode JPEGs with Pillow. This is an accuracy comparison, not a
   live cloud or network test, and it does not measure transfer time or energy.
 
 ## Conclusion
