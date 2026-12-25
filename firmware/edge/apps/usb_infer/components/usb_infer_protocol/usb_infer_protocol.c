@@ -5,6 +5,7 @@
 _Static_assert(sizeof(float) == 4, "scores are sent as IEEE-754 binary32");
 
 #define MAGIC_IMAGE 0x494D4731u /* "IMG1", as accumulated by the scanner (first byte highest) */
+#define MAGIC_IMAGE_V2 0x494D4732u /* "IMG2" */
 #define MAGIC_INFO 0x494E4631u  /* "INF1" */
 
 uint32_t usb_infer_crc32(uint32_t crc, const uint8_t *data, size_t len)
@@ -56,6 +57,7 @@ static void finish(usb_infer_parser_t *parser, usb_infer_event_t *event, usb_inf
     event->type = type;
     event->seq = parser->seq;
     event->status = status;
+    event->include_logits = parser->include_logits;
     parser->state = USB_INFER_STATE_SCAN;
     parser->window = 0;
 }
@@ -63,9 +65,11 @@ static void finish(usb_infer_parser_t *parser, usb_infer_event_t *event, usb_inf
 static void scan(usb_infer_parser_t *parser, uint8_t byte)
 {
     parser->window = (parser->window << 8) | byte;
-    if (parser->window == MAGIC_IMAGE) {
+    if (parser->window == MAGIC_IMAGE || parser->window == MAGIC_IMAGE_V2) {
+        parser->include_logits = parser->window == MAGIC_IMAGE_V2;
         parser->state = USB_INFER_STATE_IMG_HEADER;
     } else if (parser->window == MAGIC_INFO) {
+        parser->include_logits = false;
         parser->state = USB_INFER_STATE_INFO_HEADER;
     } else {
         return;
@@ -122,6 +126,7 @@ size_t usb_infer_parser_feed(usb_infer_parser_t *parser, const uint8_t *data, si
     event->type = USB_INFER_EVENT_NONE;
     event->seq = 0;
     event->status = USB_INFER_STATUS_OK;
+    event->include_logits = false;
     while (used < len && event->type == USB_INFER_EVENT_NONE) {
         switch (parser->state) {
         case USB_INFER_STATE_SCAN:
@@ -172,6 +177,24 @@ void usb_infer_encode_error(uint8_t out[USB_INFER_RESULT_SIZE], uint32_t seq, us
     out[8] = (uint8_t)status;
 }
 
+void usb_infer_encode_result_v2(uint8_t out[USB_INFER_RESULT_V2_SIZE], uint32_t seq,
+                                const usb_infer_result_t *result)
+{
+    usb_infer_encode_result(out, seq, result);
+    out[3] = '2';
+    for (int i = 0; i < USB_INFER_NUM_CLASSES; ++i) {
+        put_f32(out + USB_INFER_RESULT_SIZE + 4 * i, result->logits[i]);
+    }
+}
+
+void usb_infer_encode_error_v2(uint8_t out[USB_INFER_RESULT_V2_SIZE], uint32_t seq,
+                               usb_infer_status_t status)
+{
+    memset(out, 0, USB_INFER_RESULT_V2_SIZE);
+    usb_infer_encode_error(out, seq, status);
+    out[3] = '2';
+}
+
 void usb_infer_encode_info(uint8_t out[USB_INFER_INFO_RESPONSE_SIZE], uint32_t seq,
                            uint32_t model_bytes, uint32_t model_crc32)
 {
@@ -182,4 +205,5 @@ void usb_infer_encode_info(uint8_t out[USB_INFER_INFO_RESPONSE_SIZE], uint32_t s
     put_le32(out + 12, model_bytes);
     put_le32(out + 16, model_crc32);
     out[20] = USB_INFER_NUM_CLASSES;
+    out[21] = USB_INFER_FEATURE_LOGITS;
 }

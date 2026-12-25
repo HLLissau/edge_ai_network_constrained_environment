@@ -150,6 +150,10 @@ try {
         $usbInferProtocol = Get-FirmwarePath 'edge\apps\usb_infer\components\usb_infer_protocol'
         Test-Host 'usb_infer_protocol' ($strict + @('-I', (Join-Path $usbInferProtocol 'include'),
             (Join-Path $usbInferProtocol 'tests\test_usb_infer_protocol.c'), (Join-Path $usbInferProtocol 'usb_infer_protocol.c')))
+        $usbInferModel = Get-FirmwarePath 'edge\apps\usb_infer\components\usb_infer_model'
+        Test-Host 'usb_infer_output_postprocess' ($strict + @('-I', (Join-Path $usbInferProtocol 'include'),
+            '-I', (Join-Path $usbInferModel 'include'), (Join-Path $usbInferModel 'tests\test_output_postprocess.c'),
+            (Join-Path $usbInferModel 'output_postprocess.c'), '-lm'))
 
         $uploadProtocol = Get-FirmwarePath 'edge\apps\lora_experiment\components\lora_exp_upload'
         Test-Host 'lora_upload_protocol' ($strict + @('-I', (Join-Path $uploadProtocol 'include'),

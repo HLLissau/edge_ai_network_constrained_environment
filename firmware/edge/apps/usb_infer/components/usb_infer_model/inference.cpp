@@ -5,6 +5,7 @@
 #include "image_preprocess.h"
 #include "inference.h"
 #include "models.h"
+#include "output_postprocess.h"
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
 
@@ -117,28 +118,7 @@ bool inference_run(const uint8_t *frame, usb_infer_result_t *result)
     }
     const int64_t invoked_us = esp_timer_get_time();
 
-    // The model ends in fully connected logits, not a softmax.
-    int largest_index = 0;
-    for (int i = 1; i < USB_INFER_NUM_CLASSES; ++i)
-    {
-        if (output->data.int8[i] > output->data.int8[largest_index])
-        {
-            largest_index = i;
-        }
-    }
-    const int largest = output->data.int8[largest_index];
-    float sum = 0.0f;
-    for (int i = 0; i < USB_INFER_NUM_CLASSES; ++i)
-    {
-        result->scores[i] = std::exp((static_cast<int>(output->data.int8[i]) - largest) *
-                                     output->params.scale);
-        sum += result->scores[i];
-    }
-    for (int i = 0; i < USB_INFER_NUM_CLASSES; ++i)
-    {
-        result->scores[i] /= sum;
-    }
-    result->top_class = static_cast<uint8_t>(largest_index);
+    usb_infer_postprocess(output->data.int8, output->params.scale, output->params.zero_point, result);
     result->preprocess_us = static_cast<uint32_t>(preprocessed_us - start_us);
     result->invoke_us = static_cast<uint32_t>(invoked_us - preprocessed_us);
     return true;

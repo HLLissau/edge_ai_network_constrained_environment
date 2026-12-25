@@ -70,24 +70,36 @@ static bool write_all(const uint8_t *data, size_t len)
 
 static void handle_event(const usb_infer_event_t *event)
 {
-    uint8_t response[USB_INFER_RESULT_SIZE];
-    size_t response_len = USB_INFER_RESULT_SIZE;
+    uint8_t response[USB_INFER_RESULT_V2_SIZE];
+    size_t response_len = event->include_logits ? USB_INFER_RESULT_V2_SIZE : USB_INFER_RESULT_SIZE;
 
     switch (event->type) {
     case USB_INFER_EVENT_IMAGE: {
         usb_infer_result_t result;
         if (inference_run(s_frame, &result)) {
-            usb_infer_encode_result(response, event->seq, &result);
+            if (event->include_logits) {
+                usb_infer_encode_result_v2(response, event->seq, &result);
+            } else {
+                usb_infer_encode_result(response, event->seq, &result);
+            }
             ESP_LOGI(TAG, "seq %" PRIu32 ": class %u, preprocess %" PRIu32 " us, invoke %" PRIu32 " us",
                      event->seq, (unsigned)result.top_class, result.preprocess_us, result.invoke_us);
         } else {
-            usb_infer_encode_error(response, event->seq, USB_INFER_STATUS_INFERENCE_FAILED);
+            if (event->include_logits) {
+                usb_infer_encode_error_v2(response, event->seq, USB_INFER_STATUS_INFERENCE_FAILED);
+            } else {
+                usb_infer_encode_error(response, event->seq, USB_INFER_STATUS_INFERENCE_FAILED);
+            }
             ESP_LOGE(TAG, "seq %" PRIu32 ": inference failed", event->seq);
         }
         break;
     }
     case USB_INFER_EVENT_REJECTED:
-        usb_infer_encode_error(response, event->seq, event->status);
+        if (event->include_logits) {
+            usb_infer_encode_error_v2(response, event->seq, event->status);
+        } else {
+            usb_infer_encode_error(response, event->seq, event->status);
+        }
         ESP_LOGW(TAG, "seq %" PRIu32 ": request rejected, status %d", event->seq, (int)event->status);
         break;
     case USB_INFER_EVENT_INFO:

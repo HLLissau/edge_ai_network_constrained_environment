@@ -15,6 +15,7 @@ idf_component_register(
     SRCS
         "inference.cpp"
         "image_preprocess.c"
+        "output_postprocess.c"
         "${model_source}"
     INCLUDE_DIRS "include"
     REQUIRES usb_infer_protocol

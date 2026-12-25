@@ -6,11 +6,13 @@
  * All integers are little-endian. Pure C: no ESP-IDF dependencies, no time source.
  *
  *   IMG1 request : "IMG1" | seq u32 | payload_len u32 | payload_crc32 u32 | payload
+ *   IMG2 request : same as IMG1, but requests logits as well as probabilities
  *   INF1 request : "INF1" | seq u32
  *   RES1 response: "RES1" | seq u32 | status u8 | top_class u8 | reserved u16 |
  *                  preprocess_us u32 | invoke_us u32 | scores float32[10]       (60 bytes)
+ *   RES2 response: RES1 fields with magic "RES2", then logits float32[10]      (100 bytes)
  *   NFO1 response: "NFO1" | seq u32 | frame_bytes u32 | model_bytes u32 |
- *                  model_crc32 u32 | num_classes u8 | reserved u8[3]            (24 bytes)
+ *                  model_crc32 u32 | num_classes u8 | features u8 | reserved u8[2] (24 bytes)
  */
 
 #include <stdbool.h>
@@ -30,7 +32,9 @@ extern "C" {
 #define USB_INFER_IMG_HEADER_SIZE 16
 #define USB_INFER_INFO_REQUEST_SIZE 8
 #define USB_INFER_RESULT_SIZE 60
+#define USB_INFER_RESULT_V2_SIZE 100
 #define USB_INFER_INFO_RESPONSE_SIZE 24
+#define USB_INFER_FEATURE_LOGITS 1
 
 /* A partial request is abandoned after this long without new bytes. */
 #define USB_INFER_IDLE_TIMEOUT_MS 2000
@@ -47,6 +51,7 @@ typedef struct {
     uint32_t preprocess_us;
     uint32_t invoke_us;
     float scores[USB_INFER_NUM_CLASSES];
+    float logits[USB_INFER_NUM_CLASSES];
 } usb_infer_result_t;
 
 /* Standard zlib CRC-32. Pass 0 to start, or the previous return value to continue. */
@@ -63,6 +68,7 @@ typedef struct {
     usb_infer_event_type_t type;
     uint32_t seq;
     usb_infer_status_t status;
+    bool include_logits;
 } usb_infer_event_t;
 
 typedef enum {
@@ -82,6 +88,7 @@ typedef struct {
     uint32_t expected_crc;
     uint32_t received;
     uint32_t crc;
+    bool include_logits;
 } usb_infer_parser_t;
 
 /* `frame` must hold USB_INFER_FRAME_BYTES; it receives the payload of an IMG1 request. */
@@ -108,6 +115,10 @@ void usb_infer_encode_result(uint8_t out[USB_INFER_RESULT_SIZE], uint32_t seq,
 /* Every field after the seq is zero except the status. */
 void usb_infer_encode_error(uint8_t out[USB_INFER_RESULT_SIZE], uint32_t seq,
                             usb_infer_status_t status);
+void usb_infer_encode_result_v2(uint8_t out[USB_INFER_RESULT_V2_SIZE], uint32_t seq,
+                                const usb_infer_result_t *result);
+void usb_infer_encode_error_v2(uint8_t out[USB_INFER_RESULT_V2_SIZE], uint32_t seq,
+                               usb_infer_status_t status);
 void usb_infer_encode_info(uint8_t out[USB_INFER_INFO_RESPONSE_SIZE], uint32_t seq,
                            uint32_t model_bytes, uint32_t model_crc32);
 

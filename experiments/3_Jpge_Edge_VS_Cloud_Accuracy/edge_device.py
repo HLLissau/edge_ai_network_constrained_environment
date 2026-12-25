@@ -6,12 +6,14 @@ All integers are little-endian.
 
 Requests
   IMG1: magic[4] | seq u32 | payload_len u32 | payload_crc32 u32, then payload_len bytes
+  IMG2: same layout as IMG1, requesting both probabilities and logits
   INF1: magic[4] | seq u32
 Responses
   RES1: magic | seq u32 | status u8 | top_class u8 | reserved u16 |
         preprocess_us u32 | invoke_us u32 | float32 scores[10]
+  RES2: RES1 fields followed by float32 logits[10]
   NFO1: magic | seq u32 | frame_bytes u32 | model_bytes u32 | model_crc32 u32 |
-        num_classes u8 | 3 pad bytes
+        num_classes u8 | features u8 | 2 pad bytes
 """
 
 from __future__ import annotations
@@ -25,14 +27,18 @@ FRAME_BYTES = 224 * 224 * 2
 NUM_CLASSES = 10
 
 FRAME_MAGIC = b"IMG1"
+FRAME_V2_MAGIC = b"IMG2"
 INFO_MAGIC = b"INF1"
 RESULT_MAGIC = b"RES1"
+RESULT_V2_MAGIC = b"RES2"
 DEVICE_INFO_MAGIC = b"NFO1"
+FEATURE_LOGITS = 1
 
 FRAME_HEADER = struct.Struct("<4sIII")
 INFO_REQUEST = struct.Struct("<4sI")
 RESULT = struct.Struct("<4sIBBHII10f")
-DEVICE_INFO = struct.Struct("<4sIIIIB3x")
+RESULT_V2 = struct.Struct("<4sIBBHII20f")
+DEVICE_INFO = struct.Struct("<4sIIIIBB2x")
 
 STATUS_OK = 0
 STATUS_BAD_LENGTH = 1
@@ -59,6 +65,7 @@ class DeviceInfo:
     model_bytes: int
     model_crc32: int
     num_classes: int
+    features: int = 0
 
 
 @dataclass(frozen=True)
@@ -69,12 +76,14 @@ class DeviceResult:
     preprocess_us: int
     invoke_us: int
     scores: tuple[float, ...]
+    logits: tuple[float, ...] | None = None
 
 
-def encode_frame_request(seq: int, frame: bytes) -> bytes:
+def encode_frame_request(seq: int, frame: bytes, *, include_logits: bool = False) -> bytes:
     if len(frame) != FRAME_BYTES:
         raise ValueError(f"Frame must be {FRAME_BYTES} bytes, got {len(frame)}")
-    return FRAME_HEADER.pack(FRAME_MAGIC, seq, len(frame), zlib.crc32(frame)) + frame
+    magic = FRAME_V2_MAGIC if include_logits else FRAME_MAGIC
+    return FRAME_HEADER.pack(magic, seq, len(frame), zlib.crc32(frame)) + frame
 
 
 def encode_info_request(seq: int) -> bytes:
@@ -82,17 +91,26 @@ def encode_info_request(seq: int) -> bytes:
 
 
 def parse_result(data: bytes) -> DeviceResult:
-    magic, seq, status, top_class, _, preprocess_us, invoke_us, *scores = RESULT.unpack(data)
-    if magic != RESULT_MAGIC:
+    magic = data[:4]
+    if magic == RESULT_MAGIC:
+        wire = RESULT
+    elif magic == RESULT_V2_MAGIC:
+        wire = RESULT_V2
+    else:
         raise EdgeDeviceError(f"Unexpected result magic {magic!r}")
-    return DeviceResult(seq, status, top_class, preprocess_us, invoke_us, tuple(scores))
+    if len(data) != wire.size:
+        raise EdgeDeviceError(f"Unexpected {magic!r} result length: {len(data)}")
+    _, seq, status, top_class, _, preprocess_us, invoke_us, *values = wire.unpack(data)
+    logits = tuple(values[NUM_CLASSES:]) if magic == RESULT_V2_MAGIC else None
+    return DeviceResult(seq, status, top_class, preprocess_us, invoke_us,
+                        tuple(values[:NUM_CLASSES]), logits)
 
 
 def parse_info(data: bytes) -> tuple[int, DeviceInfo]:
-    magic, seq, frame_bytes, model_bytes, model_crc32, num_classes = DEVICE_INFO.unpack(data)
+    magic, seq, frame_bytes, model_bytes, model_crc32, num_classes, features = DEVICE_INFO.unpack(data)
     if magic != DEVICE_INFO_MAGIC:
         raise EdgeDeviceError(f"Unexpected info magic {magic!r}")
-    return seq, DeviceInfo(frame_bytes, model_bytes, model_crc32, num_classes)
+    return seq, DeviceInfo(frame_bytes, model_bytes, model_crc32, num_classes, features)
 
 
 def model_identity(model_path: Path) -> tuple[int, int]:
@@ -140,16 +158,17 @@ class EdgeDevice:
             return parse_info(reply)[1]
         raise AssertionError("unreachable")
 
-    def infer(self, frame: bytes) -> DeviceResult:
+    def infer(self, frame: bytes, *, include_logits: bool = False) -> DeviceResult:
         seq = self._next_seq()
-        request = encode_frame_request(seq, frame)
+        request = encode_frame_request(seq, frame, include_logits=include_logits)
+        magic, wire = (RESULT_V2_MAGIC, RESULT_V2) if include_logits else (RESULT_MAGIC, RESULT)
         last_error = "no attempt made"
         for _ in range(self.attempts):
             self._flush_input()
             for start in range(0, len(request), WRITE_CHUNK):
                 self.serial.write(request[start:start + WRITE_CHUNK])
             try:
-                result = parse_result(self._read_record(RESULT_MAGIC, RESULT.size, seq))
+                result = parse_result(self._read_record(magic, wire.size, seq))
             except EdgeDeviceError as error:
                 last_error = str(error)
                 continue

@@ -29,6 +29,7 @@ Requests (host to device), each starting with a 4-byte ASCII magic:
 | Request | Layout | Size |
 | --- | --- | --- |
 | `IMG1` | `magic[4] \| seq u32 \| payload_len u32 \| payload_crc32 u32`, then `payload_len` bytes | 16 + payload |
+| `IMG2` | Same as `IMG1`, requesting probabilities and logits | 16 + payload |
 | `INF1` | `magic[4] \| seq u32` | 8 |
 
 Responses (device to host); `seq` echoes the request:
@@ -36,16 +37,19 @@ Responses (device to host); `seq` echoes the request:
 | Response | Layout | Size |
 | --- | --- | --- |
 | `RES1` | `magic[4] \| seq u32 \| status u8 \| top_class u8 \| reserved u16 (=0) \| preprocess_us u32 \| invoke_us u32 \| scores float32[10]` | 60 |
-| `NFO1` | `magic[4] \| seq u32 \| frame_bytes u32 (=100352) \| model_bytes u32 \| model_crc32 u32 \| num_classes u8 \| reserved u8[3] (=0)` | 24 |
+| `RES2` | `RES1` fields with magic `RES2`, followed by `logits float32[10]` | 100 |
+| `NFO1` | `magic[4] \| seq u32 \| frame_bytes u32 (=100352) \| model_bytes u32 \| model_crc32 u32 \| num_classes u8 \| features u8 \| reserved u8[2] (=0)` | 24 |
 
-`RES1.status`: 0 OK, 1 BAD_LENGTH (`payload_len != 100352`), 2 BAD_CRC,
+`IMG1` receives `RES1`; `IMG2` receives `RES2`. Status: 0 OK, 1 BAD_LENGTH (`payload_len != 100352`), 2 BAD_CRC,
 3 INFERENCE_FAILED. For any non-OK status every field after `seq` is zero.
 `scores` are the softmax probabilities, `top_class` is the argmax (the first index wins
 ties), `preprocess_us` is the RGB565 to int8 conversion and `invoke_us` the TFLite-Micro
-`Invoke()`, both measured on the device.
+`Invoke()`, both measured on the device. `logits` are the dequantized model outputs:
+`(int8_value - output_zero_point) * output_scale`, before softmax.
 
 `INF1` returns the size and CRC-32 of the exact `.tflite` bytes embedded in the
-firmware, so the host can check which model it is talking to.
+firmware, so the host can check which model it is talking to. Feature bit 0 indicates
+support for `IMG2`/`RES2`; older firmware reports zero in this reserved byte.
 
 Behaviour the host can rely on:
 
@@ -106,7 +110,7 @@ the protocol.
 
 ## Use from Experiment 3
 
-The host side opens CDC port 1, optionally sends `INF1` to confirm `model_crc32`, then for
-each test image sends an `IMG1` request with the 100352-byte big-endian RGB565 frame and
-reads the 60-byte `RES1`. `top_class` and `scores` are the on-device prediction;
-`preprocess_us` and `invoke_us` are the on-device latencies.
+The host opens CDC port 1 and sends `INF1` to confirm the model CRC and `IMG2` support.
+For each image it sends the 100352-byte RGB565 frame in an `IMG2` request and reads
+the 100-byte `RES2`. Rebuild and flash this firmware before using the updated runner;
+older firmware cannot provide logits. Legacy `IMG1`/`RES1` clients remain supported.

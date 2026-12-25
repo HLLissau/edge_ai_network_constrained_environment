@@ -92,6 +92,7 @@ class DeviceEdgeModel:
         self.info = info
         self.names = names
         self.timings: list[tuple[int, int]] = []
+        self.logits: list[list[float]] = []
 
     @classmethod
     def connect(cls, port: str, spec: EdgeModelSpec, prompt=input, names: list[str] | None = None) -> "DeviceEdgeModel":
@@ -115,6 +116,10 @@ class DeviceEdgeModel:
             if info.frame_bytes != edge_device.FRAME_BYTES or info.num_classes != len(names):
                 device.close()
                 raise ValueError(f"Board reports frame {info.frame_bytes} B / {info.num_classes} classes; expected {edge_device.FRAME_BYTES} B / {len(names)}")
+            if not info.features & edge_device.FEATURE_LOGITS:
+                device.close()
+                raise edge_device.EdgeDeviceError(
+                    "The board firmware does not support logits; rebuild and flash the current usb_infer firmware")
             if (info.model_bytes, info.model_crc32) == (size, crc):
                 return cls(device, info, names)
             device.close()
@@ -126,10 +131,13 @@ class DeviceEdgeModel:
             )
 
     def predict(self, frame: bytes) -> tuple[str, list[float]]:
-        result = self.device.infer(frame)
+        result = self.device.infer(frame, include_logits=True)
         if result.top_class >= len(self.names):
             raise edge_device.EdgeDeviceError(f"Device returned class index {result.top_class}")
+        if result.logits is None or not np.isfinite(result.logits).all() or not np.isfinite(result.scores).all():
+            raise edge_device.EdgeDeviceError("Device returned missing or non-finite logits or probabilities")
         self.timings.append((result.preprocess_us, result.invoke_us))
+        self.logits.append(list(result.logits))
         return self.names[result.top_class], list(result.scores)
 
     def close(self) -> None:
@@ -249,6 +257,7 @@ class EdgeRun:
     predictions: list[tuple[str, list[float]]]
     metadata: dict
     timings_us: list[tuple[int, int]] | None  # per-image (preprocess, invoke) when run on a board
+    logits: list[list[float]] | None = None
 
 
 def run_edge_model(spec: EdgeModelSpec, frames: list[bytes], device_port: str | None, threads: int,
@@ -277,20 +286,30 @@ def run_edge_model(spec: EdgeModelSpec, frames: list[bytes], device_port: str | 
     metadata.update(
         backend="usb_infer board", port=device_port, board_model_bytes=edge.info.model_bytes,
         board_model_crc32=f"{edge.info.model_crc32:08x}",
+        score_format="softmax probabilities", logits_format="dequantized model output",
+        frame_hash="SHA-256 of the uploaded RGB565 frame",
         mean_preprocess_ms=float(np.mean([t[0] for t in timings])) / 1000,
         mean_invoke_ms=float(np.mean([t[1] for t in timings])) / 1000,
     )
     edge.close()
-    return EdgeRun(predictions, metadata, timings)
+    return EdgeRun(predictions, metadata, timings, list(edge.logits))
 
 
-def annotate_edge_run(run: EdgeRun, records: list[dict], metric: dict) -> None:
+def annotate_edge_run(run: EdgeRun, records: list[dict], metric: dict,
+                      frames: list[bytes], names: list[str]) -> None:
     """Add the backend and, for a board, the per-image latency to an edge variant's records and metric row."""
     if run.timings_us is None:
         metric["Backend"] = "desktop_emulation"
         return
-    for record, (preprocess_us, invoke_us) in zip(records, run.timings_us):
+    if run.logits is None or len(records) != len(run.timings_us) or len(records) != len(run.logits) or len(records) != len(frames):
+        raise ValueError("Device result, logit, timing, and frame counts must match")
+    for record, (preprocess_us, invoke_us), logits, frame in zip(records, run.timings_us, run.logits, frames):
+        if len(logits) != len(names):
+            raise ValueError("Device logits must match the configured classes")
         record["device_preprocess_us"], record["device_invoke_us"] = preprocess_us, invoke_us
+        record["logits"] = dict(zip(names, logits))
+        record["probabilities"] = dict(record["scores"])
+        record["frame_sha256"] = hashlib.sha256(frame).hexdigest()
     metric["Backend"] = "device"
     metric["MeanPreprocessMs"] = run.metadata["mean_preprocess_ms"]
     metric["MeanInvokeMs"] = run.metadata["mean_invoke_ms"]
@@ -418,7 +437,7 @@ def main() -> None:
         variant = "edge_raw" if spec.slug == "edge" else f"edge_{spec.slug}_raw"
         edge_records = records_for(samples, run.predictions, raw_sizes, names)
         metric = summarize(variant, spec.name, None, edge_records)
-        annotate_edge_run(run, edge_records, metric)
+        annotate_edge_run(run, edge_records, metric, frames, names)
         (results_dir / f"{variant}.json").write_text(json.dumps(edge_records, indent=1), encoding="utf-8")
         metrics.append(metric)
         edge_metadata.append(run.metadata)

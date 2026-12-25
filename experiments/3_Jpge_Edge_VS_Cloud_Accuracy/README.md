@@ -87,8 +87,14 @@ checks that the flashed model's size and CRC match `--edge-model` and asks you
 to flash the right one otherwise, so run one model per flash. `metrics.csv`
 gains `Backend` (`device` or `desktop_emulation`) and the board's mean
 `MeanPreprocessMs` / `MeanInvokeMs`. The `usb_infer` firmware has no LoRa and
-no image-transfer code; it exists only for this measurement. The device path
-has not yet been validated on hardware.
+no image-transfer code; it exists only for this measurement.
+
+Rebuild and flash the current `usb_infer` firmware before running: the updated
+protocol returns both dequantized logits and softmax probabilities. Device
+result records save these in `logits` and `probabilities`; `scores` retains
+the probabilities for compatibility. Each record also includes `frame_sha256`,
+the SHA-256 of the uploaded RGB565 frame. Older device runs contain probabilities
+only; their missing logits and frame hashes cannot be recovered from those runs.
 
 Each model gets its own accuracy row and 95% Wilson confidence interval.
 Use `--model` and `--config` for the older single-model command, or pass

@@ -104,13 +104,18 @@ static void test_golden_vectors(void)
                                          0x00, 0x88, 0x01, 0x00, 0x26, 0x39, 0xf4, 0xcb};
     static const uint8_t info_request[] = {0x49, 0x4e, 0x46, 0x31, 0x09, 0x00, 0x00, 0x00};
     static const uint8_t info_response[] = {0x4e, 0x46, 0x4f, 0x31, 0x09, 0x00, 0x00, 0x00, 0x00, 0x88, 0x01, 0x00,
-                                            0x18, 0x7d, 0x0f, 0x00, 0xef, 0xbe, 0xad, 0xde, 0x0a, 0x00, 0x00, 0x00};
+                                            0x18, 0x7d, 0x0f, 0x00, 0xef, 0xbe, 0xad, 0xde, 0x0a, 0x01, 0x00, 0x00};
     static const uint8_t result_ok[] = {
         0x52, 0x45, 0x53, 0x31, 0x05, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x88, 0xf5, 0x04, 0x00,
         0x20, 0x29, 0x1b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x80, 0x3e,
         0x00, 0x00, 0x00, 0x3e, 0x00, 0x00, 0x80, 0x3d, 0x00, 0x00, 0x00, 0x3d, 0x00, 0x00, 0x80, 0x3c,
         0x00, 0x00, 0x00, 0x3c, 0x00, 0x00, 0x80, 0x3b, 0x00, 0x00, 0x00, 0x3b};
-    uint8_t out[USB_INFER_RESULT_SIZE];
+    static const uint8_t logits_wire[] = {
+        0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3f,
+        0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x3f,
+        0x00, 0x00, 0x00, 0xbf, 0x00, 0x00, 0x80, 0x40, 0x00, 0x00, 0x00, 0x41,
+        0x00, 0x00, 0x00, 0xc1};
+    uint8_t out[USB_INFER_RESULT_V2_SIZE];
 
     CHECK(USB_INFER_FRAME_BYTES == 100352);
     CHECK(sizeof(result_ok) == USB_INFER_RESULT_SIZE);
@@ -128,13 +133,47 @@ static void test_golden_vectors(void)
         .preprocess_us = 325000,
         .invoke_us = 1780000,
         .scores = {0.0f, 0.5f, 0.25f, 0.125f, 0.0625f, 0.03125f, 0.015625f, 0.0078125f, 0.00390625f, 0.001953125f},
+        .logits = {-1.0f, 0.0f, 1.0f, 2.0f, -2.0f, 0.5f, -0.5f, 4.0f, 8.0f, -8.0f},
     };
     usb_infer_encode_result(out, 5, &result);
     CHECK(memcmp(out, result_ok, sizeof(result_ok)) == 0);
 
+    usb_infer_encode_result_v2(out, 5, &result);
+    CHECK(memcmp(out, "RES2", 4) == 0);
+    CHECK(memcmp(out + 4, result_ok + 4, sizeof(result_ok) - 4) == 0);
+    CHECK(memcmp(out + USB_INFER_RESULT_SIZE, logits_wire, sizeof(logits_wire)) == 0);
+
     uint8_t expected_error[USB_INFER_RESULT_SIZE] = {'R', 'E', 'S', '1', 6, 0, 0, 0, USB_INFER_STATUS_BAD_CRC};
     usb_infer_encode_error(out, 6, USB_INFER_STATUS_BAD_CRC);
     CHECK(memcmp(out, expected_error, sizeof(expected_error)) == 0);
+    uint8_t expected_error_v2[USB_INFER_RESULT_V2_SIZE] = {'R', 'E', 'S', '2', 6, 0, 0, 0, USB_INFER_STATUS_BAD_CRC};
+    usb_infer_encode_error_v2(out, 6, USB_INFER_STATUS_BAD_CRC);
+    CHECK(memcmp(out, expected_error_v2, sizeof(expected_error_v2)) == 0);
+}
+
+static void test_v2_requests(void)
+{
+    usb_infer_parser_t parser;
+    events_t events;
+
+    make_payload(7);
+    make_img_request(10, 0);
+    request[3] = '2';
+    new_parser(&parser, &events);
+    feed(&parser, request, IMG_REQUEST_SIZE, 17, &events);
+    CHECK(event_is(&events, 0, USB_INFER_EVENT_IMAGE, 10, USB_INFER_STATUS_OK));
+    CHECK(events.events[0].include_logits);
+
+    make_img_request(11, 1);
+    request[3] = '2';
+    feed(&parser, request, IMG_REQUEST_SIZE, 512, &events);
+    CHECK(event_is(&events, 1, USB_INFER_EVENT_REJECTED, 11, USB_INFER_STATUS_BAD_CRC));
+    CHECK(events.events[1].include_logits);
+
+    make_img_request(12, 0);
+    feed(&parser, request, IMG_REQUEST_SIZE, 512, &events);
+    CHECK(event_is(&events, 2, USB_INFER_EVENT_IMAGE, 12, USB_INFER_STATUS_OK));
+    CHECK(!events.events[2].include_logits);
 }
 
 static void test_image_request_any_chunking(void)
@@ -227,7 +266,7 @@ static void test_garbage_before_magic(void)
 
 static void test_wrong_magic_is_skipped(void)
 {
-    static const uint8_t wrong[] = {'I', 'M', 'G', '2', 1, 0, 0, 0, 'X', 'N', 'F', '1', 2, 0, 0, 0, 'i', 'n', 'f', '1'};
+    static const uint8_t wrong[] = {'I', 'M', 'G', '3', 1, 0, 0, 0, 'X', 'N', 'F', '1', 2, 0, 0, 0, 'i', 'n', 'f', '1'};
     uint8_t info[USB_INFER_INFO_REQUEST_SIZE];
     usb_infer_parser_t parser;
     events_t events;
@@ -351,6 +390,7 @@ int main(void)
 {
     test_crc32();
     test_golden_vectors();
+    test_v2_requests();
     test_image_request_any_chunking();
     test_split_chunks();
     test_info_request();
