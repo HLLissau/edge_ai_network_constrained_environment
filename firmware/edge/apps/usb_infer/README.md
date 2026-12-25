@@ -76,7 +76,9 @@ converted to `models_generated.c` in the build directory and is regenerated when
 cd firmware\edge\apps\usb_infer
 idf.py --preset usb_infer build
 # another model, for example MobileNetV4 small:
-idf.py --preset usb_infer "-DUSB_INFER_MODEL=C:/DTU/Masters/ImageWoofTraining/gen/mnv4_small/imagewoof_model.tflite" build
+$repoRoot = (git rev-parse --show-toplevel).Trim()
+$model = Join-Path $repoRoot 'ImageWoofTraining\gen\mnv4_small\imagewoof_model.tflite'
+idf.py --preset usb_infer "-DUSB_INFER_MODEL=$model" build
 ```
 
 Models must take an int8 `[1,3,224,224]` input and return int8 `[1,10]` logits. The

@@ -115,7 +115,8 @@ stored in the repository; pass it with `USB_INFER_MODEL` (absolute path):
 
 ```bash
 cd firmware/edge/apps/usb_infer
-idf.py --preset usb_infer "-DUSB_INFER_MODEL=C:/DTU/Masters/ImageWoofTraining/gen/mnv4_small/imagewoof_model.tflite" build
+model_path="$(cd ../../../../ImageWoofTraining/gen/mnv4_small && pwd)/imagewoof_model.tflite"
+idf.py --preset usb_infer "-DUSB_INFER_MODEL=${model_path}" build
 ```
 
 Without `USB_INFER_MODEL` it embeds `ImageWoofTraining/gen/imagewoof_model.tflite`.
