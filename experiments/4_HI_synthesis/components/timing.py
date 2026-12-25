@@ -1,4 +1,4 @@
-"""Derive timing parameters from the experiment 5 transfer measurements."""
+"""Derive timing parameters from the experiment 1 transfer measurements."""
 
 from __future__ import annotations
 

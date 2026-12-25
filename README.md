@@ -91,15 +91,15 @@ cloud outputs. The Keras cloud model must have one float32 NHWC
 or `probabilities` (nonnegative values summing to one). Custom Keras layers
 must be loadable by Keras without additional custom objects.
 
-Experiments 2–4 support `--input`; Experiments 2–3 also support edge model
-overrides. Experiment 1 supports `--input` too. Explicit CLI values override
+Experiments 1, 2, 3 and 5 support `--input`; Experiment 3 also supports edge
+model overrides. Explicit CLI values override
 settings, with effective paths recorded in metadata. Experiment 3's frame
 remains 224×224 RGB565. The desktop edge interpreter supports different class
 counts, but `--edge-device` still requires the existing ten-class firmware.
 Training and firmware configuration are not yet generalized.
 
 Each runner writes under its own `experiments/<profile>/<run>` directory
-(Experiments 1–3) or `output/<profile>/<run>` directory (Experiment 4 and
+(Experiments 1–3) or `output/<profile>/<run>` directory (Experiment 5 and
 comparison). Without `--run`, a unique run name is generated. Pass
 `--run NAME` to choose a new name; an existing name is rejected. Pass
 `--settings PATH` to select settings or `--output PATH` to
@@ -107,7 +107,7 @@ write to an explicit directory, including when resuming a JPEG AI cache.
 `--run` and `--output` cannot be combined. New runs save the selected profile
 as `settings.json`; run-specific overrides are recorded in experiment metadata
 where available. A reused output directory must have compatible settings.
-Explicit output paths can overwrite existing results, except in Experiment 1,
+Explicit output paths can overwrite existing results, except in Experiment 2,
 which requires a fresh directory. Legacy schema-1 profile
 files still use the current default dataset and models.
 
@@ -115,41 +115,31 @@ Existing local ImageWoof results were moved under the `imagewoof` profile,
 without changing their contents. They may lack settings snapshots, and paths
 inside historical metadata still refer to their original locations.
 
-### 1. Compression Experiment 1
+### 1. LoRa Transfer Timing
+
+Uploads ImageWoof frames to the edge device and measures RAW and JPEG
+transfers over LoRa. It requires both boards; see the
+[Experiment 1 README](experiments/1_LoRa_Transfer_Timing/README.md).
+
+```powershell
+python experiments\1_LoRa_Transfer_Timing\run_experiment.py --edge-port COM7 --bridge-port COM9 --limit-per-class 1 --run sf7-pilot
+```
+
+### 2. JPEG Compression vs. Remote Accuracy
 Measures how JPEG quality affects ImageWoof classification accuracy by evaluating the same dataset across quality levels and comparing the degradation curve against baseline model performance.
 
 #### Compile and run
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/requirements.txt
-Set-Location experiments\1_Jpeg_Compression_VS_Accuracy_Laptop
+python -m pip install -r experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/requirements.txt
+Set-Location experiments\2_Jpeg_Compression_VS_Accuracy_Laptop
 python run_experiment.py --run my-run
 python plot_comparison.py --output experiments\imagewoof\my-run
 ```
 
-This experiment writes its outputs under `experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/experiments/` and produces metrics and plots for the JPEG-quality sweep.
+This experiment writes its outputs under `experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/experiments/` and produces metrics and plots for the JPEG-quality sweep.
 
-### 2. Compression Experiment 2
-Runs a quantized TensorFlow Lite ImageWoof model on the laptop to evaluate JPEG-quality degradation. It evaluates the full holdout set and supports smoke checks with a limited subset.
-
-#### Compile and run
-```powershell
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/requirements.txt
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py
-```
-
-For a smaller sanity check:
-```powershell
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py --limit-per-class 1 --qualities 95 50 10 --run my-smoke
-```
-
-To regenerate plots:
-```powershell
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py --output experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/imagewoof/my-smoke
-```
-
-### 3. Compression Experiment 3
+### 3. Edge vs. JPEG-Compressed Remote Accuracy
 Compares JPEG-compressed cloud inference against edge-device inference using the same device-style frame.
 
 #### Prerequisite
@@ -160,7 +150,7 @@ The edge model must exist before this experiment runs:
 The actual export path is:
 1. train the ImageWoof checkpoint with `ImageWoofTraining/main.py`
 2. export the int8 TFLite model with `ImageWoofTraining/export_tflite.py`
-3. run Experiment 1 to create JPEGs and cloud predictions, then pass that run to Experiment 3
+3. run Experiment 2 to create JPEGs and cloud predictions, then pass that run to Experiment 3
 
 Linux/macOS:
 ```bash
@@ -171,8 +161,8 @@ python -m pip install -r requirements-export.txt
 python main.py
 python export_tflite.py
 cd ..
-python experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/run_experiment.py --run my-run
-python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --experiment1 experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/experiments/imagewoof/my-run
+python experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/run_experiment.py --run my-run
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --experiment2 experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/experiments/imagewoof/my-run
 ```
 
 PowerShell on Windows:
@@ -184,8 +174,8 @@ python -m pip install -r requirements-export.txt
 python main.py
 python export_tflite.py
 cd ..
-python experiments\1_Jpeg_Compression_VS_Accuracy_Laptop\run_experiment.py --run my-run
-python experiments\3_Jpge_Edge_VS_Cloud_Accuracy\run_experiment.py --experiment1 experiments\1_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run
+python experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\run_experiment.py --run my-run
+python experiments\3_Jpge_Edge_VS_Cloud_Accuracy\run_experiment.py --experiment2 experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run
 ```
 
 #### Quick smoke test
@@ -195,8 +185,8 @@ source ../.venv/bin/activate
 IMAGEWOOF_EPOCHS=1 IMAGEWOOF_DISTILLATION_WEIGHT=0 IMAGEWOOF_BATCH_SIZE=64 IMAGEWOOF_PARALLEL_CALLS=8 python main.py
 python export_tflite.py
 cd ..
-python experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/run_experiment.py --limit-per-class 1 --qualities 90 10 --run my-smoke-input
-python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --experiment1 experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/experiments/imagewoof/my-smoke-input --limit-per-class 1 --qualities 90 10 --run my-smoke
+python experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/run_experiment.py --limit-per-class 1 --qualities 90 10 --run my-smoke-input
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --experiment2 experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/experiments/imagewoof/my-smoke-input --limit-per-class 1 --qualities 90 10 --run my-smoke
 ```
 
 To redraw the saved results plots:
@@ -207,7 +197,23 @@ python experiments\compare_experiments\plot_results.py --output experiments\3_Jp
 To compare saved Experiment 3 and JPEG AI results, including paired statistics,
 see [compare_experiments](experiments/compare_experiments/README.md).
 
-### 4. ImageWoof ResNet-50 Classifier
+### 4. HI Synthesis
+
+Simulates offloading using Experiment 3 predictions and Experiment 1 timing
+measurements; see the [HI synthesis README](experiments/4_HI_synthesis/README.md).
+
+### 5. JPEG AI Compression
+
+Evaluates JPEG AI compression and remote classification; see the
+[JPEG AI README](experiments/5_Jpeg_AI_Compression_VS_Accuracy_Laptop/README.md).
+
+### Legacy laptop edge-model experiment
+
+The former Experiment 2 is retained in
+[legacy_Jpeg_Compression_VS_Accuracy_Edge_Model](experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/README.md),
+including its locally generated results.
+
+### ImageWoof ResNet-50 Classifier
 Uses an ImageNet-pretrained ResNet-50 model and restricts the output to the ten ImageWoof dog-breed classes for local classification and quick evaluation of single images.
 
 #### Compile and run
@@ -220,17 +226,6 @@ python classify.py "C:\path\to\image.jpg"
 Optional top-k prediction selection:
 ```powershell
 python classify.py "C:\path\to\image.jpg" --top 5
-```
-
-### 5. LoRa Transfer Timing
-Uploads ImageWoof frames from the laptop to the edge `lora_experiment` firmware. The
-edge sends each frame over LoRa as RAW and as JPEG at a sweep of qualities. The run
-records the time spent on encoding, airtime, duty-cycle waits, ACKs, reassembly and
-USB forwarding at the `bridge_v2` receiver. It needs both boards connected to the
-laptop; see the [Experiment 5 README](experiments/5_LoRa_Transfer_Timing/README.md).
-
-```powershell
-python experiments\5_LoRa_Transfer_Timing\run_experiment.py --edge-port COM7 --bridge-port COM9 --limit-per-class 1 --run sf7-pilot
 ```
 
 ## Repository layout

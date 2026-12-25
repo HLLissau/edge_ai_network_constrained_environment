@@ -1,4 +1,4 @@
-"""Experiment 5: laptop-uploaded ImageWoof frames sent edge -> bridge over LoRa, with timings.
+"""Experiment 1: laptop-uploaded ImageWoof frames sent edge -> bridge over LoRa, with timings.
 
 One laptop is connected to both boards. For every validation image the runner
 uploads the 224x224 big-endian RGB565 frame (ImageWoofTraining/frames.py) to the

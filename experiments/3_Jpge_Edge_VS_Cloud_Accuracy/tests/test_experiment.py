@@ -31,7 +31,7 @@ def random_rgb(height, width, seed=0):
 
 
 def run_experiment1(dataset, output, qualities, settings=None):
-    command = [sys.executable, str(ROOT / "experiments" / "1_Jpeg_Compression_VS_Accuracy_Laptop" / "run_experiment.py"),
+    command = [sys.executable, str(ROOT / "experiments" / "2_Jpeg_Compression_VS_Accuracy_Laptop" / "run_experiment.py"),
                "--input", str(dataset), "--output", str(output), "--qualities", *map(str, qualities)]
     if settings is not None:
         command.extend(["--settings", str(settings)])
@@ -49,7 +49,7 @@ def test_rgb565_pack_is_big_endian_and_unpack_replicates_bits():
 
 
 def test_frames_match_previous_edge_preprocessing():
-    sys.path.insert(0, str(ROOT / "experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model"))
+    sys.path.insert(0, str(ROOT / "experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model"))
     from batch_classify import prepare_image
 
     for size in [(320, 240), (240, 320), (500, 320)]:
@@ -256,10 +256,11 @@ def test_end_to_end(tmp_path):
         Image.fromarray(random_rgb(240, 320, index)).save(folder / f"ILSVRC2012_val_{index}.JPEG")
         Image.fromarray(random_rgb(320, 240, index + 50)).save(folder / f"{synset}_{index}.JPEG")
     output = tmp_path / "output"
-    source = tmp_path / "experiment1"
+    source = tmp_path / "old-experiment"
     run_experiment1(dataset, source, [90, 10])
+    source = source.rename(tmp_path / "moved-experiment")
     arguments = ["run_experiment", "--input", str(dataset), "--output", str(output), "--limit-per-class", "2",
-                 "--experiment1", str(source), "--qualities", "90", "10", "--keep-jpeg", "--threads", "2",
+                 "--experiment2", str(source), "--qualities", "90", "10", "--keep-jpeg", "--threads", "2",
                  "--edge-model", f"custom-cnn={run_experiment.DEFAULT_MODEL}",
                  "--edge-config", f"custom-cnn={run_experiment.DEFAULT_CONFIG}",
                  "--edge-model", f"mobile-test={run_experiment.DEFAULT_MODEL}"]
@@ -293,8 +294,10 @@ def test_end_to_end(tmp_path):
     source_record = next(r for r in experiment1_records if Path(r["image"]).stem == jpeg.stem)
     assert record["prediction"] == source_record["prediction"]
     assert record["scores"] == {p["label"]: p["probability"] for p in source_record["top_predictions"]}
-    assert jpeg.read_bytes() == Path(source_record["image"]).read_bytes()
+    old_jpeg = Path(source_record["image"])
+    assert jpeg.read_bytes() == (source / "compressed" / "quality_10" / old_jpeg.parent.name / old_jpeg.name).read_bytes()
     metadata = json.loads((output / "metadata.json").read_text())
+    assert metadata["experiment2"] == metadata["experiment1"] == str(source.resolve())
     assert metadata["frame"]["raw_bytes"] == 100352
     assert len(metadata["edge_models"]) == 2
     assert metadata["edge_models"][0]["input_shape"][-2:] == [224, 224]

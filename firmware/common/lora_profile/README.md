@@ -101,7 +101,7 @@ forwarding an image, the bridge sends an LR forward report (type 7, payload
 `forward_us`, `forwarded_bytes`, big-endian) on the same USB port. The radio driver
 accumulates airtime, TX-busy and duty-wait counters for these measurements. TX completion is polled every 20 ms (two FreeRTOS ticks), so TX-busy exceeds the calculated
 airtime. See
-[Experiment 5](../../../experiments/5_LoRa_Transfer_Timing/README.md) for the exact
+[Experiment 1](../../../experiments/1_LoRa_Transfer_Timing/README.md) for the exact
 definitions and the laptop upload path.
 
 ## Host validation

@@ -1,4 +1,4 @@
-# JPEG AI compression and laptop inference
+# Experiment 5: JPEG AI compression and laptop inference
 
 This experiment compresses images with JPEG AI at selected target bitrates,
 decodes them and runs the configured laptop inference model. The default is
@@ -18,8 +18,8 @@ Git and Git LFS. From the repository root:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\requirements.txt
-powershell -ExecutionPolicy Bypass -File experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\setup_jpeg_ai.ps1
+python -m pip install -r experiments\5_Jpeg_AI_Compression_VS_Accuracy_Laptop\requirements.txt
+powershell -ExecutionPolicy Bypass -File experiments\5_Jpeg_AI_Compression_VS_Accuracy_Laptop\setup_jpeg_ai.ps1
 ```
 
 The setup downloads the reference software and its model weights and pulls
@@ -30,7 +30,7 @@ disk space.
 ## Run
 
 ```powershell
-python experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\run_comparison.py `
+python experiments\5_Jpeg_AI_Compression_VS_Accuracy_Laptop\run_comparison.py `
   --jpeg-ai-bpp 0.04 0.08 0.16 `
   --limit-per-class 1 `
   --run my-smoke
@@ -45,7 +45,7 @@ are evaluated once.
 To target the mean JPEG size for every quality in a saved Experiment 3 run:
 
 ```powershell
-python experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\run_comparison.py `
+python experiments\5_Jpeg_AI_Compression_VS_Accuracy_Laptop\run_comparison.py `
   --experiment3-metrics experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\imagewoof\matched_frames\metrics.csv `
   --run my-matched-mean
 ```
@@ -84,10 +84,10 @@ the same images and targets, then pass the first run's cache with
 `--jpeg-ai-cache`. This avoids encoding again:
 
 ```powershell
-python experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\run_comparison.py `
+python experiments\5_Jpeg_AI_Compression_VS_Accuracy_Laptop\run_comparison.py `
   --settings experiments\settings\imagewoof_convnext_tiny.json `
-  --output experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\imagewoof_convnext_tiny\full_val_under1 `
-  --jpeg-ai-cache experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\imagewoof\full_val_under1\jpeg_ai `
+  --output experiments\5_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\imagewoof_convnext_tiny\full_val_under1 `
+  --jpeg-ai-cache experiments\5_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\imagewoof\full_val_under1\jpeg_ai `
   --jpeg-ai-bpp 0.05 0.08 ...
 ```
 
@@ -116,5 +116,5 @@ its training set, so its accuracy may be optimistic.
 Run the focused tests with:
 
 ```powershell
-python -m pytest experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\tests -q
+python -m pytest experiments\5_Jpeg_AI_Compression_VS_Accuracy_Laptop\tests -q
 ```

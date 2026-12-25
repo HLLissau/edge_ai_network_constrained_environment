@@ -1,4 +1,4 @@
-# Experiment 5: LoRa transfer timing with laptop-uploaded frames
+# Experiment 1: LoRa transfer timing with laptop-uploaded frames
 
 The laptop uploads ImageWoof validation frames to the edge board over USB. The edge
 sends each frame over LoRa to the bridge, and the runner records where the time goes:
@@ -51,15 +51,15 @@ counts 1–33 send a final partial batch, and 34 sends a full batch. To opt in t
 batches, set `LORA_CAMERA_RESULT_BATCH_CAPTURE_COUNT` to 34 in `idf.py menuconfig`
 under “LoRa experiment profile”. Storage is bounded to one 34-entry batch; the image
 sweep uses the final captured frame. The USB-upload path continues to send the original
-single type-1 result and `LOC1` report; batching does not replace the Experiment 5
+single type-1 result and `LOC1` report; batching does not replace the Experiment 1
 sweep protocol. While a camera experiment is running, uploads are refused with BUSY and
 the runner retries.
 
 ## Run
 
 ```powershell
-python -m pip install -r experiments\5_LoRa_Transfer_Timing\requirements.txt
-python experiments\5_LoRa_Transfer_Timing\run_experiment.py --edge-port COM7 --bridge-port COM9 `
+python -m pip install -r experiments\1_LoRa_Transfer_Timing\requirements.txt
+python experiments\1_LoRa_Transfer_Timing\run_experiment.py --edge-port COM7 --bridge-port COM9 `
     --limit-per-class 1 --run sf7-pilot
 ```
 
@@ -82,7 +82,7 @@ wait once that budget is spent. RAW is 412 fragments, about 41 s of airtime at S
 image, without duty waits. After that, throughput is limited to 5.4 s of airtime per
 minute, so each SF12 RAW image adds about 2.5 hours.
 
-Output goes to `experiments/5_LoRa_Transfer_Timing/experiments/<profile>/<run>/`.
+Output goes to `experiments/1_LoRa_Transfer_Timing/experiments/<profile>/<run>/`.
 
 ## Outputs
 
@@ -155,7 +155,7 @@ and
 ## Tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest experiments\5_LoRa_Transfer_Timing\tests
+.\.venv\Scripts\python.exe -m pytest experiments\1_LoRa_Transfer_Timing\tests
 ```
 
 The tests use the firmware's golden bytes and fake serial ports. They have not been

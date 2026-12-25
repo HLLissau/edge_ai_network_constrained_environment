@@ -127,11 +127,11 @@ size and latency come from the same inputs.
 ### E1 – Accuracy (ImageWoof holdout, 3,929 images)
 
 - Local model: int8 TFLite, **71.88%** on original images
-  ([metrics](../experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/jpeg_degradation/metrics.csv)).
+  ([metrics](../experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/jpeg_degradation/metrics.csv)).
   Note: these saved results are from the 320×240-input model; current `main`
   documents a 224×224 model.
 - Remote proxy: ImageNet ResNet-50 restricted to the 10 classes, run locally
-  ([metrics](../experiments/1_Jpeg_Compression_VS_Accuracy_Laptop/experiments/jpeg_degradation/metrics.csv)).
+  ([metrics](../experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/experiments/jpeg_degradation/metrics.csv)).
   Quality 6: **77.70%**; quality 5: **69.81%**.
 - Crossover against the local uncompressed baseline lies between qualities 6 and 5.
   Pillow encoder, `optimize=True`; mean quality-6 size is about 3,132 bytes.

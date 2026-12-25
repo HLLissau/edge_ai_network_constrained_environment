@@ -28,28 +28,33 @@ The default
 edge model is `ImageWoofTraining/gen/imagewoof_model.tflite`; its config is
 `ImageWoofTraining/gen/export_config.json`.
 
-First run [Experiment 1](../1_Jpeg_Compression_VS_Accuracy_Laptop/README.md) to
+First run [Experiment 2](../2_Jpeg_Compression_VS_Accuracy_Laptop/README.md) to
 produce the JPEGs and cloud predictions. Experiment 3 requires that completed
 run; it does not re-encode or reclassify the JPEGs. The model should have been
 trained and exported with RGB565 input
 (`IMAGEWOOF_RGB565=true`). The run records each model's hash and config in
 `metadata.json`.
 
+The former `--experiment1` option remains available as an alias for
+`--experiment2`. Saved metadata retains the legacy `experiment1` key alongside
+`experiment2`. JPEG predictions from a moved run are matched using their paths
+within that run and checked against the saved image hashes.
+
 ## How to run
 
-Run the default model on all samples and qualities in the Experiment 1 run:
+Run the default model on all samples and qualities in the Experiment 2 run:
 
 ```powershell
 python experiments\3_Jpge_Edge_VS_Cloud_Accuracy\run_experiment.py `
-  --experiment1 experiments\1_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run
+  --experiment2 experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run
 ```
 
 For a quick check, use one image from each class and two JPEG qualities:
-First make an Experiment 1 run with `--limit-per-class 1 --qualities 90 10`.
+First make an Experiment 2 run with `--limit-per-class 1 --qualities 90 10`.
 
 ```powershell
 python experiments\3_Jpge_Edge_VS_Cloud_Accuracy\run_experiment.py `
-  --experiment1 experiments\1_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run `
+  --experiment2 experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run `
   --limit-per-class 1 --qualities 90 10 `
   --run my-smoke
 ```
@@ -60,7 +65,7 @@ use `--edge-config NAME=PATH` when a config has a different name:
 
 ```powershell
 python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
-  --experiment1 experiments\1_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run `
+  --experiment2 experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run `
   --edge-model custom-cnn=ImageWoofTraining/gen/imagewoof_model_custom_rgb565_224.tflite `
   --edge-config custom-cnn=ImageWoofTraining/gen/export_config_rgb565_224.json `
   --edge-model mobilenetv2-050=ImageWoofTraining/gen/mnv2_050/imagewoof_model.tflite `
@@ -76,7 +81,7 @@ which is which in Device Manager (COM8 below is only an example):
 
 ```powershell
 python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
-  --experiment1 experiments\1_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run `
+  --experiment2 experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run `
   --edge-model mobilenetv2-050=ImageWoofTraining/gen/mnv2_050/imagewoof_model.tflite `
   --edge-device COM8
 ```
@@ -99,7 +104,7 @@ only; their missing logits and frame hashes cannot be recovered from those runs.
 Each model gets its own accuracy row and 95% Wilson confidence interval.
 Use `--model` and `--config` for the older single-model command, or pass
 `--input`, `--output`, `--threads`, and `--keep-jpeg` to adjust the run.
-`--qualities` selects a subset present in Experiment 1; `--keep-jpeg` copies
+`--qualities` selects a subset present in Experiment 2; `--keep-jpeg` copies
 those JPEGs into this run. The dataset, class and cloud settings must match.
 Frame, JPEG and prediction-file hashes are checked before use, so changes fail
 explicitly instead of silently pairing stale results.
@@ -117,11 +122,11 @@ by default; see the [output profile instructions](../../README.md#experiment-set
   window (sigma 1.5) averaged over RGB ([image_metrics.py](image_metrics.py)).
   Per-image `psnr` and `ssim` are saved in `results/cloud_q<quality>.json`.
 - `results/` has per-image predictions for each model and JPEG quality.
-- `metadata.json` records the source Experiment 1 run, dataset, model hashes,
+- `metadata.json` records the source Experiment 2 run, dataset, model hashes,
   frame details, encoder source digest and decoder version.
 
-Experiment 4 can read `metrics.csv` to use the mean JPEG sizes as JPEG AI
-bitrate targets; see its [instructions](../4_Jpeg_AI_Compression_VS_Accuracy_Laptop/README.md).
+Experiment 5 can read `metrics.csv` to use the mean JPEG sizes as JPEG AI
+bitrate targets; see its [instructions](../5_Jpeg_AI_Compression_VS_Accuracy_Laptop/README.md).
 For paired comparisons and plots against JPEG AI, use
 [`compare_experiments`](../compare_experiments/README.md). The experiment
 itself does not calculate cross-variant comparisons or generate plots.

@@ -2,20 +2,20 @@
 
 Compare Experiment 3's edge, raw cloud and jpge results with the standalone
 JPEG AI experiment. This tool only reads saved results: it does not run models,
-compression, Docker or device firmware. Experiments 1 and 2 have different
-preprocessing and are not included.
+compression, Docker or device firmware. It does not directly compare standalone
+Experiment 2 or the legacy laptop edge-model experiment.
 
 ## Run
 
 Run [Experiment 3](../3_Jpge_Edge_VS_Cloud_Accuracy/README.md) and
-[JPEG AI](../4_Jpeg_AI_Compression_VS_Accuracy_Laptop/README.md) first, ideally on the same images.
+[JPEG AI](../5_Jpeg_AI_Compression_VS_Accuracy_Laptop/README.md) first, ideally on the same images.
 From the repository root:
 
 ```powershell
 python -m pip install -r experiments\compare_experiments\requirements.txt
 python experiments\compare_experiments\compare_results.py `
   --experiment3 experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\imagewoof\matched_frames `
-  --jpeg-ai experiments\4_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\imagewoof\my-matched-mean `
+  --jpeg-ai experiments\5_Jpeg_AI_Compression_VS_Accuracy_Laptop\output\imagewoof\my-matched-mean `
   --run my-comparison
 ```
 

@@ -54,7 +54,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--source", type=Path, default=DEFAULT_EDGE_RUN,
                         help="Experiment 3 run containing results/")
     result.add_argument("--timing-runs", nargs="+", type=Path, default=DEFAULT_TIMING_RUNS,
-                        help="Experiment 5 timing calibration directories (default: SF7 runs)")
+                        help="Experiment 1 timing calibration directories (default: SF7 runs)")
     result.add_argument("--output", type=Path, help="New output directory")
     result.add_argument("--count", type=int, help="Number of images (default: all)")
     result.add_argument("--workers", type=int, default=DEFAULT_WORKERS,

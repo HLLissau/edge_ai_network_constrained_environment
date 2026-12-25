@@ -6,22 +6,17 @@
   },
   "Evaluation_settings": {
     "train_fraction": 0.8,
-    "split_seed": 42
+    "split_seed": 42,
+    "validation_runs": 10
   },
   "Decision_settings": {
     "sweep": true,
     "decisions": [
-      "components.decisions:ThresholdDecision",
-      "components.decisions:LinearBudgetDecision",
-      "components.decisions:ExponentialBudgetDecision",
-      "components.decisions:GreedyBudgetDecision",
-      "components.expected_gain:ExpectedGainDecision",
-      "components.expected_gain:LinearWithGainDecision",
-      "components.expected_gain:ExponentialWithGainDecision"
+      "components.decisions:ExponentialBudgetDecision"
     ],
     "threshold_max": [0.97,0.98,0.99,1],
     "thresholds": [ 0.6, 0.7, 0.8,0.85,0.88,0.89, 0.9, 0.91, 0.92, 0.93,0.94, 0.941228, 0.95, 0.96],
-    "curvature": [ 1.0, 2.0, 3.0],
+    "curvature": [1.0,2.0,3.0,4.0,5.0],
     "qualities": [
       "raw", 100, 95, 90, 80, 70, 60, 50, 40, 30, 20,
       15
@@ -45,9 +40,9 @@
   "Input_sources": {
     "source": "..\\3_Jpge_Edge_VS_Cloud_Accuracy\\experiments\\imagewoof\\exp3-20261210-113620",
     "timing_runs": [
-      "..\\5_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-1perclass",
-      "..\\5_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-repeat1",
-      "..\\5_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-repeat2"
+      "..\\1_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-1perclass",
+      "..\\1_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-repeat1",
+      "..\\1_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-repeat2"
     ]
   },
   "Output_settings": {

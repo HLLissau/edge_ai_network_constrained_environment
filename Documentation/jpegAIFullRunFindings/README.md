@@ -131,7 +131,7 @@ All 70,722 jobs have non-empty metadata, bitstream and reconstruction files.
 The underlying runs are under:
 
 - `experiments/3_Jpge_Edge_VS_Cloud_Accuracy/experiments/<profile>/full_val_fidelity`
-- `experiments/4_Jpeg_AI_Compression_VS_Accuracy_Laptop/output/<profile>/full_val_under1`
+- `experiments/5_Jpeg_AI_Compression_VS_Accuracy_Laptop/output/<profile>/full_val_under1`
 - `experiments/compare_experiments/output/<profile>/full_val_under1`
 
 Profiles are `imagewoof` (ResNet50) and `imagewoof_convnext_tiny`. The second

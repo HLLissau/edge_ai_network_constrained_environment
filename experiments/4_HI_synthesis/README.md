@@ -1,14 +1,14 @@
-# Experiment 6: HI synthesis
+# Experiment 4: HI synthesis
 
 Replays experiment 3 edge/cloud predictions and simulates confidence-based
-offloading over LoRa, using experiment 5 timing measurements. No inference or
+offloading over LoRa, using experiment 1 timing measurements. No inference or
 radio traffic runs here; the default edge predictions are desktop TFLite results.
 
 ## Run
 
 ```powershell
-python experiments\6_HI_synthesis\run_experiment.py
-python experiments\6_HI_synthesis\run_experiment.py --sweep `
+python experiments\4_HI_synthesis\run_experiment.py
+python experiments\4_HI_synthesis\run_experiment.py --sweep `
     --thresholds 0.8 0.9 0.941228 0.99 --qualities raw 90 50 15
 ```
 
@@ -20,7 +20,7 @@ For a compact comparison of all seven policies, use
 [small_configurations.json](small_configurations.json):
 
 ```powershell
-python experiments\6_HI_synthesis\run_experiment.py --config experiments\6_HI_synthesis\small_configurations.json
+python experiments\4_HI_synthesis\run_experiment.py --config experiments\4_HI_synthesis\small_configurations.json
 ```
 
 It tests a small settings grid, then seven frozen validation winners.
@@ -229,7 +229,7 @@ policies normalize against the configured capacity. Settings and derived budget
 values are saved in `config.json` and reports. Protocol byte sizes and the refill
 period remain fixed.
 
-Experiment 5 processing, ACK-wait/timeout and turnaround measurements are still
+Experiment 1 processing, ACK-wait/timeout and turnaround measurements are still
 used as calibration; changing SF/BW does not create new hardware measurements.
 Actual ACK airtime is always a lower bound on successful packet turnaround.
 Other profiles are synthetic estimates; select appropriate `timing_runs` if
@@ -238,7 +238,7 @@ configured `error_rate`, not an RF propagation model.
 
 `--sweep` tests each threshold-quality combination with the same shuffled image
 order and seed. Default qualities are raw, 90, 80, 70, 60, 50, 40, 30, 20 and 15.
-Override sources with `--source` (experiment 3) and `--timing-runs` (experiment 5).
+Override sources with `--source` (experiment 3) and `--timing-runs` (experiment 1).
 
 ### Budget-adaptive policies
 
@@ -257,7 +257,7 @@ configurations fails before creating output. Fixed-policy cutoffs are unaffected
 by `threshold_max`, and fixed runs are not duplicated for each upper bound.
 
 ```powershell
-python experiments\6_HI_synthesis\run_experiment.py --sweep `
+python experiments\4_HI_synthesis\run_experiment.py --sweep `
     --decision components.decisions:ExponentialBudgetDecision `
     --thresholds 0.95 0.975 0.99 --curvature 3 --qualities 50 30 15
 ```
@@ -303,7 +303,7 @@ Equal scores use the configured quality order. Raw softmax is a binning feature,
 true label nor its cloud prediction is consulted during selection.
 
 ```powershell
-python experiments\6_HI_synthesis\run_experiment.py --sweep `
+python experiments\4_HI_synthesis\run_experiment.py --sweep `
     --train-fraction 0.8 --validation-runs 10 `
     --decision components.expected_gain:ExpectedGainDecision `
     --qualities 15 20 30 40 50 60 80 100 raw --gain-bins 10
@@ -350,8 +350,8 @@ logic stays in [expected_gain.py](components/expected_gain.py); the simulator
 only executes the selected quality through its generic policy interface.
 
 ```powershell
-python experiments\6_HI_synthesis\run_experiment.py `
-    --config experiments\6_HI_synthesis\small_configurations.json `
+python experiments\4_HI_synthesis\run_experiment.py `
+    --config experiments\4_HI_synthesis\small_configurations.json `
     --decisions components.expected_gain:LinearWithGainDecision components.expected_gain:ExponentialWithGainDecision
 ```
 
@@ -377,14 +377,14 @@ since it is independent of threshold. The bundled `all_configurations.json`
 includes this policy.
 
 ```powershell
-python experiments\6_HI_synthesis\run_experiment.py --sweep `
+python experiments\4_HI_synthesis\run_experiment.py --sweep `
     --decision components.decisions:GreedyBudgetDecision --qualities 50 30 15
 ```
 
 ### Compare algorithms
 
 ```powershell
-python experiments\6_HI_synthesis\run_experiment.py --sweep `
+python experiments\4_HI_synthesis\run_experiment.py --sweep `
     --decisions components.decisions:ThresholdDecision components.decisions:LinearBudgetDecision components.decisions:ExponentialBudgetDecision components.decisions:GreedyBudgetDecision `
     --thresholds 0.95 0.975 0.99 --qualities 50 30 15
 ```
@@ -531,5 +531,5 @@ entry point, input JSON and documentation. Legacy built-in identifiers
 output metadata uses the package-qualified identifiers.
 
 ```powershell
-python -m pytest -q experiments\6_HI_synthesis\tests
+python -m pytest -q experiments\4_HI_synthesis\tests
 ```

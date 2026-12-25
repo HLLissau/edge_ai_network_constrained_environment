@@ -35,9 +35,9 @@
   "Input_sources": {
     "source": "..\\3_Jpge_Edge_VS_Cloud_Accuracy\\experiments\\imagewoof\\exp3-20261210-113620",
     "timing_runs": [
-      "..\\5_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-1perclass",
-      "..\\5_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-repeat1",
-      "..\\5_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-repeat2"
+      "..\\1_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-1perclass",
+      "..\\1_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-repeat1",
+      "..\\1_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-repeat2"
     ]
   },
   "Output_settings": {

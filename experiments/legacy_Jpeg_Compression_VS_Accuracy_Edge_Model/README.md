@@ -1,4 +1,7 @@
-# Embedded ImageWoof CNN JPEG Experiment
+# Legacy Embedded ImageWoof CNN JPEG Experiment
+
+This is the former Experiment 2, retained with its local results and as a
+dependency of Experiment 3's desktop inference mode.
 
 Runs a TensorFlow Lite edge model on a laptop. The default model is
 `ImageWoofTraining/gen/imagewoof_model.tflite`.
@@ -10,14 +13,14 @@ From the repository root, using the shared Python 3.12 environment:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/requirements.txt
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py
+python -m pip install -r experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/requirements.txt
+python experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py
 ```
 
 Validated with TensorFlow 2.20 and 2.21.
 
 The default evaluates **all 3,929 holdout images** from `data/imagewoof2-320/val`.
-It uses experiment 1's quality sweep:
+It uses the original remote compression experiment's quality sweep:
 95, 90, 80, 70, 60, 50, 40, 30, 20, 15, 10, 9, 8, 7, 6, 5, 4, 3, 2.
 This makes 78,580 inference calls, including the original-image baseline.
 Paths are relative to the script location.
@@ -25,7 +28,7 @@ Paths are relative to the script location.
 Quick check with one image from each class:
 
 ```powershell
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py --limit-per-class 1 --qualities 95 50 10 --run my-smoke
+python experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/run_experiment.py --limit-per-class 1 --qualities 95 50 10 --run my-smoke
 ```
 
 Use `--settings` for the dataset, ordered classes and edge model; see the
@@ -79,14 +82,14 @@ Unreadable images and unknown classes fail the run.
 Regenerate or display plots:
 
 ```powershell
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py --output experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/imagewoof/my-smoke
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py --output experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/imagewoof/my-smoke --show
+python experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py --output experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/imagewoof/my-smoke
+python experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py --output experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/imagewoof/my-smoke --show
 ```
 
 Standalone inference without JPEG re-encoding:
 
 ```powershell
-python experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/batch_classify.py --output predictions.json
+python experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/batch_classify.py --output predictions.json
 ```
 
 ## Tests
@@ -96,5 +99,5 @@ labelled images, and temporary output directories. No hardware is needed.
 
 ```powershell
 python -m pip install pytest pytest-cov
-python -m pytest experiments/2_Jpeg_Compression_VS_Accuracy_Edge_Model/tests -o addopts="" --cov=batch_classify --cov=run_experiment --cov=plot_comparison --cov-report=term-missing --cov-fail-under=80
+python -m pytest experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/tests -o addopts="" --cov=batch_classify --cov=run_experiment --cov=plot_comparison --cov-report=term-missing --cov-fail-under=80
 ```

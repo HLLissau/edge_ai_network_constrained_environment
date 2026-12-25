@@ -87,4 +87,4 @@ ImageWoofTraining/.env
 ImageWoofTraining/gen/
 
 # Generated HI synthesis experiment runs
-/experiments/6_HI_synthesis/experiments/
+/experiments/4_HI_synthesis/experiments/
