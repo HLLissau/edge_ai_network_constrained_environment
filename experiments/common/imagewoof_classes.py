@@ -1,4 +1,4 @@
-"""Historical ImageWoof-to-ImageNet mapping used by legacy results."""
+"""Historical ImageWoof-to-ImageNet mapping shared by experiment tools."""
 
 IMAGEWOOF_CLASSES = (
     (155, "n02086240", "Shih-Tzu"),

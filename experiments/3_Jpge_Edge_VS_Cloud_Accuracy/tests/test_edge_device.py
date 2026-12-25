@@ -79,7 +79,7 @@ class FakeSerial:
         pass
 
 
-def test_edge_backend_requires_device_port_or_explicit_desktop_opt_in():
+def test_edge_backend_requires_device_port():
     parser = argparse.ArgumentParser()
     run_experiment.add_edge_arguments(parser)
     with pytest.raises(SystemExit):
@@ -88,10 +88,10 @@ def test_edge_backend_requires_device_port_or_explicit_desktop_opt_in():
         parser.parse_args(["--edge-device", " "])
     with pytest.raises(SystemExit):
         parser.parse_args(["--edge-device", "COM_TEST", "--desktop-emulation"])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--edge-device", "COM_TEST", "--threads", "1"])
     device = parser.parse_args(["--edge-device", "COM_TEST"])
-    assert device.edge_device == "COM_TEST" and not device.desktop_emulation
-    desktop = parser.parse_args(["--desktop-emulation"])
-    assert desktop.edge_device is None and desktop.desktop_emulation
+    assert device.edge_device == "COM_TEST"
 
 
 def test_golden_vectors_match_the_documented_wire_format():
@@ -242,7 +242,7 @@ def test_device_run_preserves_both_outputs_and_metadata(tmp_path):
     ]))
     frame = bytes(edge_device.FRAME_BYTES)
     with patch.object(run_experiment.edge_device, "EdgeDevice", return_value=board):
-        run = run_experiment.run_edge_model(spec, [frame], "COM_TEST", 1)
+        run = run_experiment.run_edge_model(spec, [frame], "COM_TEST")
     records = run_experiment.records_for([(tmp_path / "image.jpg", "dog")], run.predictions, [len(frame)])
     metric = {}
     run_experiment.annotate_edge_run(run, records, metric, [frame], run_experiment.BREEDS)

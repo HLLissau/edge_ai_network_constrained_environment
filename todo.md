@@ -16,7 +16,6 @@ On-device (MobileNetV2-0.5, 160 MHz, arena in PSRAM, 50 images): 44/50 correct, 
 
 - [x] Add one horizontal edge-accuracy line per model (custom CNN, MobileNetV2-0.5, MobileNetV4-small) instead of the single "Edge int8 CNN" line.
   - [x] `experiments/compare_experiments/plot_results.py` (previously in Experiment 3).
-  - [x] `experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/plot_comparison.py`.
   - [x] `experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/plot_comparison.py`.
 - [x] Make `run_experiment.py` (exp. 3) accept several edge models (e.g. `--edge-model name=path.tflite` repeated) so each gets its own accuracy row and CI.
 - [x] Re-run experiment 3 (~25 min per model) and regenerate the figures.
@@ -26,7 +25,7 @@ On-device (MobileNetV2-0.5, 160 MHz, arena in PSRAM, 50 images): 44/50 correct, 
 
 - [ ] Flash each model in turn (custom CNN, MobileNetV2-0.5, MobileNetV4-small) and run the same fixed holdout subset (≥ 50 images, 5 per class, fixed seed) via the USB CDC upload port (COM8) while reading the log port (COM9).
   - Tooling is ready (not yet run on hardware): flash `firmware/edge/apps/usb_infer` with `-DUSB_INFER_MODEL=<model>` and run Experiment 3 with `--edge-device <protocol COM port>`. The board returns the scores and the `preprocess_us` / `invoke_us` timings in the reply, so no log parsing is needed; the arena use is still on the log port at boot.
-  - Check that the board's accuracy matches the desktop emulation.
+  - Compare the board's accuracy with saved offline evaluation results.
 - [ ] Sweep CPU frequency (160 vs. 240 MHz, `CONFIG_ESP32S3_DEFAULT_CPU_FREQ_MHZ`).
 - [ ] Optionally compare tensor arena in PSRAM vs. internal RAM where it fits.
 - [ ] Turn the ad-hoc benchmark script into `laptop/tools/edge_benchmark/` (CSV output + plot of accuracy vs. latency, Pareto front).

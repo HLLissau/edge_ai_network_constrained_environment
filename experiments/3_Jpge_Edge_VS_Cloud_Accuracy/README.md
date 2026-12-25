@@ -74,8 +74,7 @@ python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
   --edge-device COM8
 ```
 
-Edge inference runs on the board by default and requires `--edge-device PORT`;
-there is no automatic desktop fallback. Flash
+Edge inference runs on the board and requires `--edge-device PORT`. Flash
 [`firmware/edge/apps/usb_infer`](../../firmware/edge/apps/usb_infer/README.md)
 with the model and pass the board's protocol serial port. The board shows two
 COM ports; the protocol is on CDC port 1 and the other one is the log, so check
@@ -88,14 +87,11 @@ python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
   --edge-device COM8
 ```
 
-For an explicitly requested laptop-only run, use `--desktop-emulation` instead
-of `--edge-device`. `--threads` controls that interpreter.
-
 The laptop sends each raw RGB565 frame over USB (CRC-checked), the board runs
 preprocessing and inference, and the softmax result comes back. The client
 checks that the flashed model's size and CRC match `--edge-model` and asks you
 to flash the right one otherwise, so run one model per flash. `metrics.csv`
-gains `Backend` (`device` or `desktop_emulation`) and the board's mean
+gains `Backend` (`device`) and the board's mean
 `MeanPreprocessMs` / `MeanInvokeMs`. The `usb_infer` firmware has no LoRa and
 no image-transfer code; it exists only for this measurement.
 
@@ -108,7 +104,7 @@ only; their missing logits and frame hashes cannot be recovered from those runs.
 
 Each model gets its own accuracy row and 95% Wilson confidence interval.
 Use `--model` and `--config` for the older single-model command, or pass
-`--input`, `--output`, `--threads`, and `--keep-jpeg` to adjust the run.
+`--input`, `--output`, and `--keep-jpeg` to adjust the run.
 `--qualities` selects a subset present in Experiment 2; `--keep-jpeg` copies
 those JPEGs into this run. The dataset, class and cloud settings must match.
 Frame, JPEG and prediction-file hashes are checked before use, so changes fail
@@ -162,7 +158,7 @@ not required by Experiment 4.
   optimistic. The 162 ImageNet validation images provide a smaller
   cross-check.
 - Dataset frames use Pillow's resize path; camera frames use the firmware's
-  bilinear resizer. Desktop TFLite can also differ from TFLite Micro on the device.
+  bilinear resizer.
 - Optional image-quality calculations decode JPEGs with Pillow. This is an accuracy comparison, not a
   live cloud or network test, and it does not measure transfer time or energy.
 

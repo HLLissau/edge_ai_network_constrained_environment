@@ -46,6 +46,10 @@ Camera frame → edge model inference → encoded result payload → LoRa transm
 
 ## Experiments
 
+Shared experiment code lives in [`experiments/common`](experiments/common);
+editable profiles remain in `experiments/settings`. Comparison and legacy
+tools remain separate from the numbered experiments.
+
 ### Experiment settings and output profiles
 
 The experiment runners and comparison runner use
@@ -101,9 +105,8 @@ must be loadable by Keras without additional custom objects.
 Experiments 1, 2, 3 and 5 support `--input`; Experiment 3 also supports edge
 model overrides. Explicit CLI values override
 settings, with effective paths recorded in metadata. Experiment 3's frame
-remains 224×224 RGB565. The desktop edge interpreter supports different class
-counts with `--desktop-emulation`; the default device path requires
-`--edge-device PORT` and the existing ten-class firmware.
+remains 224×224 RGB565. Edge inference requires `--edge-device PORT`
+and the existing ten-class firmware.
 Training and firmware configuration are not yet generalized.
 
 Each runner writes under its own `experiments/<profile>/<run>` directory
@@ -214,12 +217,6 @@ measurements; see the [HI synthesis README](experiments/4_HI_synthesis/README.md
 
 Evaluates JPEG AI compression and remote classification; see the
 [JPEG AI README](experiments/5_Jpeg_AI_Compression_VS_Accuracy_Laptop/README.md).
-
-### Legacy laptop edge-model experiment
-
-The former Experiment 2 is retained in
-[legacy_Jpeg_Compression_VS_Accuracy_Edge_Model](experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/README.md),
-including its locally generated results.
 
 ### ImageWoof ResNet-50 Classifier
 Uses an ImageNet-pretrained ResNet-50 model and restricts the output to the ten ImageWoof dog-breed classes for local classification and quick evaluation of single images.

@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "experiments"))
-from experiment_settings import DEFAULT_SETTINGS, effective_settings, setting_path  # noqa: E402
+from common.experiment_settings import DEFAULT_SETTINGS, effective_settings, setting_path  # noqa: E402
 
 EDGE_BASELINES = [
     ("Custom CNN", 0.734),

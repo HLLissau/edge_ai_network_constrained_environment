@@ -6,8 +6,8 @@ import hashlib
 
 import numpy as np
 
-from experiment_settings import class_names, setting_path
-from imagewoof_resnet50.imagewoof_classes import IMAGEWOOF_CLASSES
+from .experiment_settings import class_names, setting_path
+from .imagewoof_classes import IMAGEWOOF_CLASSES
 
 
 def cloud_identity(settings: dict) -> dict:

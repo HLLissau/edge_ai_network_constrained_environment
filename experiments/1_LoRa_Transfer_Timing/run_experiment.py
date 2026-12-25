@@ -32,7 +32,7 @@ for path in (HERE, ROOT / "ImageWoofTraining", ROOT / "experiments"):
         sys.path.insert(0, str(path))
 
 from frames import model_frame, pack_rgb565_be  # noqa: E402
-from experiment_settings import (DEFAULT_SETTINGS, add_output_arguments, class_names, discover_samples,
+from common.experiment_settings import (DEFAULT_SETTINGS, add_output_arguments, class_names, discover_samples,
                                  effective_settings, prepare_output, setting_path)  # noqa: E402
 import lora_link  # noqa: E402
 
@@ -464,7 +464,7 @@ def run_with_ports(args, settings, input_dir, samples, output, rows, local_rows,
     classifier = None
     if not args.skip_cloud and pending:
         if classifier_factory is None:
-            from cloud_classifier import CloudClassifier
+            from common.cloud_classifier import CloudClassifier
             classifier_factory = CloudClassifier
         classifier = classifier_factory(1, settings)
         classifier.predict([np.zeros((FRAME_SIZE, FRAME_SIZE, 3), dtype=np.uint8)])  # keep warm-up out of timings

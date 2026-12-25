@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "experiments"))
 
 import jpeg_ai_codec  # noqa: E402
 import run_experiment as exp3  # noqa: E402
-from experiment_settings import add_output_arguments, class_names, effective_settings, prepare_output, setting_path  # noqa: E402
+from common.experiment_settings import add_output_arguments, class_names, effective_settings, prepare_output, setting_path  # noqa: E402
 from image_metrics import add_fidelity  # noqa: E402
 from jpeg_ai_codec import Job, JpegAiCodec  # noqa: E402
 

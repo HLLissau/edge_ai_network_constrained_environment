@@ -16,9 +16,9 @@ from PIL import __version__ as pillow_version
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "experiments"))
-from experiment_settings import add_output_arguments, discover_samples, effective_settings, prepare_output, setting_path  # noqa: E402
-from cloud_classifier import cloud_identity  # noqa: E402
-from edge_frames import FRAME_SIZE, make_frame  # noqa: E402
+from common.experiment_settings import add_output_arguments, discover_samples, effective_settings, prepare_output, setting_path  # noqa: E402
+from common.cloud_classifier import cloud_identity  # noqa: E402
+from common.edge_frames import FRAME_SIZE, make_frame  # noqa: E402
 import jpge_codec  # noqa: E402
 
 OUTPUT_BASE = HERE / "experiments"

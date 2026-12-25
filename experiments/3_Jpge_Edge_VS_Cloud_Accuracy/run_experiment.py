@@ -19,17 +19,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-for path in (ROOT / "ImageWoofTraining", ROOT / "experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model", ROOT / "experiments"):
+for path in (ROOT / "ImageWoofTraining", ROOT / "experiments"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from frames import unpack_rgb565_be  # noqa: E402
-from edge_frames import FRAME_SIZE, make_frame  # noqa: E402
-from experiment_settings import (DEFAULT_SETTINGS, add_output_arguments, class_names,
+from common.edge_frames import FRAME_SIZE, make_frame  # noqa: E402
+from common.experiment_settings import (DEFAULT_SETTINGS, add_output_arguments, class_names,
                                  discover_samples as discover_configured_samples, effective_settings,
                                  prepare_output, setting_path)  # noqa: E402
 import edge_device  # noqa: E402
@@ -46,24 +44,6 @@ BREEDS = class_names(DEFAULTS)
 
 def discover_samples(directory: Path, settings: dict | None = None) -> list[tuple[Path, str]]:
     return discover_configured_samples(directory, settings or effective_settings(DEFAULT_SETTINGS))
-
-
-class EdgeModel:
-    def __init__(self, model_path: Path, config_path: Path, threads: int, names: list[str] | None = None):
-        from batch_classify import ImageWoofInterpreter
-
-        self.interpreter = ImageWoofInterpreter(model_path, config_path, threads)
-        self.names = BREEDS if names is None else names
-        if self.interpreter.class_names != self.names:
-            raise ValueError("Edge model class order differs from settings")
-        if (self.interpreter.width, self.interpreter.height) != (FRAME_SIZE, FRAME_SIZE):
-            raise ValueError("Edge model input must be the 224x224 device frame")
-
-    def predict(self, frame: bytes) -> tuple[str, list[float]]:
-        rgb = unpack_rgb565_be(frame, FRAME_SIZE, FRAME_SIZE)
-        ranked = self.interpreter.predict(Image.fromarray(rgb))
-        scores = {item["breed"]: item["score"] for item in ranked}
-        return ranked[0]["breed"], [scores[name] for name in self.names]
 
 
 @dataclass(frozen=True)
@@ -208,14 +188,10 @@ def add_edge_arguments(parser: argparse.ArgumentParser) -> None:
         "--edge-config", action="append", default=[], metavar="NAME=PATH",
         type=named_path, help="Override the export config for a named --edge-model",
     )
-    backend = parser.add_mutually_exclusive_group(required=True)
-    backend.add_argument(
-        "--edge-device", metavar="PORT", type=serial_port,
+    parser.add_argument(
+        "--edge-device", metavar="PORT", type=serial_port, required=True,
         help="Run on the usb_infer board using its protocol port (CDC 1, not the console/log port)",
     )
-    backend.add_argument("--desktop-emulation", action="store_true",
-                         help="Explicitly opt in to desktop TFLite emulation instead of the device")
-    parser.add_argument("--threads", type=positive_integer, default=4, help="TFLite threads for the desktop emulation")
 
 
 def resolve_edge_models(parser: argparse.ArgumentParser, args: argparse.Namespace, settings: dict) -> list[EdgeModelSpec]:
@@ -254,17 +230,15 @@ def resolve_edge_models(parser: argparse.ArgumentParser, args: argparse.Namespac
 class EdgeRun:
     predictions: list[tuple[str, list[float]]]
     metadata: dict
-    timings_us: list[tuple[int, int]] | None  # per-image (preprocess, invoke) when run on a board
-    logits: list[list[float]] | None = None
+    timings_us: list[tuple[int, int]]
+    logits: list[list[float]]
 
 
-def run_edge_model(spec: EdgeModelSpec, frames: list[bytes], device_port: str | None, threads: int,
+def run_edge_model(spec: EdgeModelSpec, frames: list[bytes], device_port: str,
                    names: list[str] | None = None) -> EdgeRun:
-    """Classify every frame with one edge model, on a usb_infer board if `device_port` is given."""
-    on_device = device_port is not None
-    print(f"Edge model {spec.name} on RAW frames ({'on device' if on_device else 'desktop emulation'})...", flush=True)
-    edge = (DeviceEdgeModel.connect(device_port, spec, names=names) if on_device else
-            EdgeModel(spec.model_path, spec.config_path, threads, names))
+    """Classify every frame with one edge model on a usb_infer board."""
+    print(f"Edge model {spec.name} on RAW frames (on device)...", flush=True)
+    edge = DeviceEdgeModel.connect(device_port, spec, names=names)
     predictions = []
     for index, frame in enumerate(frames, 1):
         predictions.append(edge.predict(frame))
@@ -277,9 +251,6 @@ def run_edge_model(spec: EdgeModelSpec, frames: list[bytes], device_port: str | 
         "config": str(spec.config_path.resolve()),
         "trained_with_rgb565": json.loads(spec.config_path.read_text(encoding="utf-8")).get("rgb565"),
     }
-    if not on_device:
-        metadata.update(backend="desktop TFLite emulation", input_shape=edge.interpreter.input["shape"].tolist())
-        return EdgeRun(predictions, metadata, None)
     timings = list(edge.timings)
     metadata.update(
         backend="usb_infer board", port=device_port, board_model_bytes=edge.info.model_bytes,
@@ -295,11 +266,8 @@ def run_edge_model(spec: EdgeModelSpec, frames: list[bytes], device_port: str | 
 
 def annotate_edge_run(run: EdgeRun, records: list[dict], metric: dict,
                       frames: list[bytes], names: list[str]) -> None:
-    """Add the backend and, for a board, the per-image latency to an edge variant's records and metric row."""
-    if run.timings_us is None:
-        metric["Backend"] = "desktop_emulation"
-        return
-    if run.logits is None or len(records) != len(run.timings_us) or len(records) != len(run.logits) or len(records) != len(frames):
+    """Add device results and per-image latency to an edge variant's records and metric row."""
+    if len(records) != len(run.timings_us) or len(records) != len(run.logits) or len(records) != len(frames):
         raise ValueError("Device result, logit, timing, and frame counts must match")
     for record, (preprocess_us, invoke_us), logits, frame in zip(records, run.timings_us, run.logits, frames):
         if len(logits) != len(names):
@@ -420,7 +388,7 @@ def main() -> None:
         for q in qualities
     }
     edge_models = resolve_edge_models(parser, args, settings)
-    if args.edge_device and len(names) != edge_device.NUM_CLASSES:
+    if len(names) != edge_device.NUM_CLASSES:
         raise ValueError(f"usb_infer firmware currently requires {edge_device.NUM_CLASSES} classes")
     for spec in edge_models:
         if json.loads(spec.config_path.read_text(encoding="utf-8")).get("class_names") != names:
@@ -437,7 +405,7 @@ def main() -> None:
     metrics = []
     edge_metadata = []
     for spec in edge_models:
-        run = run_edge_model(spec, frames, args.edge_device, args.threads, names)
+        run = run_edge_model(spec, frames, args.edge_device, names)
         variant = "edge_raw" if spec.slug == "edge" else f"edge_{spec.slug}_raw"
         edge_records = records_for(samples, run.predictions, raw_sizes, names)
         metric = summarize(variant, spec.name, None, edge_records)

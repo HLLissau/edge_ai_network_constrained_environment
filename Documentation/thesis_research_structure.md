@@ -127,7 +127,8 @@ size and latency come from the same inputs.
 ### E1 – Accuracy (ImageWoof holdout, 3,929 images)
 
 - Local model: int8 TFLite, **71.88%** on original images
-  ([metrics](../experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/experiments/jpeg_degradation/metrics.csv)).
+  ([local metrics](../data/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model/imagewoof/jpeg_degradation/metrics.csv),
+  not tracked by Git).
   Note: these saved results are from the 320×240-input model; current `main`
   documents a 224×224 model.
 - Remote proxy: ImageNet ResNet-50 restricted to the 10 classes, run locally

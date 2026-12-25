@@ -13,9 +13,9 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "experiments"))
-from cloud_classifier import CloudClassifier  # noqa: E402
-from edge_frames import make_frame, receiver_rgb  # noqa: E402
-from experiment_settings import DEFAULT_SETTINGS, discover_samples, effective_settings  # noqa: E402
+from common.cloud_classifier import CloudClassifier  # noqa: E402
+from common.edge_frames import make_frame, receiver_rgb  # noqa: E402
+from common.experiment_settings import DEFAULT_SETTINGS, discover_samples, effective_settings  # noqa: E402
 
 
 def batch_classify(input_dir: Path, output_path: Path, settings: dict, batch_size: int = 32,

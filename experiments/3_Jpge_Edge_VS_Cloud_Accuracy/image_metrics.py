@@ -80,7 +80,7 @@ def mean_fidelity(records: list[dict]) -> dict:
 
 def main() -> None:
     from run_experiment import load_predictions
-    from edge_frames import make_frame, receiver_rgb
+    from common.edge_frames import make_frame, receiver_rgb
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True, help="Completed Experiment 3 run directory")

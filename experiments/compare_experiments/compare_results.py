@@ -19,9 +19,9 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "experiments" / "3_Jpge_Edge_VS_Cloud_Accuracy"))
 sys.path.insert(0, str(ROOT / "experiments"))
 from experiment_metrics import summarize  # noqa: E402
-from experiment_settings import add_output_arguments, prepare_output  # noqa: E402
+from common.experiment_settings import add_output_arguments, prepare_output  # noqa: E402
 from image_metrics import mean_fidelity  # noqa: E402
-from imagewoof_resnet50.imagewoof_classes import IMAGEWOOF_CLASSES  # noqa: E402
+from common.imagewoof_classes import IMAGEWOOF_CLASSES  # noqa: E402
 from plot_results import plot_results  # noqa: E402
 
 

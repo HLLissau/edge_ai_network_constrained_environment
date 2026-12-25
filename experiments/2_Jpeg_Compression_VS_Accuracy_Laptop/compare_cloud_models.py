@@ -14,8 +14,8 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "experiments"))
-from cloud_classifier import CloudClassifier  # noqa: E402
-from experiment_settings import (  # noqa: E402
+from common.cloud_classifier import CloudClassifier  # noqa: E402
+from common.experiment_settings import (  # noqa: E402
     DEFAULT_SETTINGS,
     discover_samples,
     effective_settings,

@@ -5,15 +5,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import tensorflow as tf
 from PIL import Image
-if __package__:
-    from .imagewoof_classes import IMAGEWOOF_CLASSES
-else:
-    from imagewoof_classes import IMAGEWOOF_CLASSES
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from common.imagewoof_classes import IMAGEWOOF_CLASSES  # noqa: E402
 
 
 IMAGE_SIZE = (224, 224)

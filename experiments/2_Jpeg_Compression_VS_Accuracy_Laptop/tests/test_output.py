@@ -18,7 +18,7 @@ import batch_classify
 import compress
 import plot_comparison
 import run_experiment
-from edge_frames import FRAME_SIZE, make_frame, receiver_rgb
+from common.edge_frames import FRAME_SIZE, make_frame, receiver_rgb
 
 
 def test_encoder_import_is_local_without_experiment_3(tmp_path):

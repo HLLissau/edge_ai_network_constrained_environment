@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "experiments/compare_experiments"))
 sys.path.insert(0, str(ROOT / "laptop"))
 import plot_results  # noqa: E402
 import run_experiment  # noqa: E402
-from edge_frames import make_frame, receiver_rgb  # noqa: E402
+from common.edge_frames import make_frame, receiver_rgb  # noqa: E402
 from image_metrics import decode_jpeg, psnr, ssim  # noqa: E402
 from frames import model_frame, pack_rgb565_be, rgb565_round_trip, unpack_rgb565_be  # noqa: E402
 
@@ -45,18 +45,6 @@ def test_rgb565_pack_is_big_endian_and_unpack_replicates_bits():
     )
     with pytest.raises(ValueError, match="RGB565 pixels"):
         unpack_rgb565_be(payload, 2, 3)
-
-
-def test_frames_match_previous_edge_preprocessing():
-    sys.path.insert(0, str(ROOT / "experiments/legacy_Jpeg_Compression_VS_Accuracy_Edge_Model"))
-    from batch_classify import prepare_image
-
-    for size in [(320, 240), (240, 320), (500, 320)]:
-        image = Image.fromarray(random_rgb(size[1], size[0]))
-        frame = np.asarray(model_frame(image, 224, 224), dtype=np.float32) / 255.0
-        np.testing.assert_array_equal(frame, prepare_image(image, 224, 224))
-        quantised = np.asarray(rgb565_round_trip(model_frame(image, 224, 224)), dtype=np.float32) / 255.0
-        np.testing.assert_array_equal(quantised, prepare_image(image, 224, 224, rgb565=True))
 
 
 def test_training_utils_write_firmware_byte_order(tmp_path):
@@ -230,6 +218,20 @@ def test_plot_rejects_invalid_edge_selection(tmp_path, edge_models, message):
 
 
 def test_end_to_end(tmp_path):
+    class FakeDeviceModel:
+        def __init__(self):
+            self.info = run_experiment.edge_device.DeviceInfo(100352, 123, 456, 10)
+            self.timings = []
+            self.logits = []
+
+        def predict(self, frame):
+            self.timings.append((100, 200))
+            self.logits.append([0.0] * len(run_experiment.BREEDS))
+            return run_experiment.BREEDS[0], [0.1] * len(run_experiment.BREEDS)
+
+        def close(self):
+            pass
+
     dataset = tmp_path / "input"
     for index, (_, synset, _) in enumerate(run_experiment.IMAGEWOOF_CLASSES):
         folder = dataset / synset
@@ -241,12 +243,13 @@ def test_end_to_end(tmp_path):
     run_experiment1(dataset, source, [90, 10])
     source = source.rename(tmp_path / "moved-experiment")
     arguments = ["run_experiment", "--input", str(dataset), "--output", str(output), "--limit-per-class", "2",
-                 "--experiment2", str(source), "--qualities", "90", "10", "--keep-jpeg", "--threads", "2",
-                 "--desktop-emulation",
+                 "--experiment2", str(source), "--qualities", "90", "10", "--keep-jpeg",
+                 "--edge-device", "COM_TEST",
                  "--edge-model", f"custom-cnn={run_experiment.DEFAULT_MODEL}",
                  "--edge-config", f"custom-cnn={run_experiment.DEFAULT_CONFIG}",
                  "--edge-model", f"mobile-test={run_experiment.DEFAULT_MODEL}"]
     with patch.object(sys, "argv", arguments), \
+         patch.object(run_experiment.DeviceEdgeModel, "connect", side_effect=lambda *args, **kwargs: FakeDeviceModel()), \
          patch("image_metrics.add_fidelity", side_effect=AssertionError("Fidelity must run separately")):
         run_experiment.main()
     metrics = pd.read_csv(output / "metrics.csv")
@@ -308,23 +311,9 @@ def test_end_to_end(tmp_path):
     assert metadata["experiment2"] == metadata["experiment1"] == str(source.resolve())
     assert metadata["frame"]["raw_bytes"] == 100352
     assert len(metadata["edge_models"]) == 2
-    assert metadata["edge_models"][0]["input_shape"][-2:] == [224, 224]
+    assert metadata["edge_models"][0]["backend"] == "usb_infer board"
     assert metadata["edge_models"][0]["config"] == str(run_experiment.DEFAULT_CONFIG.resolve())
     assert not (output / "accuracy_vs_bpp.png").exists()
-
-    class FakeDeviceModel:
-        def __init__(self):
-            self.info = run_experiment.edge_device.DeviceInfo(100352, 123, 456, 10)
-            self.timings = []
-            self.logits = []
-
-        def predict(self, frame):
-            self.timings.append((100, 200))
-            self.logits.append([0.0] * len(run_experiment.BREEDS))
-            return run_experiment.BREEDS[0], [0.1] * len(run_experiment.BREEDS)
-
-        def close(self):
-            pass
 
     device_output = tmp_path / "device-output"
     device_args = ["run_experiment", "--input", str(dataset), "--output", str(device_output),
@@ -339,7 +328,7 @@ def test_end_to_end(tmp_path):
     assert len(device_record["logits"]) == len(device_record["probabilities"]) == 10
 
 
-def test_custom_two_class_models_end_to_end(tmp_path):
+def test_custom_two_class_settings_reject_device_and_tampered_inputs(tmp_path):
     import tensorflow as tf
 
     dataset = tmp_path / "input"
@@ -354,18 +343,8 @@ def test_custom_two_class_models_end_to_end(tmp_path):
     ])
     cloud.save(cloud_path)
 
-    class EdgeModule(tf.Module):
-        @tf.function(input_signature=[tf.TensorSpec((1, 3, 224, 224), tf.float32)])
-        def infer(self, frame):
-            channels = tf.reduce_mean(frame, axis=(2, 3))
-            return channels[:, :2]
-
-    module = EdgeModule()
-    converter = tf.lite.TFLiteConverter.from_concrete_functions(
-        [module.infer.get_concrete_function()], module
-    )
     edge_path = tmp_path / "edge.tflite"
-    edge_path.write_bytes(converter.convert())
+    edge_path.write_bytes(b"model")
     edge_config = tmp_path / "edge.json"
     edge_config.write_text(json.dumps({
         "class_names": ["cat", "dog"], "input_width": 224, "input_height": 224, "rgb565": True,
@@ -378,23 +357,14 @@ def test_custom_two_class_models_end_to_end(tmp_path):
         "cloud": {"type": "keras", "model": str(cloud_path), "preprocessing": "unit_range", "output": "logits"},
         "experiments": {"jpeg_accuracy": {"qualities": [10]}},
     }), encoding="utf-8")
-    output = tmp_path / "output"
     source = tmp_path / "experiment1"
     run_experiment1(dataset, source, [10], settings_path)
-    with patch.object(sys, "argv", ["run_experiment", "--settings", str(settings_path), "--output", str(output),
-                                   "--experiment1", str(source), "--qualities", "10", "--threads", "1",
-                                   "--desktop-emulation"]):
-        run_experiment.main()
-    metadata = json.loads((output / "metadata.json").read_text())
-    assert metadata["cloud"]["class_names"] == ["cat", "dog"]
-    assert metadata["edge_models"][0]["input_shape"] == [1, 3, 224, 224]
-    for variant in ("edge_raw", "cloud_raw", "cloud_q10"):
-        records = json.loads((output / "results" / f"{variant}.json").read_text())
-        assert {record["true_label"] for record in records} == {"cat", "dog"}
-        assert all(set(record["scores"]) == {"cat", "dog"} for record in records)
-
     arguments = ["run_experiment", "--settings", str(settings_path), "--output", str(tmp_path / "bad"),
-                 "--experiment1", str(source), "--qualities", "10", "--desktop-emulation"]
+                 "--experiment1", str(source), "--qualities", "10", "--edge-device", "COM_TEST"]
+    with patch.object(sys, "argv", arguments), patch.object(run_experiment, "run_edge_model") as edge:
+        with pytest.raises(ValueError, match="requires 10 classes"):
+            run_experiment.main()
+        edge.assert_not_called()
     jpeg = source / "compressed" / "quality_10" / "cats" / "sample.jpg"
     original = jpeg.read_bytes()
     jpeg.write_bytes(original + b"changed")
