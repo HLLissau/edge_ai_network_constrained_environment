@@ -88,3 +88,9 @@ ImageWoofTraining/gen/
 
 # Generated HI synthesis experiment runs
 /experiments/4_HI_synthesis/experiments/
+
+# Exported experiment results; keep other data ignored
+!/data/
+/data/*
+!/data/Experiment Results/
+!/data/Experiment Results/**

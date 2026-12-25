@@ -1,0 +1,2 @@
+samples,delivered,delivery_rate,classified,accuracy,mean_edge_capture_us,mean_edge_resize_us,mean_edge_preprocess_us,mean_edge_invoke_us,mean_result_initial_wait_us,mean_result_airtime_us,mean_result_duty_wait_us,mean_result_ack_wait_us,mean_result_retries,mean_result_ack_timeouts,mean_edge_local_total_us,mean_forward_us,mean_laptop_local_ms
+1,1,1.0000,1,1.0000,62381.000,215605.000,173554.000,1298139.000,617.000,329728.000,0.000,320571.000,0.000,0.000,2225858.000,63.000,2109.586

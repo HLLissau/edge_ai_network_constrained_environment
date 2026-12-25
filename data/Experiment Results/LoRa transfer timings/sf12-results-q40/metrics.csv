@@ -1,0 +1,2 @@
+format,jpeg_quality,variants,delivered,delivery_rate,mean_image_size_bytes,mean_bpp,mean_edge_encode_us,mean_edge_total_ms,mean_edge_initial_wait_ms,mean_edge_airtime_ms,mean_edge_tx_busy_ms,mean_edge_duty_wait_ms,mean_edge_ack_wait_ms,mean_transfer_duration_ms,mean_receiver_metadata_wait_ms,mean_forward_us,mean_laptop_variant_ms,mean_data_retries,classified,accuracy,mean_cloud_decode_ms,mean_cloud_infer_ms
+JPEG,40,1,1,1.0000,5773.000,0.920,90916.000,54281.000,3.000,45678.000,45907.000,0.000,7213.000,50939.000,869.000,29124.000,53864.170,0.000,1,1.0000,0.501,77.883

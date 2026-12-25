@@ -1,0 +1,2 @@
+sample,label,upload_seq,report_unix_s,result_id,edge_status,edge_prediction,edge_confidence,correct,received,edge_capture_us,edge_resize_us,edge_preprocess_us,edge_invoke_us,result_initial_wait_us,result_airtime_us,result_duty_wait_us,result_ack_wait_us,result_retries,result_ack_timeouts,edge_local_total_us,forward_us,laptop_local_ms
+n02086240\ILSVRC2012_val_00002701.JPEG,Shih-Tzu,1,1796816502.086,1,delivered,Shih-Tzu,0.926,1,1,62381,215605,173554,1298139,617,329728,0,320571,0,0,2225858,63,2109.586

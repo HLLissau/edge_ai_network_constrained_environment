@@ -1,0 +1,103 @@
+{
+  "schema_version": 3,
+  "profile": "imagewoof",
+  "dataset": "data/imagewoof2-320/val",
+  "classes": [
+    {
+      "folder": "n02086240",
+      "name": "Shih-Tzu",
+      "imagenet_index": 155
+    },
+    {
+      "folder": "n02087394",
+      "name": "Rhodesian Ridgeback",
+      "imagenet_index": 159
+    },
+    {
+      "folder": "n02088364",
+      "name": "Beagle",
+      "imagenet_index": 162
+    },
+    {
+      "folder": "n02089973",
+      "name": "English Foxhound",
+      "imagenet_index": 167
+    },
+    {
+      "folder": "n02093754",
+      "name": "Border Terrier",
+      "imagenet_index": 182
+    },
+    {
+      "folder": "n02096294",
+      "name": "Australian Terrier",
+      "imagenet_index": 193
+    },
+    {
+      "folder": "n02099601",
+      "name": "Golden Retriever",
+      "imagenet_index": 207
+    },
+    {
+      "folder": "n02105641",
+      "name": "Old English Sheepdog",
+      "imagenet_index": 229
+    },
+    {
+      "folder": "n02111889",
+      "name": "Samoyed",
+      "imagenet_index": 258
+    },
+    {
+      "folder": "n02115641",
+      "name": "Dingo",
+      "imagenet_index": 273
+    }
+  ],
+  "edge": {
+    "model": "ImageWoofTraining/gen/imagewoof_model.tflite",
+    "config": "ImageWoofTraining/gen/export_config.json"
+  },
+  "cloud": {
+    "type": "imagenet_resnet50"
+  },
+  "experiments": {
+    "jpeg_accuracy": {
+      "qualities": [
+        100,
+        95,
+        90,
+        80,
+        70,
+        60,
+        50,
+        40,
+        30,
+        25,
+        24,
+        23,
+        22,
+        21,
+        20,
+        19,
+        18,
+        17,
+        16,
+        15,
+        14,
+        13,
+        12,
+        11,
+        10,
+        9,
+        8,
+        7,
+        6,
+        5,
+        4,
+        3,
+        2
+      ]
+    }
+  }
+}
