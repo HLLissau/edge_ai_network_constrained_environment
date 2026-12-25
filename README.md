@@ -95,7 +95,8 @@ Experiments 1, 2, 3 and 5 support `--input`; Experiment 3 also supports edge
 model overrides. Explicit CLI values override
 settings, with effective paths recorded in metadata. Experiment 3's frame
 remains 224×224 RGB565. The desktop edge interpreter supports different class
-counts, but `--edge-device` still requires the existing ten-class firmware.
+counts with `--desktop-emulation`; the default device path requires
+`--edge-device PORT` and the existing ten-class firmware.
 Training and firmware configuration are not yet generalized.
 
 Each runner writes under its own `experiments/<profile>/<run>` directory
@@ -151,6 +152,7 @@ The actual export path is:
 1. train the ImageWoof checkpoint with `ImageWoofTraining/main.py`
 2. export the int8 TFLite model with `ImageWoofTraining/export_tflite.py`
 3. run Experiment 2 to create JPEGs and cloud predictions, then pass that run to Experiment 3
+4. flash `usb_infer` with the selected model and provide its CDC 1 protocol port
 
 Linux/macOS:
 ```bash
@@ -162,7 +164,7 @@ python main.py
 python export_tflite.py
 cd ..
 python experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/run_experiment.py --run my-run
-python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --experiment2 experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/experiments/imagewoof/my-run
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --experiment2 experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/experiments/imagewoof/my-run --edge-device /dev/ttyACM1
 ```
 
 PowerShell on Windows:
@@ -175,7 +177,7 @@ python main.py
 python export_tflite.py
 cd ..
 python experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\run_experiment.py --run my-run
-python experiments\3_Jpge_Edge_VS_Cloud_Accuracy\run_experiment.py --experiment2 experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run
+python experiments\3_Jpge_Edge_VS_Cloud_Accuracy\run_experiment.py --experiment2 experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run --edge-device COM8
 ```
 
 #### Quick smoke test
@@ -186,7 +188,7 @@ IMAGEWOOF_EPOCHS=1 IMAGEWOOF_DISTILLATION_WEIGHT=0 IMAGEWOOF_BATCH_SIZE=64 IMAGE
 python export_tflite.py
 cd ..
 python experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/run_experiment.py --limit-per-class 1 --qualities 90 10 --run my-smoke-input
-python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --experiment2 experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/experiments/imagewoof/my-smoke-input --limit-per-class 1 --qualities 90 10 --run my-smoke
+python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py --experiment2 experiments/2_Jpeg_Compression_VS_Accuracy_Laptop/experiments/imagewoof/my-smoke-input --limit-per-class 1 --qualities 90 10 --run my-smoke --edge-device /dev/ttyACM1
 ```
 
 To redraw the saved results plots:

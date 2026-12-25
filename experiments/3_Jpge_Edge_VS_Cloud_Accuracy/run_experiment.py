@@ -166,6 +166,12 @@ def positive_integer(value: str) -> int:
     return number
 
 
+def serial_port(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("Device port must not be empty")
+    return value.strip()
+
+
 def named_path(value: str) -> tuple[str, Path]:
     name, separator, path = value.partition("=")
     if not separator or not name or not path:
@@ -212,11 +218,13 @@ def add_edge_arguments(parser: argparse.ArgumentParser) -> None:
         "--edge-config", action="append", default=[], metavar="NAME=PATH",
         type=named_path, help="Override the export config for a named --edge-model",
     )
-    parser.add_argument(
-        "--edge-device", metavar="PORT",
-        help="Run the edge model on a usb_infer board (firmware/edge/apps/usb_infer) via this serial port "
-             "(its protocol port, CDC 1, not the console/log port) instead of the desktop TFLite emulation",
+    backend = parser.add_mutually_exclusive_group(required=True)
+    backend.add_argument(
+        "--edge-device", metavar="PORT", type=serial_port,
+        help="Run on the usb_infer board using its protocol port (CDC 1, not the console/log port)",
     )
+    backend.add_argument("--desktop-emulation", action="store_true",
+                         help="Explicitly opt in to desktop TFLite emulation instead of the device")
     parser.add_argument("--threads", type=positive_integer, default=4, help="TFLite threads for the desktop emulation")
 
 

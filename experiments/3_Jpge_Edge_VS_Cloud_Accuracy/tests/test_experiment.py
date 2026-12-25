@@ -261,6 +261,7 @@ def test_end_to_end(tmp_path):
     source = source.rename(tmp_path / "moved-experiment")
     arguments = ["run_experiment", "--input", str(dataset), "--output", str(output), "--limit-per-class", "2",
                  "--experiment2", str(source), "--qualities", "90", "10", "--keep-jpeg", "--threads", "2",
+                 "--desktop-emulation",
                  "--edge-model", f"custom-cnn={run_experiment.DEFAULT_MODEL}",
                  "--edge-config", f"custom-cnn={run_experiment.DEFAULT_CONFIG}",
                  "--edge-model", f"mobile-test={run_experiment.DEFAULT_MODEL}"]
@@ -303,6 +304,32 @@ def test_end_to_end(tmp_path):
     assert metadata["edge_models"][0]["input_shape"][-2:] == [224, 224]
     assert metadata["edge_models"][0]["config"] == str(run_experiment.DEFAULT_CONFIG.resolve())
     assert not (output / "accuracy_vs_bpp.png").exists()
+
+    class FakeDeviceModel:
+        def __init__(self):
+            self.info = run_experiment.edge_device.DeviceInfo(100352, 123, 456, 10)
+            self.timings = []
+            self.logits = []
+
+        def predict(self, frame):
+            self.timings.append((100, 200))
+            self.logits.append([0.0] * len(run_experiment.BREEDS))
+            return run_experiment.BREEDS[0], [0.1] * len(run_experiment.BREEDS)
+
+        def close(self):
+            pass
+
+    device_output = tmp_path / "device-output"
+    device_args = ["run_experiment", "--input", str(dataset), "--output", str(device_output),
+                   "--experiment2", str(source), "--limit-per-class", "1", "--qualities", "10",
+                   "--edge-device", "COM_TEST"]
+    with patch.object(sys, "argv", device_args), \
+         patch.object(run_experiment.DeviceEdgeModel, "connect", return_value=FakeDeviceModel()) as connect:
+        run_experiment.main()
+    assert connect.call_args.args[0] == "COM_TEST"
+    assert pd.read_csv(device_output / "metrics.csv").iloc[0]["Backend"] == "device"
+    device_record = json.loads((device_output / "results" / "edge_raw.json").read_text())[0]
+    assert len(device_record["logits"]) == len(device_record["probabilities"]) == 10
 
 
 def test_custom_two_class_models_end_to_end(tmp_path):
@@ -347,7 +374,8 @@ def test_custom_two_class_models_end_to_end(tmp_path):
     source = tmp_path / "experiment1"
     run_experiment1(dataset, source, [10], settings_path)
     with patch.object(sys, "argv", ["run_experiment", "--settings", str(settings_path), "--output", str(output),
-                                   "--experiment1", str(source), "--qualities", "10", "--threads", "1"]):
+                                   "--experiment1", str(source), "--qualities", "10", "--threads", "1",
+                                   "--desktop-emulation"]):
         run_experiment.main()
     metadata = json.loads((output / "metadata.json").read_text())
     assert metadata["cloud"]["class_names"] == ["cat", "dog"]
@@ -358,7 +386,7 @@ def test_custom_two_class_models_end_to_end(tmp_path):
         assert all(set(record["scores"]) == {"cat", "dog"} for record in records)
 
     arguments = ["run_experiment", "--settings", str(settings_path), "--output", str(tmp_path / "bad"),
-                 "--experiment1", str(source), "--qualities", "10"]
+                 "--experiment1", str(source), "--qualities", "10", "--desktop-emulation"]
     jpeg = source / "compressed" / "quality_10" / "cats" / "sample.jpg"
     original = jpeg.read_bytes()
     jpeg.write_bytes(original + b"changed")

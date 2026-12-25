@@ -1,3 +1,4 @@
+import argparse
 import json
 import struct
 import sys
@@ -76,6 +77,21 @@ class FakeSerial:
 
     def close(self):
         pass
+
+
+def test_edge_backend_requires_device_port_or_explicit_desktop_opt_in():
+    parser = argparse.ArgumentParser()
+    run_experiment.add_edge_arguments(parser)
+    with pytest.raises(SystemExit):
+        parser.parse_args([])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--edge-device", " "])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--edge-device", "COM_TEST", "--desktop-emulation"])
+    device = parser.parse_args(["--edge-device", "COM_TEST"])
+    assert device.edge_device == "COM_TEST" and not device.desktop_emulation
+    desktop = parser.parse_args(["--desktop-emulation"])
+    assert desktop.edge_device is None and desktop.desktop_emulation
 
 
 def test_golden_vectors_match_the_documented_wire_format():

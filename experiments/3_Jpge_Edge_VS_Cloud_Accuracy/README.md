@@ -46,7 +46,8 @@ Run the default model on all samples and qualities in the Experiment 2 run:
 
 ```powershell
 python experiments\3_Jpge_Edge_VS_Cloud_Accuracy\run_experiment.py `
-  --experiment2 experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run
+  --experiment2 experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run `
+  --edge-device COM8
 ```
 
 For a quick check, use one image from each class and two JPEG qualities:
@@ -56,7 +57,7 @@ First make an Experiment 2 run with `--limit-per-class 1 --qualities 90 10`.
 python experiments\3_Jpge_Edge_VS_Cloud_Accuracy\run_experiment.py `
   --experiment2 experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run `
   --limit-per-class 1 --qualities 90 10 `
-  --run my-smoke
+  --run my-smoke --edge-device COM8
 ```
 
 To compare several edge models in one run, repeat `--edge-model NAME=PATH`.
@@ -69,13 +70,14 @@ python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
   --edge-model custom-cnn=ImageWoofTraining/gen/imagewoof_model_custom_rgb565_224.tflite `
   --edge-config custom-cnn=ImageWoofTraining/gen/export_config_rgb565_224.json `
   --edge-model mobilenetv2-050=ImageWoofTraining/gen/mnv2_050/imagewoof_model.tflite `
-  --edge-model mobilenetv4-small=ImageWoofTraining/gen/mnv4_small/imagewoof_model.tflite
+  --edge-model mobilenetv4-small=ImageWoofTraining/gen/mnv4_small/imagewoof_model.tflite `
+  --edge-device COM8
 ```
 
-By default the edge model runs as a desktop TFLite emulation. To run it on a
-real board instead, flash
+Edge inference runs on the board by default and requires `--edge-device PORT`;
+there is no automatic desktop fallback. Flash
 [`firmware/edge/apps/usb_infer`](../../firmware/edge/apps/usb_infer/README.md)
-with that model and pass the board's protocol serial port. The board shows two
+with the model and pass the board's protocol serial port. The board shows two
 COM ports; the protocol is on CDC port 1 and the other one is the log, so check
 which is which in Device Manager (COM8 below is only an example):
 
@@ -85,6 +87,9 @@ python experiments/3_Jpge_Edge_VS_Cloud_Accuracy/run_experiment.py `
   --edge-model mobilenetv2-050=ImageWoofTraining/gen/mnv2_050/imagewoof_model.tflite `
   --edge-device COM8
 ```
+
+For an explicitly requested laptop-only run, use `--desktop-emulation` instead
+of `--edge-device`. `--threads` controls that interpreter.
 
 The laptop sends each raw RGB565 frame over USB (CRC-checked), the board runs
 preprocessing and inference, and the softmax result comes back. The client
