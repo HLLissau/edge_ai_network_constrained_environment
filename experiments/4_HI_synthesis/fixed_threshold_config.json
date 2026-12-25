@@ -13,8 +13,8 @@
     "decision": "components.decisions:ThresholdDecision",
     "thresholds": [0.941228],
     "qualities": [
-      "raw", 100, 95, 90, 80, 70, 60, 50, 40, 30, 20,
-      15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2
+      "raw", 100, 95, 90, 80, 70, 60, 50, 40, 30,25,24,23,22,21, 20,
+      19,18,17,16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2
     ]
   },
   "Board_configurations": {
@@ -33,7 +33,7 @@
     "max_retries": 3
   },
   "Input_sources": {
-    "source": "..\\3_Jpge_Edge_VS_Cloud_Accuracy\\experiments\\imagewoof\\exp3-20261210-113620",
+    "source": "..\\3_Jpge_Edge_VS_Cloud_Accuracy\\experiments\\imagewoof\\device-mnv2-full-20261225",
     "timing_runs": [
       "..\\1_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-1perclass",
       "..\\1_LoRa_Transfer_Timing\\experiments\\imagewoof\\sf7-results-repeat1",

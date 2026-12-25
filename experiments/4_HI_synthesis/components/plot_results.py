@@ -171,6 +171,8 @@ def _plot_decision_results(runs: list[dict[str, Any]], output_dir: Path,
                 values = [run["summary"][metric] for run in group]
             ax.plot(labels, values, marker="o",
                     label="HI accuracy" if metric == "accuracy_all" else ylabel)
+            if len(labels) > 12:
+                ax.tick_params(axis="x", labelrotation=90)
             if metric == "accuracy_all":
                 baselines = group[0]["baseline_accuracies"]
                 ax.axhline(baselines["edge_raw"], color="tab:orange", linestyle="--",
@@ -202,6 +204,8 @@ def _plot_best_quality(by_threshold: dict[float | None, list[dict[str, Any]]], o
     if greedy:
         ax.plot([str(run["summary"]["quality"]) for run in all_runs],
                 [run["summary"]["accuracy_all"] for run in all_runs], marker="o")
+        if len(all_runs) > 12:
+            ax.tick_params(axis="x", labelrotation=90)
         ax.set(xlabel="JPEG quality (raw is uncompressed)", ylabel="Accuracy (all classifications)",
                title="Greedy offloading: accuracy by quality", ylim=ACCURACY_Y_LIMITS)
         _save_plot(fig, path, progress)
@@ -263,6 +267,8 @@ def _plot_quality_selection(runs: list[dict[str, Any]], output_dir: Path,
         progress.start_plot(path)
     fig, ax = plt.subplots()
     bars = ax.bar(list(counts), list(counts.values()))
+    if len(counts) > 12:
+        ax.tick_params(axis="x", labelrotation=90)
     ax.bar_label(bars)
     ax.set(title=f"{_decision_label(run['decision'])}: offloaded images by selected quality",
            xlabel="JPEG quality (raw is uncompressed)", ylabel="Successfully offloaded images")

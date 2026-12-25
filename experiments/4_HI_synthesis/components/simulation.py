@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .decisions import (DecisionPolicy, DecisionState, QualityCandidate,
-                        confidence_from_logits, resolve_decision)
+                        confidence_from_probabilities, resolve_decision)
 from .hi_constants import (ACK_BYTES, BANDWIDTH_HZ, CAPACITY_S, CODING_RATE,
                           DEFAULT_DUTY_CYCLE_PERCENT, DEFAULT_DUTY_WINDOW_S,
                           DEFAULT_ERROR_RATE, DEFAULT_IMAGE_QUEUE_BYTES,
@@ -243,7 +243,7 @@ class Simulation:
                 index = payload
                 edge = self.edge_records[index]
                 image = edge["image"]
-                confidence = confidence_from_logits(edge["scores"])
+                confidence = confidence_from_probabilities(edge.get("probabilities"))
                 options = image_options(image)
                 image_size = 0
                 packets: list[int] = []

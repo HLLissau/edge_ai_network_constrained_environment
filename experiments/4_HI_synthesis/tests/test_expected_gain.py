@@ -1,6 +1,5 @@
 import csv
 import json
-import math
 import re
 import subprocess
 import sys
@@ -13,7 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from components.decisions import (DecisionState, ExponentialBudgetDecision, LinearBudgetDecision,
-                                 QualityCandidate, confidence_from_logits)
+                                 QualityCandidate, confidence_from_probabilities)
 from components.expected_gain import (ExpectedGainDecision, ExponentialWithGainDecision,
                                      GainCalibration, LinearWithGainDecision)
 from components.hi_constants import (ADAPTIVE_DECISIONS, DEFAULT_DECISION, EXPECTED_GAIN_DECISION,
@@ -27,7 +26,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "run_experiment.py"
 
 def edge_row(image, confidence, correct):
     return {"image": image, "true_label": "dog", "prediction": "dog" if correct else "cat",
-            "scores": {"dog": math.log(confidence / (1 - confidence)), "cat": 0.0}}
+            "probabilities": {"dog": confidence, "cat": 1 - confidence}}
 
 
 def test_calibration_uses_only_training_rows_and_keeps_equal_confidences_together():
@@ -40,11 +39,12 @@ def test_calibration_uses_only_training_rows_and_keeps_equal_confidences_togethe
     }
     clouds["15"]["not-training"] = {"prediction": "dog", "true_label": "dog"}
     calibration = GainCalibration.fit(edge, clouds, ["15", "50"], bins=10)
+    assert calibration.boundaries == pytest.approx((0.9,))
     assert calibration.sample_counts == (2, 2)
     assert calibration.edge_accuracy == (0, 1)
     assert calibration.cloud_accuracy == {"15": (0.5, 0.5), "50": (1, 1)}
-    assert calibration.bin_index(confidence_from_logits(edge[0]["scores"])) == 0
-    assert calibration.bin_index(confidence_from_logits(edge[2]["scores"])) == 1
+    assert calibration.bin_index(confidence_from_probabilities(edge[0]["probabilities"])) == 0
+    assert calibration.bin_index(confidence_from_probabilities(edge[2]["probabilities"])) == 1
     assert GainCalibration.fit(list(reversed(edge)), clouds, ["15", "50"], 10) == calibration
     assert GainCalibration.fit(edge[:2], clouds, ["15", "50"], 10).sample_counts == (2,)
     with pytest.raises(ValueError, match="training images"):
@@ -175,11 +175,11 @@ def read_summary(path):
         return list(csv.DictReader(file))
 
 
-def test_mixed_cli_fits_training_only_runs_adaptive_quality_once_and_freezes_validation(tmp_path):
+def test_mixed_cli_fits_training_only_runs_adaptive_quality_once_and_freezes_validation(tmp_path, hi_source):
     output = tmp_path / "comparison"
     decisions = [DEFAULT_DECISION, *ADAPTIVE_DECISIONS, GREEDY_DECISION, EXPECTED_GAIN_DECISION]
     result = subprocess.run([
-        sys.executable, str(SCRIPT), "--train-fraction", "0.8", "--validation-runs", "2",
+        sys.executable, str(SCRIPT), "--source", str(hi_source), "--train-fraction", "0.8", "--validation-runs", "2",
         "--count", "100", "--sweep", "--decisions", *decisions,
         "--thresholds", "0.6", "0.9", "--threshold-max", "0.8", "0.97", "--curvature", "1", "3",
         "--qualities", "15", "50", "100", "--gain-bins", "4", "--workers", "2",
@@ -246,10 +246,10 @@ def test_mixed_cli_fits_training_only_runs_adaptive_quality_once_and_freezes_val
 
 
 @pytest.mark.parametrize("plot_mode", ["overview", "all"])
-def test_budget_gain_cli_sweeps_gates_not_qualities_and_freezes_training_winners(tmp_path, plot_mode):
+def test_budget_gain_cli_sweeps_gates_not_qualities_and_freezes_training_winners(tmp_path, plot_mode, hi_source):
     output = tmp_path / "budget-gain"
     result = subprocess.run([
-        sys.executable, str(SCRIPT), "--train-fraction", "0.8", "--validation-runs", "2",
+        sys.executable, str(SCRIPT), "--source", str(hi_source), "--train-fraction", "0.8", "--validation-runs", "2",
         "--count", "100", "--sweep", "--decisions", *GAIN_ADAPTIVE_DECISIONS,
         "--thresholds", "0.6", "0.9", "--threshold-max", "0.8", "0.97", "--curvature", "1", "3",
         "--qualities", "15", "50", "100", "--gain-bins", "4", "--workers", "2",

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .decisions import confidence_from_probabilities
 from .timing import Timings, load_timings
 
 if TYPE_CHECKING:
@@ -128,6 +129,8 @@ def load_inputs(source: Path, timing_runs: list[Path], qualities: list[str],
     _index(edge, "edge results")
     if not edge:
         raise ValueError("The edge results contain no images")
+    for row in edge:
+        confidence_from_probabilities(row.get("probabilities"))
     if count is not None and count > len(edge):
         raise ValueError(f"--count exceeds available images ({len(edge)})")
     random.Random(seed).shuffle(edge)

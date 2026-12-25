@@ -11,14 +11,14 @@ from .hi_constants import (CAPACITY_S, DEFAULT_ADAPTIVE_THRESHOLD_MAX,
                           DEFAULT_CURVATURE, DEFAULT_THRESHOLD_MIN)
 
 
-def confidence_from_logits(scores: dict[str, float]) -> float:
-    if not scores:
-        raise ValueError("An edge prediction has no scores")
-    values = list(scores.values())
-    if not all(math.isfinite(value) for value in values):
-        raise ValueError("An edge prediction has non-finite scores")
-    maximum = max(values)
-    return 1.0 / sum(math.exp(value - maximum) for value in values)
+def confidence_from_probabilities(probabilities: dict[str, float] | None) -> float:
+    if not isinstance(probabilities, dict) or not probabilities:
+        raise ValueError("Device edge results must contain class probabilities")
+    values = list(probabilities.values())
+    if any(type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1
+           for value in values) or not math.isclose(sum(values), 1.0, abs_tol=1e-4):
+        raise ValueError("Device edge probabilities must be finite values summing to one")
+    return max(values)
 
 
 @dataclass(frozen=True)

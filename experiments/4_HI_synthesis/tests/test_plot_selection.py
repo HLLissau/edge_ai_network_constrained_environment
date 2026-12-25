@@ -13,6 +13,48 @@ from components.plot_results import plot_results
 SCRIPT = Path(__file__).resolve().parents[1] / "run_experiment.py"
 
 
+@pytest.mark.parametrize("plot_type", ["threshold", "greedy", "selection"])
+def test_dense_quality_labels_do_not_overlap(tmp_path, monkeypatch, plot_type):
+    from matplotlib.figure import Figure
+    from components.hi_constants import EXPECTED_GAIN_DECISION, GREEDY_DECISION
+    from components.plot_results import _plot_best_quality, _plot_decision_results, _plot_quality_selection
+
+    qualities = ["raw", "100", "95", "90", "80", "70", "60", "50", "40", "30",
+                 *map(str, range(25, 1, -1))]
+    runs = [{**example_runs()[0], "summary": {
+        **example_runs()[0]["summary"], "quality": quality,
+    }} for quality in qualities]
+    captured = []
+    savefig = Figure.savefig
+
+    def capture(figure, path, **kwargs):
+        ax = figure.axes[0]
+        if ax.get_xlabel().startswith("JPEG quality"):
+            figure.canvas.draw()
+            labels = ax.get_xticklabels()
+            assert [label.get_text() for label in labels] == qualities
+            bounds = [label.get_window_extent(figure.canvas.get_renderer()) for label in labels]
+            assert all(left.x1 < right.x0 for left, right in zip(bounds, bounds[1:]))
+            captured.append(path)
+        savefig(figure, path, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", capture)
+    if plot_type == "threshold":
+        _plot_decision_results(runs, tmp_path)
+    elif plot_type == "greedy":
+        for run in runs:
+            run["decision"] = GREEDY_DECISION
+            run["threshold"] = None
+        _plot_best_quality({None: runs}, tmp_path)
+    else:
+        runs[0]["decision"] = EXPECTED_GAIN_DECISION
+        runs[0]["quality_usage"] = {
+            "offloaded_by_quality": {quality: 1 for quality in qualities}, "edge_only": 0,
+        }
+        _plot_quality_selection(runs[:1], tmp_path)
+    assert len(captured) == (2 if plot_type == "threshold" else 1)
+
+
 def example_runs():
     return [{
         "decision": decision, "threshold": lower, "trace": [(0, 972)],
@@ -205,7 +247,7 @@ def test_boxplot_keeps_all_quality_upper_samples_and_a_single_separate_greedy_gr
     assert (tmp_path / "accuracy_by_algorithm_threshold_boxplot.png").stat().st_size > 0
 
 
-def test_grouped_plot_selection_and_cli_override_control_actual_saved_files(tmp_path):
+def test_grouped_plot_selection_and_cli_override_control_actual_saved_files(tmp_path, hi_source):
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps({
         "Simulation_settings": {"count": 1, "workers": 1},
@@ -215,7 +257,7 @@ def test_grouped_plot_selection_and_cli_override_control_actual_saved_files(tmp_
     for name, options, count in [("overview", [], 2), ("all", ["--plot-mode", "all"], 8)]:
         output = tmp_path / name
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), "--config", str(settings), "--output", str(output), *options],
+            [sys.executable, str(SCRIPT), "--source", str(hi_source), "--config", str(settings), "--output", str(output), *options],
             check=True, capture_output=True, text=True, timeout=60)
         assert len(list(output.glob("*.png"))) == count
         config = json.loads((output / "config.json").read_text())

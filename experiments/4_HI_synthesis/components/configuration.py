@@ -12,7 +12,7 @@ from typing import Any
 from .decisions import canonical_decision
 from .hi_constants import (BUDGET_ADAPTIVE_DECISIONS, BANDWIDTH_HZ, BUILTIN_PLOTTER, CODING_RATE,
                           DEFAULT_ADAPTIVE_THRESHOLD_MAX, DEFAULT_CURVATURE,
-                          DEFAULT_DECISION, DEFAULT_EDGE_RUN, DEFAULT_ERROR_RATE, DEFAULT_GAIN_BINS,
+                          DEFAULT_DECISION, DEFAULT_ERROR_RATE, DEFAULT_GAIN_BINS,
                           DEFAULT_DUTY_CYCLE_PERCENT, DEFAULT_DUTY_WINDOW_S,
                           DEFAULT_IMAGE_QUEUE_BYTES, DEFAULT_INTERVAL_S, DEFAULT_MAX_RETRIES, DEFAULT_PLOTTER,
                           DEFAULT_RESULT_QUEUE_BYTES,
@@ -51,8 +51,7 @@ def _quality(value: str) -> str:
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("--config", type=Path, help="JSON input settings; CLI options override file values")
-    result.add_argument("--source", type=Path, default=DEFAULT_EDGE_RUN,
-                        help="Experiment 3 run containing results/")
+    result.add_argument("--source", type=Path, help="Experiment 3 device run containing results/")
     result.add_argument("--timing-runs", nargs="+", type=Path, default=DEFAULT_TIMING_RUNS,
                         help="Experiment 1 timing calibration directories (default: SF7 runs)")
     result.add_argument("--output", type=Path, help="New output directory")
@@ -91,7 +90,7 @@ def parser() -> argparse.ArgumentParser:
                         help="Result queue and batch-buffer capacity (default: 100 KiB)")
     result.add_argument("--threshold", "--threshold-min", type=float,
                         help=f"Fixed cutoff or adaptive lower bound "
-                             f"(default: {DEFAULT_THRESHOLD_MIN}, 25%% offload threshold)")
+                             f"(default: {DEFAULT_THRESHOLD_MIN})")
     result.add_argument("--threshold-max", type=float, nargs="+",
                         default=[DEFAULT_ADAPTIVE_THRESHOLD_MAX],
                         help="Adaptive upper bound(s); only lower < upper pairs run (default: 1.0)")

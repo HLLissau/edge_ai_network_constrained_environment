@@ -46,6 +46,8 @@ def _run_phase(args: argparse.Namespace, thresholds: list[float], qualities: lis
 def main(argv: list[str] | None = None) -> None:
     args = parse_arguments(argv)
     thresholds, qualities = validate_arguments(args)
+    if args.source is None:
+        raise ValueError("Specify --source for an Experiment 3 device run")
     decisions = args.decisions or [args.decision]
     for decision in decisions:
         load_policy(decision, args.curvature[0], threshold_max=args.threshold_max[0])

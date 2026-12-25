@@ -27,10 +27,10 @@ def assert_report_links(output):
             assert (report.parent / unquote(target)).exists(), (report, target)
 
 
-def test_greedy_mixed_sweep_runs_once_per_quality_and_gets_budget_only_reports(tmp_path):
+def test_greedy_mixed_sweep_runs_once_per_quality_and_gets_budget_only_reports(tmp_path, hi_source):
     output = tmp_path / "mixed"
     result = subprocess.run([
-        sys.executable, str(SCRIPT), "--sweep", "--count", "2", "--workers", "2",
+        sys.executable, str(SCRIPT), "--source", str(hi_source), "--sweep", "--count", "2", "--workers", "2",
         "--decisions", FIXED, GREEDY, LINEAR, "--thresholds", "0.6", "0.9",
         "--threshold-max", "0.8", "0.97", "--qualities", "50", "15", "--output", str(output),
     ], check=True, capture_output=True, text=True, timeout=60)
@@ -53,10 +53,10 @@ def test_greedy_mixed_sweep_runs_once_per_quality_and_gets_budget_only_reports(t
     assert_report_links(output)
 
 
-def test_single_greedy_run_supports_all_plots_without_a_threshold(tmp_path):
+def test_single_greedy_run_supports_all_plots_without_a_threshold(tmp_path, hi_source):
     output = tmp_path / "greedy"
     result = subprocess.run([
-        sys.executable, str(SCRIPT), "--decision", GREEDY, "--count", "1",
+        sys.executable, str(SCRIPT), "--source", str(hi_source), "--decision", GREEDY, "--count", "1",
         "--plot-mode", "all", "--output", str(output),
     ], check=True, capture_output=True, text=True, timeout=60)
     assert {path.name for path in output.glob("*.png")} == {
@@ -67,7 +67,7 @@ def test_single_greedy_run_supports_all_plots_without_a_threshold(tmp_path):
     assert_report_links(output)
 
 
-def test_json_sweep_schedules_exact_valid_pairs_and_keeps_fixed_runs_unique(tmp_path):
+def test_json_sweep_schedules_exact_valid_pairs_and_keeps_fixed_runs_unique(tmp_path, hi_source):
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps({
         "sweep": True, "decisions": [FIXED, LINEAR, EXPONENTIAL],
@@ -77,7 +77,7 @@ def test_json_sweep_schedules_exact_valid_pairs_and_keeps_fixed_runs_unique(tmp_
     }))
     output = tmp_path / "results"
     result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--config", str(settings), "--output", str(output)],
+        [sys.executable, str(SCRIPT), "--source", str(hi_source), "--config", str(settings), "--output", str(output)],
         check=True, capture_output=True, text=True, timeout=60)
     with (output / "summary.csv").open(newline="") as file:
         rows = list(csv.DictReader(file))
@@ -140,10 +140,10 @@ def test_json_sweep_schedules_exact_valid_pairs_and_keeps_fixed_runs_unique(tmp_
     assert_report_links(output)
 
 
-def test_models_without_valid_pairs_do_not_shift_output_indices_or_break_comparison(tmp_path):
+def test_models_without_valid_pairs_do_not_shift_output_indices_or_break_comparison(tmp_path, hi_source):
     output = tmp_path / "output"
     result = subprocess.run([
-        sys.executable, str(SCRIPT), "--sweep", "--count", "1", "--workers", "1",
+        sys.executable, str(SCRIPT), "--source", str(hi_source), "--sweep", "--count", "1", "--workers", "1",
         "--decisions", LINEAR, FIXED, EXPONENTIAL, "--thresholds", "0.9",
         "--threshold-max", "0.7", "0.8", "--qualities", "50", "--output", str(output),
     ], check=True, capture_output=True, text=True, timeout=60)

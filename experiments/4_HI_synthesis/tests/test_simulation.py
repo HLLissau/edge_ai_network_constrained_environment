@@ -13,10 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from components.decisions import (DecisionResult, DecisionState, ExponentialBudgetDecision, GreedyBudgetDecision,
                                  LinearBudgetDecision, ThresholdDecision)
-from components.hi_constants import DEFAULT_EDGE_RUN, DEFAULT_THRESHOLD
-from components.hi_io import baseline_accuracies, load_config_arguments
+from components.hi_constants import DEFAULT_THRESHOLD
+from components.hi_io import baseline_accuracies, load_config_arguments, load_inputs
 from components.plot_results import plot_results
-from components.simulation import Budget, Simulation, confidence_from_logits
+from components.simulation import Budget, Simulation, confidence_from_probabilities
 from components.timing import Timings, airtime_s, image_packets
 
 
@@ -32,7 +32,7 @@ def timings():
 
 def records(count=1, size=1):
     edge = [{"image": str(i), "true_label": "dog", "prediction": "cat",
-             "scores": {"cat": 0.0, "dog": 0.0}} for i in range(count)]
+             "probabilities": {"cat": 0.5, "dog": 0.5}} for i in range(count)]
     cloud = {str(i): {"image": str(i), "true_label": "dog",
                       "prediction": "dog", "size_bytes": size} for i in range(count)}
     return edge, cloud
@@ -251,7 +251,7 @@ def test_firmware_airtime_and_partial_fragment():
 
 def test_custom_radio_charges_images_results_acks_and_reserves_correct_airtime(timings):
     edge, cloud = records(count=2, size=300)
-    edge[1]["scores"] = {"cat": 10.0, "dog": 0.0}
+    edge[1]["probabilities"] = {"cat": 1.0, "dog": 0.0}
     sim = Simulation(
         edge, cloud, "50", ThresholdDecision(0.5), timings, interval_s=0.01, error_rate=0,
         spreading_factor=9, bandwidth_hz=125000, coding_rate=6, preamble_symbols=12,
@@ -297,7 +297,7 @@ def test_custom_duty_budget_starts_empty_refills_and_caps_at_configured_capacity
 @pytest.mark.parametrize("policy_class", [LinearBudgetDecision, ExponentialBudgetDecision])
 def test_adaptive_policies_normalize_against_custom_duty_capacity(timings, policy_class):
     edge, cloud = records()
-    edge[0]["scores"] = {"cat": math.log(4), "dog": 0.0}
+    edge[0]["probabilities"] = {"cat": 0.8, "dog": 0.2}
     sim = Simulation(edge, cloud, "50", policy_class(0.6, threshold_max=0.97), timings,
                      error_rate=0, duty_cycle_percent=2.5, duty_window_s=600)
     rows, summary, _ = sim.run()
@@ -309,8 +309,8 @@ def test_adaptive_policies_normalize_against_custom_duty_capacity(timings, polic
     assert rows[0]["decision_threshold"] == pytest.approx(0.6 + (0.97 - 0.6) * adaptation)
 
 
-def test_softmax_and_inclusive_threshold():
-    confidence = confidence_from_logits({"a": 1000.0, "b": 1000.0})
+def test_probabilities_and_inclusive_threshold():
+    confidence = confidence_from_probabilities({"a": 0.5, "b": 0.5})
     state = DecisionState(0, 972, 972, 972, 0, "50")
     assert confidence == 0.5
     assert ThresholdDecision(0.5).decide({}, confidence, state)
@@ -339,7 +339,7 @@ def test_greedy_rejects_missing_or_invalid_image_budget(changes):
 def test_greedy_offloads_high_confidence_and_does_not_spend_reserved_budget_twice(timings):
     edge, cloud = records(count=2, size=300)
     for record in edge:
-        record["scores"] = {"cat": 1000.0, "dog": 0.0}
+        record["probabilities"] = {"cat": 1.0, "dog": 0.0}
     needed = sum(airtime_s(size) for size in image_packets(300))
     sim = Simulation(edge, cloud, "50", GreedyBudgetDecision(), timings,
                      interval_s=0.01, error_rate=0, initial_budget_s=needed)
@@ -406,12 +406,13 @@ def test_adaptive_policy_rejects_invalid_bounds_curvature_and_budget_inputs():
             policy.decide({}, 0.5, replace(state, **changes))
 
 
-def test_default_threshold_selects_a_quarter_of_the_source_dataset():
-    source = DEFAULT_EDGE_RUN / "results" / "edge_raw.json"
-    with source.open(encoding="utf-8") as file:
-        rows = json.load(file)
-    selected = sum(confidence_from_logits(row["scores"]) <= DEFAULT_THRESHOLD for row in rows)
-    assert selected == math.ceil(len(rows) * 0.25)
+def test_device_confidence_is_not_softmaxed_again(timings):
+    edge, cloud = records()
+    edge[0]["probabilities"] = {"cat": 0.9, "dog": 0.1}
+    edge[0]["scores"] = {"cat": 0.9, "dog": 0.1}
+    rows, _, _ = Simulation(edge, cloud, "50", ThresholdDecision(0.8), timings, error_rate=0).run()
+    assert rows[0]["edge_confidence"] == pytest.approx(0.9)
+    assert not rows[0]["HI_decision"]
 
 
 def test_queued_images_classify_on_schedule(timings):
@@ -500,7 +501,7 @@ def test_lost_ack_retries_and_charges_receiver_budget(monkeypatch, timings):
     assert summary["receiver_budget_final_s"] == pytest.approx(-2 * airtime_s(11))
 
 
-def test_cli_accepts_policy_and_plotter_plugins(tmp_path):
+def test_cli_accepts_policy_and_plotter_plugins(tmp_path, hi_source):
     (tmp_path / "custom_policy.py").write_text(
         "class NeverOffload:\n"
         "    def __init__(self, threshold):\n"
@@ -520,7 +521,7 @@ def test_cli_accepts_policy_and_plotter_plugins(tmp_path):
     env = os.environ.copy()
     env["PYTHONPATH"] = str(tmp_path)
     script = Path(__file__).resolve().parents[1] / "run_experiment.py"
-    subprocess.run([sys.executable, str(script), "--count", "2", "--error-rate", "0",
+    subprocess.run([sys.executable, str(script), "--source", str(hi_source), "--count", "2", "--error-rate", "0",
                     "--decision", "custom_policy:NeverOffload",
                     "--plotter", "custom_plotter", "--output", str(output)],
                    env=env, check=True, capture_output=True, text=True)
@@ -538,10 +539,10 @@ def test_cli_accepts_policy_and_plotter_plugins(tmp_path):
 
 
 @pytest.mark.parametrize("policy_name", ["LinearBudgetDecision", "ExponentialBudgetDecision"])
-def test_adaptive_cli_defaults_and_lower_bound_sweeps(tmp_path, policy_name):
+def test_adaptive_cli_defaults_and_lower_bound_sweeps(tmp_path, policy_name, hi_source):
     script = Path(__file__).resolve().parents[1] / "run_experiment.py"
     default_output = tmp_path / "default"
-    command = [sys.executable, str(script), "--count", "2", "--no-plots",
+    command = [sys.executable, str(script), "--source", str(hi_source), "--count", "2", "--no-plots",
                "--decision", f"components.decisions:{policy_name}"]
     subprocess.run(command + ["--output", str(default_output)], check=True,
                    capture_output=True, text=True)
@@ -587,12 +588,12 @@ def test_adaptive_cli_defaults_and_lower_bound_sweeps(tmp_path, policy_name):
     assert summary["threshold_max"] == 1.0
 
 
-def test_multi_algorithm_cli_saves_all_combinations_and_validates_bounds(tmp_path):
+def test_multi_algorithm_cli_saves_all_combinations_and_validates_bounds(tmp_path, hi_source):
     script = Path(__file__).resolve().parents[1] / "run_experiment.py"
     output = tmp_path / "comparison"
     decisions = ["components.decisions:ThresholdDecision", "components.decisions:LinearBudgetDecision",
                  "components.decisions:ExponentialBudgetDecision"]
-    command = [sys.executable, str(script), "--count", "2", "--no-plots",
+    command = [sys.executable, str(script), "--source", str(hi_source), "--count", "2", "--no-plots",
                "--decisions", *decisions, "--output", str(output)]
     result = subprocess.run(command + ["--sweep", "--thresholds", "0.9", "0.95",
                                       "--threshold-max", "0.97",
@@ -641,7 +642,7 @@ def test_multi_algorithm_cli_saves_all_combinations_and_validates_bounds(tmp_pat
     assert not invalid_output.exists()
 
 
-def test_json_config_runs_sweep_with_cli_overrides_and_relative_output(tmp_path):
+def test_json_config_runs_sweep_with_cli_overrides_and_relative_output(tmp_path, hi_source):
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps({
         "sweep": True, "count": 2, "no_plots": True,
@@ -650,7 +651,7 @@ def test_json_config_runs_sweep_with_cli_overrides_and_relative_output(tmp_path)
         "qualities": [50, 15], "output": "configured-output",
     }), encoding="utf-8")
     script = Path(__file__).resolve().parents[1] / "run_experiment.py"
-    subprocess.run([sys.executable, str(script), "--config", str(settings),
+    subprocess.run([sys.executable, str(script), "--source", str(hi_source), "--config", str(settings),
                     "--count", "1", "--thresholds", "0.96", "--threshold-max", "0.98"], check=True,
                    capture_output=True, text=True)
     output = tmp_path / "configured-output"
@@ -664,7 +665,7 @@ def test_json_config_runs_sweep_with_cli_overrides_and_relative_output(tmp_path)
     assert len(list((output / "results").glob("decision_*\\threshold_*"))) == 4
 
     override_output = tmp_path / "override-output"
-    subprocess.run([sys.executable, str(script), "--config", str(settings),
+    subprocess.run([sys.executable, str(script), "--source", str(hi_source), "--config", str(settings),
                     "--decision", "decisions:ThresholdDecision",
                     "--thresholds", "1.0",
                     "--output", str(override_output)], check=True,
@@ -680,7 +681,7 @@ def test_json_config_runs_sweep_with_cli_overrides_and_relative_output(tmp_path)
         "decision": "decisions:ThresholdDecision", "count": 1, "no_plots": True,
     }), encoding="utf-8")
     multiple_output = tmp_path / "multiple"
-    subprocess.run([sys.executable, str(script), "--config", str(settings),
+    subprocess.run([sys.executable, str(script), "--source", str(hi_source), "--config", str(settings),
                     "--decisions", "decisions:LinearBudgetDecision",
                     "decisions:ExponentialBudgetDecision", "--output", str(multiple_output)],
                    check=True, capture_output=True, text=True)
@@ -690,7 +691,7 @@ def test_json_config_runs_sweep_with_cli_overrides_and_relative_output(tmp_path)
                                    "components.decisions:ExponentialBudgetDecision"]
 
 
-def test_json_upper_bound_controls_both_adaptive_policies_in_spawned_workers(tmp_path):
+def test_json_upper_bound_controls_both_adaptive_policies_in_spawned_workers(tmp_path, hi_source):
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps({
         "decisions": ["decisions:LinearBudgetDecision", "decisions:ExponentialBudgetDecision"],
@@ -699,7 +700,7 @@ def test_json_upper_bound_controls_both_adaptive_policies_in_spawned_workers(tmp
     }))
     output = tmp_path / "output"
     script = Path(__file__).resolve().parents[1] / "run_experiment.py"
-    subprocess.run([sys.executable, str(script), "--config", str(settings), "--output", str(output)],
+    subprocess.run([sys.executable, str(script), "--source", str(hi_source), "--config", str(settings), "--output", str(output)],
                    check=True, capture_output=True, text=True)
     config = json.loads((output / "config.json").read_text())
     assert config["adaptive_threshold_max"] == 0.7
@@ -775,7 +776,16 @@ def test_cli_help_describes_config_and_adaptive_default():
     result = subprocess.run([sys.executable, str(script), "--help"], check=True,
                             capture_output=True, text=True)
     assert "--config" in result.stdout
-    assert "25% offload threshold" in " ".join(result.stdout.split())
+    assert str(DEFAULT_THRESHOLD) in result.stdout
+    assert "--source" in result.stdout
+
+
+def test_cli_requires_explicit_source(tmp_path):
+    script = Path(__file__).resolve().parents[1] / "run_experiment.py"
+    result = subprocess.run([sys.executable, str(script), "--no-plots", "--output", str(tmp_path / "out")],
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "--source" in result.stderr
 
 
 def test_baselines_come_from_selected_experiment_metrics(tmp_path):
@@ -817,9 +827,32 @@ def test_accuracy_plot_includes_experiment_baselines(tmp_path, monkeypatch):
     assert len(captured["threshold_1_error_rate.png"][1]) == 1
 
 
-def test_invalid_scores_are_rejected():
-    with pytest.raises(ValueError):
-        confidence_from_logits({"a": math.nan})
+@pytest.mark.parametrize("probabilities", [None, {}, {"a": math.nan}, {"a": 0.5},
+                                           {"a": -0.1, "b": 1.1}])
+def test_invalid_probabilities_are_rejected(probabilities):
+    with pytest.raises(ValueError, match="probabilities"):
+        confidence_from_probabilities(probabilities)
+
+
+def test_desktop_scores_without_device_probabilities_are_rejected(timings):
+    edge, cloud = records()
+    edge[0] = {**edge[0], "scores": {"cat": 10.0, "dog": 0.0}}
+    del edge[0]["probabilities"]
+    with pytest.raises(ValueError, match="class probabilities"):
+        Simulation(edge, cloud, "50", ThresholdDecision(0.5), timings).run()
+
+
+@pytest.mark.parametrize("probabilities", [None, {"cat": 0.3}])
+def test_source_rejects_missing_or_invalid_probabilities(tmp_path, monkeypatch, timings, probabilities):
+    results = tmp_path / "results"
+    results.mkdir()
+    row = {"image": "image", "scores": {"cat": 0.9}}
+    if probabilities is not None:
+        row["probabilities"] = probabilities
+    (results / "edge_raw.json").write_text(json.dumps([row]), encoding="utf-8")
+    monkeypatch.setattr("components.hi_io.load_timings", lambda _: timings)
+    with pytest.raises(ValueError, match="probabilities"):
+        load_inputs(tmp_path, [], [], None, 42, False)
 
 
 def test_image_memory_counts_active_and_waiting_images(timings):

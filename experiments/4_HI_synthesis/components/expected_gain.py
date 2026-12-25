@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from .decisions import (DecisionResult, DecisionState, ExponentialBudgetDecision,
-                        LinearBudgetDecision, confidence_from_logits)
+                        LinearBudgetDecision, confidence_from_probabilities)
 from .hi_constants import DEFAULT_ADAPTIVE_THRESHOLD_MAX, DEFAULT_CURVATURE, DEFAULT_THRESHOLD_MIN
 
 
@@ -24,7 +24,7 @@ class GainCalibration:
             qualities: list[str], bins: int = 10) -> GainCalibration:
         if not edge or not qualities or bins < 1:
             raise ValueError("Expected-gain calibration needs training images, qualities and positive bins")
-        confidences = [confidence_from_logits(row["scores"]) for row in edge]
+        confidences = [confidence_from_probabilities(row.get("probabilities")) for row in edge]
         ordered = sorted(confidences)
         cuts = [math.ceil(len(edge) * index / min(bins, len(edge)))
                 for index in range(1, min(bins, len(edge)))]

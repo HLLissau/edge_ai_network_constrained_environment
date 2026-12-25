@@ -7,14 +7,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from components.hi_constants import DEFAULT_EDGE_RUN, DEFAULT_TIMING_RUNS
+from components.hi_constants import DEFAULT_TIMING_RUNS
 from components.hi_io import load_config_arguments
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "run_experiment.py"
 
 
-def test_grouped_and_flat_configs_produce_identical_outputs_with_cli_overrides(tmp_path):
+def test_grouped_and_flat_configs_produce_identical_outputs_with_cli_overrides(tmp_path, hi_source):
     grouped = {
         "Simulation_settings": {"count": 3, "seed": 7, "interval": 0.1, "workers": 2},
         "Decision_settings": {
@@ -26,7 +26,7 @@ def test_grouped_and_flat_configs_produce_identical_outputs_with_cli_overrides(t
         },
         "Board_configurations": {"image_queue_bytes": 16384, "result_queue_bytes": 2048},
         "Radio_settings": {"error_rate": 0.01, "max_retries": 1},
-        "Input_sources": {"source": str(DEFAULT_EDGE_RUN),
+        "Input_sources": {"source": str(hi_source),
                           "timing_runs": [str(path) for path in DEFAULT_TIMING_RUNS]},
         "Output_settings": {"no_plots": True, "output": "from-file"},
     }

@@ -110,7 +110,7 @@ def test_validation_replay_reshuffles_only_heldout_images_reproducibly_without_m
 
 def test_continuous_validation_preserves_budgets_and_batches_across_pass_boundaries():
     data = example_data()
-    edge = [{**row, "scores": {"a": 1.0}} for row in data.edge]
+    edge = [{**row, "probabilities": {"a": 1.0}} for row in data.edge]
     cloud = {row["image"]: {**row, "size_bytes": 100} for row in edge}
     data = ExperimentData(edge, {"50": cloud}, data.timings, None)
     replay, _ = validation_replay(data, 3, 42)
@@ -137,14 +137,14 @@ def settings(row):
 
 
 @pytest.mark.parametrize("plots", [False, True])
-def test_heldout_cli_freezes_training_winners_and_never_sweeps_validation(tmp_path, plots):
+def test_heldout_cli_freezes_training_winners_and_never_sweeps_validation(tmp_path, plots, hi_source):
     output = tmp_path / "evaluation"
     configuration = tmp_path / "settings.json"
     configuration.write_text(json.dumps({
         "Evaluation_settings": {"train_fraction": 0.7, "split_seed": 7},
     }))
     result = subprocess.run([
-        sys.executable, str(SCRIPT), "--config", str(configuration),
+        sys.executable, str(SCRIPT), "--source", str(hi_source), "--config", str(configuration),
         "--train-fraction", "0.8", "--split-seed", "42",
         "--count", "100", "--workers", "2", "--sweep", *([] if plots else ["--no-plots"]),
         "--decisions", *DECISIONS, "--thresholds", "0.6", "0.9",
@@ -226,7 +226,7 @@ def test_heldout_cli_freezes_training_winners_and_never_sweeps_validation(tmp_pa
             assert (report.parent / unquote(target)).exists(), (report, target)
 
 
-def test_exponential_only_json_curvature_sweep_plots_the_frozen_validation_winner(tmp_path):
+def test_exponential_only_json_curvature_sweep_plots_the_frozen_validation_winner(tmp_path, hi_source):
     output = tmp_path / "evaluation"
     configuration = tmp_path / "settings.json"
     configuration.write_text(json.dumps({
@@ -237,7 +237,7 @@ def test_exponential_only_json_curvature_sweep_plots_the_frozen_validation_winne
         },
     }))
     result = subprocess.run([
-        sys.executable, str(SCRIPT), "--config", str(configuration), "--count", "100",
+        sys.executable, str(SCRIPT), "--source", str(hi_source), "--config", str(configuration), "--count", "100",
         "--workers", "2", "--validation-runs", "2", "--output", str(output),
     ], check=True, capture_output=True, text=True, timeout=60)
     training = read_summary(output / "train" / "summary.csv")
@@ -274,9 +274,10 @@ def test_exponential_only_json_curvature_sweep_plots_the_frozen_validation_winne
     (["--train-fraction", "0.8", "--validation-runs", "1.5"], "invalid int value"),
     (["--validation-runs", "10"], "requires --train-fraction"),
 ])
-def test_invalid_heldout_settings_fail_before_creating_output(tmp_path, options, message):
+def test_invalid_heldout_settings_fail_before_creating_output(tmp_path, options, message, hi_source):
     output = tmp_path / "invalid"
-    result = subprocess.run([sys.executable, str(SCRIPT), "--no-plots", "--output", str(output), *options],
+    result = subprocess.run([sys.executable, str(SCRIPT), "--source", str(hi_source),
+                             "--no-plots", "--output", str(output), *options],
                             capture_output=True, text=True, timeout=30)
     assert result.returncode != 0
     assert message in result.stderr

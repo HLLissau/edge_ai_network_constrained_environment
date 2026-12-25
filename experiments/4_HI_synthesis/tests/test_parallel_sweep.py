@@ -10,9 +10,9 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[1] / "run_experiment.py"
 
 
-def test_parallel_and_sequential_runs_save_identical_results_in_configuration_order(tmp_path):
+def test_parallel_and_sequential_runs_save_identical_results_in_configuration_order(tmp_path, hi_source):
     command = [
-        sys.executable, str(SCRIPT), "--sweep", "--count", "8", "--no-plots",
+        sys.executable, str(SCRIPT), "--source", str(hi_source), "--sweep", "--count", "8", "--no-plots",
         "--decisions", "decisions:ThresholdDecision", "decisions:LinearBudgetDecision",
         "decisions:ExponentialBudgetDecision", "decisions:GreedyBudgetDecision",
         "--thresholds", "0.6", "0.9",
@@ -41,7 +41,7 @@ def test_parallel_and_sequential_runs_save_identical_results_in_configuration_or
     assert sequential_config == parallel_config
 
 
-def test_spawned_workers_import_plugins_and_run_concurrently(tmp_path):
+def test_spawned_workers_import_plugins_and_run_concurrently(tmp_path, hi_source):
     markers = tmp_path / "workers"
     markers.mkdir()
     (tmp_path / "parallel_policy.py").write_text(
@@ -63,7 +63,7 @@ def test_spawned_workers_import_plugins_and_run_concurrently(tmp_path):
     env = {**os.environ, "PYTHONPATH": str(tmp_path), "WORKER_MARKERS": str(markers)}
     output = tmp_path / "output"
     subprocess.run([
-        sys.executable, str(SCRIPT), "--workers", "2", "--sweep", "--thresholds", "0.8", "0.9",
+        sys.executable, str(SCRIPT), "--source", str(hi_source), "--workers", "2", "--sweep", "--thresholds", "0.8", "0.9",
         "--qualities", "50", "15", "--decision", "parallel_policy:ConcurrentPolicy",
         "--count", "1", "--no-plots", "--output", str(output),
     ], check=True, capture_output=True, text=True, env=env, timeout=60)
@@ -71,7 +71,7 @@ def test_spawned_workers_import_plugins_and_run_concurrently(tmp_path):
     assert (output / "summary.csv").is_file()
 
 
-def test_parallel_worker_failure_is_reported_without_success_summary(tmp_path):
+def test_parallel_worker_failure_is_reported_without_success_summary(tmp_path, hi_source):
     (tmp_path / "broken_policy.py").write_text(
         "class BrokenPolicy:\n"
         "    def __init__(self, threshold):\n"
@@ -82,7 +82,7 @@ def test_parallel_worker_failure_is_reported_without_success_summary(tmp_path):
     )
     output = tmp_path / "failed"
     result = subprocess.run([
-        sys.executable, str(SCRIPT), "--workers", "2", "--sweep", "--thresholds", "0.8", "0.9",
+        sys.executable, str(SCRIPT), "--source", str(hi_source), "--workers", "2", "--sweep", "--thresholds", "0.8", "0.9",
         "--qualities", "50", "--decision", "broken_policy:BrokenPolicy", "--count", "1",
         "--no-plots", "--output", str(output),
     ], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(tmp_path)}, timeout=60)

@@ -2,13 +2,20 @@
 
 Replays experiment 3 edge/cloud predictions and simulates confidence-based
 offloading over LoRa, using experiment 1 timing measurements. No inference or
-radio traffic runs here; the default edge predictions are desktop TFLite results.
+radio traffic runs here. Input must be an Experiment 3 device run with saved
+`probabilities`; desktop and older device results are not supported.
+Confidence is the maximum edge class probability, not a second softmax.
+Cloud logits are not required.
+Experiment 4 expects `results\edge_raw.json` and the `edge_raw` metrics row.
+In Experiment 3, use its single-model mode (the default, or `--model` and
+`--config`), rather than named `--edge-model` entries, to produce these.
 
 ## Run
 
 ```powershell
-python experiments\4_HI_synthesis\run_experiment.py
-python experiments\4_HI_synthesis\run_experiment.py --sweep `
+$source = 'experiments\3_Jpge_Edge_VS_Cloud_Accuracy\experiments\imagewoof\YOUR_DEVICE_RUN'
+python experiments\4_HI_synthesis\run_experiment.py --source $source
+python experiments\4_HI_synthesis\run_experiment.py --source $source --sweep `
     --thresholds 0.8 0.9 0.941228 0.99 --qualities raw 90 50 15
 ```
 
@@ -20,12 +27,12 @@ For a compact comparison of all seven policies, use
 [small_configurations.json](small_configurations.json):
 
 ```powershell
-python experiments\4_HI_synthesis\run_experiment.py --config experiments\4_HI_synthesis\small_configurations.json
+python experiments\4_HI_synthesis\run_experiment.py --source $source --config experiments\4_HI_synthesis\small_configurations.json
 ```
 
 It tests a small settings grid, then seven frozen validation winners.
 It retains the full dataset, an 80/20 split and 10 continuous validation passes,
-uses the default input sources, and starts with an empty airtime budget.
+uses the default timing sources, and starts with an empty airtime budget.
 
 Use `--config settings.json` to load grouped or flat JSON settings; explicit
 CLI arguments override file values. Option keys use underscores instead of hyphens.
@@ -46,6 +53,9 @@ redirected logs use plain lines. Custom plotters manage their own progress.
   curves, plus the algorithm comparison and configuration-distribution boxplot
   when multiple models were configured.
 - `all`: all budget, per-threshold accuracy/error and overview plots.
+
+Quality-axis labels rotate vertically for sweeps with more than 12 qualities,
+so dense sweeps retain every label without overlapping.
 
 Every built-in plotted run also saves `thresholds_over_time_best_runs.png`,
 regardless of plot mode. It shows the actual decision-time confidence threshold
@@ -238,14 +248,14 @@ configured `error_rate`, not an RF propagation model.
 
 `--sweep` tests each threshold-quality combination with the same shuffled image
 order and seed. Default qualities are raw, 90, 80, 70, 60, 50, 40, 30, 20 and 15.
-Override sources with `--source` (experiment 3) and `--timing-runs` (experiment 1).
+Specify `--source` (experiment 3); override `--timing-runs` (experiment 1) as needed.
 
 ### Budget-adaptive policies
 
 Select `--decision components.decisions:LinearBudgetDecision` or
 `--decision components.decisions:ExponentialBudgetDecision`. Both default to the interval
-[0.941228, 1.0]; the lower bound is the fixed threshold selecting approximately
-25% of source images for offload. Set the upper bound with `--threshold-max`
+[0.941228, 1.0]. The lower bound was chosen for a historical desktop run and
+does not guarantee an offload rate for device results. Set the upper bound with `--threshold-max`
 (JSON: `threshold_max`, default **1.0**). This accepts a single number or a list;
 for example `--threshold-max 0.95 0.97 1.0`. Multiple upper bounds require `--sweep`.
 Set the lower bound with
@@ -257,7 +267,7 @@ configurations fails before creating output. Fixed-policy cutoffs are unaffected
 by `threshold_max`, and fixed runs are not duplicated for each upper bound.
 
 ```powershell
-python experiments\4_HI_synthesis\run_experiment.py --sweep `
+python experiments\4_HI_synthesis\run_experiment.py --source $source --sweep `
     --decision components.decisions:ExponentialBudgetDecision `
     --thresholds 0.95 0.975 0.99 --curvature 3 --qualities 50 30 15
 ```
@@ -303,7 +313,7 @@ Equal scores use the configured quality order. Raw softmax is a binning feature,
 true label nor its cloud prediction is consulted during selection.
 
 ```powershell
-python experiments\4_HI_synthesis\run_experiment.py --sweep `
+python experiments\4_HI_synthesis\run_experiment.py --source $source --sweep `
     --train-fraction 0.8 --validation-runs 10 `
     --decision components.expected_gain:ExpectedGainDecision `
     --qualities 15 20 30 40 50 60 80 100 raw --gain-bins 10
@@ -350,7 +360,7 @@ logic stays in [expected_gain.py](components/expected_gain.py); the simulator
 only executes the selected quality through its generic policy interface.
 
 ```powershell
-python experiments\4_HI_synthesis\run_experiment.py `
+python experiments\4_HI_synthesis\run_experiment.py --source $source `
     --config experiments\4_HI_synthesis\small_configurations.json `
     --decisions components.expected_gain:LinearWithGainDecision components.expected_gain:ExponentialWithGainDecision
 ```
@@ -377,14 +387,14 @@ since it is independent of threshold. The bundled `all_configurations.json`
 includes this policy.
 
 ```powershell
-python experiments\4_HI_synthesis\run_experiment.py --sweep `
+python experiments\4_HI_synthesis\run_experiment.py --source $source --sweep `
     --decision components.decisions:GreedyBudgetDecision --qualities 50 30 15
 ```
 
 ### Compare algorithms
 
 ```powershell
-python experiments\4_HI_synthesis\run_experiment.py --sweep `
+python experiments\4_HI_synthesis\run_experiment.py --source $source --sweep `
     --decisions components.decisions:ThresholdDecision components.decisions:LinearBudgetDecision components.decisions:ExponentialBudgetDecision components.decisions:GreedyBudgetDecision `
     --thresholds 0.95 0.975 0.99 --qualities 50 30 15
 ```

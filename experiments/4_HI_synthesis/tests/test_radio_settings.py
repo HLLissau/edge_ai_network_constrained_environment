@@ -24,7 +24,7 @@ def test_radio_airtime_including_low_data_rate_optimization(size, sf, options, e
     assert airtime_s(size, sf, **options) == pytest.approx(expected)
 
 
-def test_grouped_radio_settings_reach_spawned_workers_and_saved_reports(tmp_path):
+def test_grouped_radio_settings_reach_spawned_workers_and_saved_reports(tmp_path, hi_source):
     settings = tmp_path / "radio.json"
     settings.write_text(json.dumps({
         "Simulation_settings": {"count": 1, "workers": 2},
@@ -38,7 +38,7 @@ def test_grouped_radio_settings_reach_spawned_workers_and_saved_reports(tmp_path
     }))
     output = tmp_path / "output"
     subprocess.run([
-        sys.executable, str(SCRIPT), "--config", str(settings), "--bandwidth-hz", "250000",
+        sys.executable, str(SCRIPT), "--source", str(hi_source), "--config", str(settings), "--bandwidth-hz", "250000",
         "--output", str(output),
     ], check=True, capture_output=True, text=True, timeout=60)
     config = json.loads((output / "config.json").read_text())

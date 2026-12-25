@@ -4,8 +4,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
 EXPERIMENTS = HERE.parent
-DEFAULT_EDGE_RUN = (EXPERIMENTS / "3_Jpge_Edge_VS_Cloud_Accuracy" / "experiments" /
-                    "imagewoof" / "exp3-20261210-113620")
 DEFAULT_TIMING_BASE = EXPERIMENTS / "1_LoRa_Transfer_Timing" / "experiments" / "imagewoof"
 DEFAULT_TIMING_RUNS = [DEFAULT_TIMING_BASE / name for name in
                        ("sf7-results-1perclass", "sf7-results-repeat1", "sf7-results-repeat2")]
