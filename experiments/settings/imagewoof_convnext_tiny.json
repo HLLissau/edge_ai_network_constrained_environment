@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "profile": "imagewoof_convnext_tiny",
   "dataset": "data/imagewoof2-320/val",
   "classes": [
@@ -18,5 +18,10 @@
     "model": "ImageWoofTraining/gen/imagewoof_model.tflite",
     "config": "ImageWoofTraining/gen/export_config.json"
   },
-  "cloud": {"type": "imagenet_keras", "architecture": "ConvNeXtTiny"}
+  "cloud": {"type": "imagenet_keras", "architecture": "ConvNeXtTiny"},
+  "experiments": {
+    "jpeg_accuracy": {
+      "qualities": [100, 95, 90, 80, 70, 60, 50, 40, 30, 20, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2]
+    }
+  }
 }

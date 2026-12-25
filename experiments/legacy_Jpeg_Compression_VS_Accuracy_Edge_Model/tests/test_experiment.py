@@ -116,10 +116,11 @@ def test_custom_two_class_model_and_dataset(tmp_path):
         Image.new("RGB", (5, 5), (255, 0, 0)).save(dataset / folder / "sample.png")
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps({
-        "schema_version": 2, "profile": "two_classes", "dataset": str(dataset),
+        "schema_version": 3, "profile": "two_classes", "dataset": str(dataset),
         "classes": [{"folder": "cats", "name": "cat"}, {"folder": "dogs", "name": "dog"}],
         "edge": {"model": str(model), "config": str(config)},
         "cloud": {"type": "keras", "model": "unused.keras", "preprocessing": "none", "output": "logits"},
+        "experiments": {"jpeg_accuracy": {"qualities": [10]}},
     }))
     output = tmp_path / "output"
     with patch.object(sys, "argv", ["run_experiment", "--settings", str(settings), "--output", str(output),

@@ -18,7 +18,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "experiments"))
 from experiment_settings import add_output_arguments, discover_samples, effective_settings, prepare_output, setting_path  # noqa: E402
 from cloud_classifier import cloud_identity  # noqa: E402
-from edge_frames import FRAME_SIZE, QUALITIES, make_frame  # noqa: E402
+from edge_frames import FRAME_SIZE, make_frame  # noqa: E402
 import jpge_codec  # noqa: E402
 
 OUTPUT_BASE = HERE / "experiments"
@@ -34,13 +34,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_output_arguments(parser)
     parser.add_argument("--input", type=Path, help="Override the configured dataset directory")
-    parser.add_argument("--qualities", type=int, nargs="+", default=QUALITIES)
+    parser.add_argument("--qualities", type=int, nargs="+", help="Override the profile's JPEG quality sweep")
     parser.add_argument("--limit-per-class", type=positive_integer)
     args = parser.parse_args()
-    if any(q < 2 or q > 100 for q in args.qualities):
-        parser.error("JPEG qualities must be between 2 and 100")
-    qualities = sorted(set(args.qualities), reverse=True)
     settings = effective_settings(args.settings)
+    requested_qualities = (
+        args.qualities if args.qualities is not None
+        else settings["experiments"]["jpeg_accuracy"]["qualities"]
+    )
+    if any(q < 2 or q > 100 for q in requested_qualities):
+        parser.error("JPEG qualities must be between 2 and 100")
+    qualities = sorted(set(requested_qualities), reverse=True)
     data_path = (args.input or setting_path(settings["dataset"])).resolve()
     # Validate data path
     if not data_path.exists():

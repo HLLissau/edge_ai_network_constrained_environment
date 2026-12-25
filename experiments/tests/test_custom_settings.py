@@ -9,12 +9,12 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cloud_classifier import CloudClassifier
-from experiment_settings import discover_samples, effective_settings, load_settings
+from experiment_settings import discover_samples, effective_settings
 
 
 def custom_settings(tmp_path):
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "profile": "two_classes",
         "dataset": str(tmp_path / "dataset"),
         "classes": [{"folder": "cats", "name": "cat"}, {"folder": "dogs", "name": "dog"}],
@@ -23,6 +23,7 @@ def custom_settings(tmp_path):
             "type": "keras", "model": str(tmp_path / "cloud.keras"),
             "preprocessing": "unit_range", "output": "logits",
         },
+        "experiments": {"jpeg_accuracy": {"qualities": [10]}},
     }
 
 
@@ -127,7 +128,7 @@ def test_invalid_custom_settings_are_rejected(tmp_path, change):
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(settings), encoding="utf-8")
     with pytest.raises(ValueError):
-        load_settings(path)
+        effective_settings(path)
 
 
 def test_unknown_imagenet_keras_architecture_is_rejected(tmp_path):
@@ -138,4 +139,4 @@ def test_unknown_imagenet_keras_architecture_is_rejected(tmp_path):
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(settings), encoding="utf-8")
     with pytest.raises(ValueError, match="ImageNet Keras architecture"):
-        load_settings(path)
+        effective_settings(path)

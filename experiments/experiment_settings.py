@@ -9,8 +9,6 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from imagewoof_resnet50.imagewoof_classes import IMAGEWOOF_CLASSES
-
 DEFAULT_SETTINGS = Path(__file__).resolve().parent / "settings" / "imagewoof.json"
 ROOT = Path(__file__).resolve().parent.parent
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
@@ -25,23 +23,30 @@ def safe_name(value: str) -> str:
     return value
 
 
-def load_settings(path: Path) -> dict:
+def effective_settings(path: Path) -> dict:
     settings = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(settings, dict) or type(settings.get("schema_version")) is not int:
+    if not isinstance(settings, dict) or type(settings.get("schema_version")) is not int \
+            or settings["schema_version"] != 3:
         raise ValueError(f"{path}: unsupported settings schema version")
-    version = settings["schema_version"]
-    expected = {"schema_version", "profile"} if version == 1 else {
-        "schema_version", "profile", "dataset", "classes", "edge", "cloud",
+    expected = {
+        "schema_version", "profile", "dataset", "classes", "edge", "cloud", "experiments",
     }
-    if version not in (1, 2):
-        raise ValueError(f"{path}: unsupported settings schema version")
     if set(settings) != expected:
         raise ValueError(f"{path}: expected only {', '.join(sorted(expected))}")
     if not isinstance(settings["profile"], str):
         raise ValueError(f"{path}: profile must be a string")
     safe_name(settings["profile"])
-    if version == 1:
-        return settings
+    experiments = settings["experiments"]
+    if not isinstance(experiments, dict) or set(experiments) != {"jpeg_accuracy"}:
+        raise ValueError(f"{path}: experiments must contain only jpeg_accuracy")
+    jpeg = experiments["jpeg_accuracy"]
+    if not isinstance(jpeg, dict) or set(jpeg) != {"qualities"}:
+        raise ValueError(f"{path}: jpeg_accuracy must contain only qualities")
+    qualities = jpeg["qualities"]
+    if not isinstance(qualities, list) or not qualities or any(
+        type(quality) is not int or not 2 <= quality <= 100 for quality in qualities
+    ):
+        raise ValueError(f"{path}: JPEG qualities must be a non-empty list of integers from 2 to 100")
     if not isinstance(settings["dataset"], str) or not settings["dataset"].strip():
         raise ValueError(f"{path}: dataset must be a non-empty path")
     edge = settings["edge"]
@@ -105,15 +110,6 @@ def load_settings(path: Path) -> dict:
     return settings
 
 
-def effective_settings(path: Path) -> dict:
-    settings = load_settings(path)
-    if settings["schema_version"] == 1:
-        defaults = load_settings(DEFAULT_SETTINGS)
-        defaults["profile"] = settings["profile"]
-        return defaults
-    return settings
-
-
 def setting_path(value: str) -> Path:
     return (ROOT / value).resolve()
 
@@ -157,24 +153,8 @@ def prepare_output(args: argparse.Namespace, base: Path) -> Path:
         output.mkdir(parents=True, exist_ok=False)
     snapshot = output / "settings.json"
     if snapshot.exists():
-        previous = load_settings(snapshot)
-        if previous != settings:
-            legacy = {
-                "schema_version": 2, "profile": previous.get("profile"),
-                "dataset": "data/imagewoof2-320/val",
-                "classes": [
-                    {"folder": folder, "name": name, "imagenet_index": index}
-                    for index, folder, name in IMAGEWOOF_CLASSES
-                ],
-                "edge": {
-                    "model": "ImageWoofTraining/gen/imagewoof_model.tflite",
-                    "config": "ImageWoofTraining/gen/export_config.json",
-                },
-                "cloud": {"type": "imagenet_resnet50"},
-            }
-            if previous.get("schema_version") != 1 or settings != legacy:
-                raise ValueError(f"{snapshot}: existing output belongs to different settings")
-            snapshot.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+        if effective_settings(snapshot) != settings:
+            raise ValueError(f"{snapshot}: existing output belongs to different settings")
     else:
         snapshot.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
     return output

@@ -59,22 +59,28 @@ def test_jpge_encoder_matches_device_settings(tmp_path):
         compress.jpge_codec.encode_rgb565_be(frame, 224, 224, 1)
 
 
-def test_runner_uses_named_profile_output(tmp_path):
+@pytest.mark.parametrize(("override", "quality"), [([], 10), (["--qualities", "20"], 20)])
+def test_runner_uses_named_profile_output(tmp_path, override, quality):
     dataset = tmp_path / "input"
     folder = dataset / "n02086240"
     folder.mkdir(parents=True)
     Image.new("RGB", (20, 10), (200, 30, 0)).save(folder / "image.png")
     base = tmp_path / "runs"
     settings = tmp_path / "profile.json"
-    settings.write_text('{"schema_version": 1, "profile": "example"}', encoding="utf-8")
-    args = ["run_experiment", "--settings", str(settings), "--run", "first", "--input", str(dataset)]
+    profile = json.loads(
+        (Path(__file__).resolve().parents[2] / "settings" / "imagewoof.json").read_text(encoding="utf-8")
+    )
+    profile["profile"] = "example"
+    profile["experiments"]["jpeg_accuracy"]["qualities"] = [10]
+    settings.write_text(json.dumps(profile), encoding="utf-8")
+    args = ["run_experiment", "--settings", str(settings), "--run", "first", "--input", str(dataset), *override]
     output = base / "example" / "first"
 
     def fake_run(command, check):
         if command[1].endswith("batch_classify.py"):
-            if "quality_10.json" in command[-1]:
-                (output / "results" / "quality_10.json").write_text(json.dumps([{
-                    "image": str(output / "compressed" / "quality_10" / "n02086240" / "image.jpg"),
+            if f"quality_{quality}.json" in command[-1]:
+                (output / "results" / f"quality_{quality}.json").write_text(json.dumps([{
+                    "image": str(output / "compressed" / f"quality_{quality}" / "n02086240" / "image.jpg"),
                     "true_label": "Shih-Tzu",
                 }]))
             else:
@@ -82,15 +88,16 @@ def test_runner_uses_named_profile_output(tmp_path):
 
     with patch.object(sys, "argv", args), \
          patch.object(run_experiment, "OUTPUT_BASE", base), \
-         patch.object(run_experiment, "QUALITIES", [10]), \
          patch.object(run_experiment.subprocess, "run", side_effect=fake_run) as run, \
          patch.object(run_experiment.subprocess, "check_output", return_value="0.5"):
         run_experiment.main()
     assert json.loads((output / "settings.json").read_text())["profile"] == "example"
     with (output / "metrics.csv").open(newline="") as handle:
-        assert [row["Quality"] for row in csv.DictReader(handle)] == ["original", "quality_10"]
+        assert [row["Quality"] for row in csv.DictReader(handle)] == ["original", f"quality_{quality}"]
     assert all(str(output) in " ".join(call.args[0]) for call in run.call_args_list)
-    assert json.loads((output / "metadata.json").read_text())["complete"] is True
+    metadata = json.loads((output / "metadata.json").read_text())
+    assert metadata["complete"] is True
+    assert metadata["qualities"] == [quality]
 
 
 def test_plot_reads_and_writes_selected_run(tmp_path):
@@ -123,10 +130,11 @@ def test_batch_classifier_accepts_custom_classes_and_model(tmp_path):
     model.layers[-1].set_weights([np.array([[1, -1], [0, 0], [0, 0]], dtype=np.float32)])
     model.save(cloud_path)
     settings = {
-        "schema_version": 2, "profile": "two_classes", "dataset": str(dataset),
+        "schema_version": 3, "profile": "two_classes", "dataset": str(dataset),
         "classes": [{"folder": "cats", "name": "cat"}, {"folder": "dogs", "name": "dog"}],
         "edge": {"model": "unused.tflite", "config": "unused.json"},
         "cloud": {"type": "keras", "model": str(cloud_path), "preprocessing": "unit_range", "output": "logits"},
+        "experiments": {"jpeg_accuracy": {"qualities": [10]}},
     }
     output = tmp_path / "results.json"
     batch_classify.batch_classify(dataset, output, settings, batch_size=1)
@@ -137,9 +145,9 @@ def test_batch_classifier_accepts_custom_classes_and_model(tmp_path):
     settings_path.write_text(json.dumps(settings), encoding="utf-8")
     experiment_output = tmp_path / "experiment"
     with patch.object(sys, "argv", ["run_experiment", "--settings", str(settings_path),
-                                   "--output", str(experiment_output), "--limit-per-class", "1"]), \
-         patch.object(run_experiment, "QUALITIES", [10]):
+                                   "--output", str(experiment_output), "--limit-per-class", "1"]):
         run_experiment.main()
+    assert json.loads((experiment_output / "metadata.json").read_text())["qualities"] == [10]
     compressed = json.loads((experiment_output / "results" / "quality_10.json").read_text())
     assert len(compressed) == 2
     assert {record["true_label"] for record in compressed} == {"cat", "dog"}

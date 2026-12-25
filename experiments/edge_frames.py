@@ -1,4 +1,4 @@
-"""Shared device-frame and JPEG sweep definitions for Experiments 1 and 3."""
+"""Shared device-frame definitions for experiment runners."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ sys.path.insert(0, str(ROOT / "ImageWoofTraining"))
 from frames import model_frame, pack_rgb565_be  # noqa: E402
 
 FRAME_SIZE = 224
-QUALITIES = [100, 95, 90, 80, 70, 60, 50, 40, 30, 20, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2]
 
 
 def make_frame(path: Path) -> bytes:

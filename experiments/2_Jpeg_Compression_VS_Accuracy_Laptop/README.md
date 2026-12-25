@@ -36,10 +36,13 @@ or interrupted run cannot be resumed or overwritten. `frames.json` and the
 per-prediction image hashes let Experiment 3 verify that its inputs match the
 frames and JPEGs classified here.
 
-The default sweep is 100, 95, 90, 80, 70, 60, 50, 40, 30, 20, 15, 14,
-13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3 and 2. Use `--qualities 90 10
---limit-per-class 1` for a smaller check. `results/original.json` and the `original` metrics row now
-refer to the RAW device-style frame, not the original full-resolution image.
+The profile's `experiments.jpeg_accuracy.qualities` list sets the JPEG sweep.
+Inspect the selected profile for its current quality list. To override it for
+one run, use for example
+`--qualities 90 10 --limit-per-class 1`. Qualities must be integers from 2 to
+100. The actual sweep is recorded in `metadata.json` for Experiment 3.
+`results/original.json` and the `original` metrics row refer to the RAW
+device-style frame, not the original full-resolution image.
 JPEGs remain under `compressed/quality_<quality>/<class>/`.
 
 Pass the completed run to Experiment 3 with `--experiment2`; older runs of this experiment

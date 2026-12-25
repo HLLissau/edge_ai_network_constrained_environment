@@ -122,7 +122,9 @@ def test_settings_profile_controls_run_directory(tmp_path):
     folder.mkdir(parents=True)
     Image.new("RGB", (4, 4)).save(folder / "image.png")
     settings = tmp_path / "profile.json"
-    settings.write_text('{"schema_version": 1, "profile": "example"}', encoding="utf-8")
+    profile = json.loads(exp3.DEFAULT_SETTINGS.read_text(encoding="utf-8"))
+    profile["profile"] = "example"
+    settings.write_text(json.dumps(profile), encoding="utf-8")
     base = tmp_path / "runs"
     args = ["--input", str(dataset), "--settings", str(settings), "--run", "first",
             "--jpeg-ai-bpp", "0.04"]
@@ -151,10 +153,11 @@ def test_custom_two_class_cloud_model(tmp_path):
     model.save(cloud_path)
     settings_path = tmp_path / "settings.json"
     settings_path.write_text(json.dumps({
-        "schema_version": 2, "profile": "two_classes", "dataset": str(dataset),
+        "schema_version": 3, "profile": "two_classes", "dataset": str(dataset),
         "classes": [{"folder": "cats", "name": "cat"}, {"folder": "dogs", "name": "dog"}],
         "edge": {"model": "unused.tflite", "config": "unused.json"},
         "cloud": {"type": "keras", "model": str(cloud_path), "preprocessing": "unit_range", "output": "logits"},
+        "experiments": {"jpeg_accuracy": {"qualities": [10]}},
     }), encoding="utf-8")
     output = tmp_path / "output"
     with patch.object(run_comparison, "JpegAiCodec", FakeCodec):

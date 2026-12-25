@@ -56,6 +56,12 @@ Relative dataset and model paths are resolved from the repository root.
 The dataset must contain one folder per class; each folder may use the
 configured `folder` or `name`. All experiment runners use the same mapping.
 
+For Experiment 2, set `experiments.jpeg_accuracy.qualities` in the profile to
+choose the JPEG sweep. It must be a non-empty list of integers from 2 to 100;
+`--qualities` overrides it for one run. Experiment 3 uses the qualities
+recorded by Experiment 2, while Experiment 1's LoRa sweep is configured in
+firmware.
+
 For ImageNet classes, give each class its ImageNet output index as
 `imagenet_index`. The legacy `"cloud": {"type": "imagenet_resnet50"}` setting
 remains supported. To select a built-in Keras ImageNet model, use for example
@@ -66,7 +72,7 @@ configure, for example:
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "profile": "cats_dogs",
   "dataset": "data/cats_dogs/val",
   "classes": [
@@ -79,7 +85,8 @@ configure, for example:
     "model": "models/cloud.keras",
     "preprocessing": "unit_range",
     "output": "logits"
-  }
+  },
+  "experiments": {"jpeg_accuracy": {"qualities": [90, 50, 10]}}
 }
 ```
 
@@ -109,8 +116,7 @@ write to an explicit directory, including when resuming a JPEG AI cache.
 as `settings.json`; run-specific overrides are recorded in experiment metadata
 where available. A reused output directory must have compatible settings.
 Explicit output paths can overwrite existing results, except in Experiment 2,
-which requires a fresh directory. Legacy schema-1 profile
-files still use the current default dataset and models.
+which requires a fresh directory. Profiles and saved settings must use schema 3.
 
 Existing local ImageWoof results were moved under the `imagewoof` profile,
 without changing their contents. They may lack settings snapshots, and paths
