@@ -1,4 +1,3 @@
-import io
 import json
 import subprocess
 import sys
@@ -19,7 +18,6 @@ ROOT = EXPERIMENT.parents[1]
 sys.path.insert(0, str(EXPERIMENT))
 sys.path.insert(0, str(ROOT / "experiments/compare_experiments"))
 sys.path.insert(0, str(ROOT / "laptop"))
-import jpge_codec  # noqa: E402
 import plot_results  # noqa: E402
 import run_experiment  # noqa: E402
 from image_metrics import psnr, ssim  # noqa: E402
@@ -104,24 +102,6 @@ def test_receiver_conversion_matches_laptop_receiver():
     frame = np.random.default_rng(1).integers(0, 65536, 224 * 224).astype(">u2").tobytes()
     expected = np.frombuffer(_rgb565_to_rgb_bytes(frame), dtype=np.uint8).reshape(224, 224, 3)
     np.testing.assert_array_equal(run_experiment.receiver_rgb(frame), expected)
-
-
-def test_jpge_encoder_matches_device_settings():
-    frame = pack_rgb565_be(np.asarray(model_frame(Image.fromarray(random_rgb(240, 320)), 224, 224)))
-    high = jpge_codec.encode_rgb565_be(frame, 224, 224, 90)
-    low = jpge_codec.encode_rgb565_be(frame, 224, 224, 10)
-    assert high == jpge_codec.encode_rgb565_be(frame, 224, 224, 90)
-    assert len(low) < len(high)
-    with Image.open(io.BytesIO(high)) as image:
-        assert image.size == (224, 224) and image.mode == "RGB"
-        from PIL import JpegImagePlugin
-
-        assert JpegImagePlugin.get_sampling(image) == 2  # 4:2:0, jpge H2V2
-    assert run_experiment.decode_jpeg(high).shape == (224, 224, 3)
-    with pytest.raises(ValueError, match="RGB565 bytes"):
-        jpge_codec.encode_rgb565_be(frame[:-2], 224, 224, 90)
-    with pytest.raises(ValueError, match="2-100"):
-        jpge_codec.encode_rgb565_be(frame, 224, 224, 1)
 
 
 def test_statistics():

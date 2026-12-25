@@ -1,6 +1,8 @@
 import csv
 import hashlib
+import io
 import json
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -8,6 +10,7 @@ from unittest.mock import patch
 import matplotlib
 matplotlib.use("Agg")
 import numpy as np
+import pytest
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -16,6 +19,44 @@ import compress
 import plot_comparison
 import run_experiment
 from edge_frames import FRAME_SIZE, make_frame, receiver_rgb
+
+
+def test_encoder_import_is_local_without_experiment_3(tmp_path):
+    experiment = Path(__file__).resolve().parents[1]
+    script = (
+        "import json, sys; "
+        "sys.path.insert(0, sys.argv[1]); "
+        "import compress, run_experiment; "
+        "print(json.dumps([compress.jpge_codec.__file__, "
+        "run_experiment.jpge_codec.__file__, sys.path]))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", script, str(experiment)],
+        cwd=tmp_path, check=True, capture_output=True, text=True,
+    )
+    compress_codec, runner_codec, paths = json.loads(result.stdout)
+    assert Path(compress_codec).resolve() == experiment / "jpge_codec.py"
+    assert Path(runner_codec).resolve() == experiment / "jpge_codec.py"
+    assert str(experiment.parent / "3_Jpge_Edge_VS_Cloud_Accuracy") not in paths
+
+
+def test_jpge_encoder_matches_device_settings(tmp_path):
+    image_path = tmp_path / "image.png"
+    Image.fromarray(np.random.default_rng(0).integers(0, 256, (240, 320, 3), dtype=np.uint8)).save(image_path)
+    frame = make_frame(image_path)
+    high = compress.jpge_codec.encode_rgb565_be(frame, 224, 224, 90)
+    low = compress.jpge_codec.encode_rgb565_be(frame, 224, 224, 10)
+    assert high == compress.jpge_codec.encode_rgb565_be(frame, 224, 224, 90)
+    assert len(low) < len(high)
+    with Image.open(io.BytesIO(high)) as image:
+        assert image.size == (224, 224) and image.mode == "RGB"
+        from PIL import JpegImagePlugin
+
+        assert JpegImagePlugin.get_sampling(image) == 2  # 4:2:0, jpge H2V2
+    with pytest.raises(ValueError, match="RGB565 bytes"):
+        compress.jpge_codec.encode_rgb565_be(frame[:-2], 224, 224, 90)
+    with pytest.raises(ValueError, match="2-100"):
+        compress.jpge_codec.encode_rgb565_be(frame, 224, 224, 1)
 
 
 def test_runner_uses_named_profile_output(tmp_path):

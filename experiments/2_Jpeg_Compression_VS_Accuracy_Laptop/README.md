@@ -21,7 +21,9 @@ python experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\run_experiment.py --run
 python experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\plot_comparison.py --output experiments\2_Jpeg_Compression_VS_Accuracy_Laptop\experiments\imagewoof\my-run
 ```
 
-The host `jpge` build needs MSVC on Windows, or a C++ compiler on other platforms.
+The host `jpge` wrapper is included in this experiment; it compiles the encoder
+from `firmware/edge/managed_components/espressif__esp32-camera/conversions`.
+The build needs MSVC on Windows, or a C++ compiler on other platforms.
 The first run may download ImageNet weights for the selected built-in model.
 ImageNet models can be selected in the settings file (ResNet50, ConvNeXtTiny
 or ConvNeXtBase). Results, compressed
