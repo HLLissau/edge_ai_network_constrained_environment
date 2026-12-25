@@ -1,0 +1,11 @@
+Actual / Predicted,Shih-Tzu,Rhodesian Ridgeback,Beagle,English Foxhound,Border Terrier,Australian Terrier,Golden Retriever,Old English Sheepdog,Samoyed,Dingo
+Shih-Tzu,374,0,3,0,3,9,3,12,3,2
+Rhodesian Ridgeback,0,375,6,4,1,3,8,1,0,10
+Beagle,2,7,375,24,1,1,3,1,1,3
+English Foxhound,0,3,43,165,2,0,4,1,0,6
+Border Terrier,11,5,5,1,355,12,4,1,0,7
+Australian Terrier,14,0,4,1,14,365,2,3,1,3
+Golden Retriever,2,5,7,2,1,3,371,0,3,7
+Old English Sheepdog,17,2,1,0,1,3,2,387,7,2
+Samoyed,2,0,1,0,0,1,4,6,412,3
+Dingo,1,7,11,2,4,4,6,0,6,369
